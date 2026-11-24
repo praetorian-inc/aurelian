@@ -337,4 +337,3 @@ func stringProp(props map[string]any, key string) (string, bool) {
 }
 
 func isDigit(r rune) bool { return r >= '0' && r <= '9' }
-
