@@ -5,6 +5,7 @@ package recon_test
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/praetorian-inc/aurelian/pkg/model"
@@ -91,4 +92,43 @@ func TestGCPTechnologyEmission(t *testing.T) {
 			assert.ElementsMatch(t, expected, got, "%s emitted the wrong CPE set — %s", name, tc.why)
 		})
 	}
+
+	t.Run("every emitted CPE satisfies guard's Technology key regex", func(t *testing.T) {
+		checked := 0
+		for _, r := range resources {
+			for _, tech := range r.Technologies {
+				checked++
+				assert.Regexp(t, `^cpe:2\.3(:[^:]+){11}$`, tech.CPE,
+					"resource %s emitted a CPE guard would reject", r.ResourceID)
+				assert.NotEmpty(t, tech.Source, "technology on %s has no Source", r.ResourceID)
+				assert.NotEmpty(t, tech.Evidence, "technology on %s has no Evidence", r.ResourceID)
+			}
+		}
+		require.NotZero(t, checked, "no CPEs were emitted at all; the check is vacuous")
+		t.Logf("checked %d emitted technologies", checked)
+	})
+
+	t.Run("every emitted CPE carries the observed version verbatim", func(t *testing.T) {
+		checked := 0
+		for _, r := range resources {
+			for _, tech := range r.Technologies {
+				parts := strings.Split(tech.CPE, ":")
+				require.Greater(t, len(parts), 5, "malformed CPE %q", tech.CPE)
+				checked++
+				// GCP spells versions without dots (python312, MYSQL_8_0), so the
+				// decoder legitimately inserts them. Compare with separators
+				// removed on both sides: digits may be re-punctuated, never
+				// changed, dropped or invented.
+				assert.Contains(t, stripSeparators(tech.Evidence), stripSeparators(parts[5]),
+					"resource %s emitted version %q which does not appear in its own evidence %q — the observed version was rewritten",
+					r.ResourceID, parts[5], tech.Evidence)
+			}
+		}
+		require.NotZero(t, checked, "no CPEs were emitted at all; the check is vacuous")
+		t.Logf("checked %d emitted technologies", checked)
+	})
+}
+
+func stripSeparators(s string) string {
+	return strings.NewReplacer(".", "", "_", "", "-", "").Replace(s)
 }
