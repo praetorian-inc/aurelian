@@ -28,6 +28,9 @@ func TestDetect_Azure(t *testing.T) {
 		{"web app python stack", "microsoft.web/sites",
 			map[string]any{"siteConfig": map[string]any{"linuxFxVersion": "PYTHON|3.11"}},
 			[]string{"cpe:2.3:a:python:python:3.11:*:*:*:*:*:*:*"}},
+		{"web app dotnetcore 3.1 is .net_core", "microsoft.web/sites",
+			map[string]any{"siteConfig": map[string]any{"linuxFxVersion": "DOTNETCORE|3.1"}},
+			[]string{"cpe:2.3:a:microsoft:.net_core:3.1:*:*:*:*:*:*:*"}},
 		{"web app with no stack emits nothing", "microsoft.web/sites",
 			map[string]any{"siteConfig": map[string]any{"linuxFxVersion": ""}}, nil},
 	} {
@@ -57,6 +60,10 @@ func TestDecode_LinuxFxVersionShapes(t *testing.T) {
 		{"NODE|20-lts", "node.js", "20"},
 		{"PHP|8.2", "php", "8.2"},
 		{"DOTNETCORE|8.0", ".net", "8.0"},
+		{"DOTNETCORE|5.0", ".net", "5.0"},
+		{"DOTNETCORE|3.1", ".net_core", "3.1"},
+		{"DOTNETCORE|2.1", ".net_core", "2.1"},
+		{"DOTNETCORE|abc", "", ""},
 		{"JAVA|17-java17", "openjdk", "17"},
 		{"TOMCAT|10.0-java17", "tomcat", "10.0"},
 

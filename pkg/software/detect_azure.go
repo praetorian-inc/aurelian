@@ -1,6 +1,7 @@
 package software
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/praetorian-inc/aurelian/pkg/cpe"
@@ -68,16 +69,15 @@ func aksVersion(props map[string]any) []finding {
 // linuxFxVersion uses to the product NVD indexes. An unlisted stack yields
 // nothing.
 var webAppStackProducts = map[string]string{
-	"PYTHON":     "python",
-	"NODE":       "node.js",
-	"PHP":        "php",
-	"DOTNETCORE": ".net",
-	"DOTNET":     ".net",
-	"JAVA":       "openjdk",
-	"JAVASE":     "openjdk",
-	"TOMCAT":     "tomcat",
-	"RUBY":       "ruby",
-	"GO":         "go",
+	"PYTHON": "python",
+	"NODE":   "node.js",
+	"PHP":    "php",
+	"DOTNET": ".net",
+	"JAVA":   "openjdk",
+	"JAVASE": "openjdk",
+	"TOMCAT": "tomcat",
+	"RUBY":   "ruby",
+	"GO":     "go",
 }
 
 // webAppStack reads properties.siteConfig.linuxFxVersion, e.g. PYTHON|3.11,
@@ -110,14 +110,36 @@ func webAppStack(props map[string]any) []finding {
 		return []finding{imageFinding(value, "azure-linuxfxversion")}
 	}
 
-	product, ok := webAppStackProducts[stack]
-	if !ok {
+	version := cpe.NormalizeVersion(value)
+
+	var product string
+	if stack == "DOTNETCORE" {
+		// NVD indexes .NET Core (1.x-3.1) and .NET (5.0+) as separate
+		// products; the wrong one is a well-formed CPE that matches nothing.
+		major, ok := leadingMajor(version)
+		if !ok || major < 1 {
+			return nil
+		}
+		product = ".net_core"
+		if major >= 5 {
+			product = ".net"
+		}
+	} else if p, ok := webAppStackProducts[stack]; ok {
+		product = p
+	} else {
 		return nil
 	}
 	return []finding{{
 		product:  product,
-		version:  cpe.NormalizeVersion(value),
+		version:  version,
 		source:   "azure-linuxfxversion",
 		evidence: "linuxFxVersion=" + raw,
 	}}
+}
+
+// leadingMajor parses the digits before the first '.' of a version.
+func leadingMajor(version string) (int, bool) {
+	head, _, _ := strings.Cut(version, ".")
+	n, err := strconv.Atoi(head)
+	return n, err == nil
 }
