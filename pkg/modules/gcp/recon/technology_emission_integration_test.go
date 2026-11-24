@@ -38,7 +38,7 @@ func TestGCPTechnologyEmission(t *testing.T) {
 			"project-id":    []string{fixture.Output("project_id")},
 			"resource-type": []string{"all"},
 		},
-		Context: context.Background(),
+		Context: t.Context(),
 	}
 
 	p1 := pipeline.From(cfg)

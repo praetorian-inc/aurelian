@@ -8,14 +8,8 @@ import (
 )
 
 // azureDecoders maps an Azure resource type to its decoders. Keys are
-// lowercase, which is the form Resource Graph reports and the form decodersFor
-// canonicalises to.
-//
-// Azure detection is free: listAllQuery already projects `properties` and ARG
-// returns them inline, so unlike AWS there is no hydration step and no API
-// call. Detection hooks parseARGRow rather than an enricher because Azure
-// enrichers take *templates.ARGQueryResult and that stage is wired only into
-// configuration_scan.
+// lowercase, the form Resource Graph reports. listAllQuery already projects
+// `properties`, so there is no hydration step and no API call.
 var azureDecoders = map[string][]decoder{
 	"microsoft.dbforpostgresql/flexibleservers":  {azureVersionProp("version", "postgresql")},
 	"microsoft.dbformysql/flexibleservers":       {azureVersionProp("version", "mysql")},
@@ -42,11 +36,9 @@ func azureVersionProp(key, product string) decoder {
 	}
 }
 
-// aksVersion prefers currentKubernetesVersion over kubernetesVersion. A
-// cluster created at "1.30" reports that as kubernetesVersion and the patch it
-// actually runs as currentKubernetesVersion; the running patch is the real
-// observation, and the more precise the version the narrower the CVE set it
-// resolves to.
+// aksVersion prefers currentKubernetesVersion: a cluster created at "1.30"
+// reports that as kubernetesVersion and the patch it actually runs as
+// currentKubernetesVersion. Inventory should carry what is running.
 func aksVersion(props map[string]any) []finding {
 	raw, ok := stringProp(props, "currentKubernetesVersion")
 	key := "currentKubernetesVersion"
@@ -83,10 +75,9 @@ var webAppStackProducts = map[string]string{
 // webAppStack reads properties.siteConfig.linuxFxVersion, e.g. PYTHON|3.11,
 // NODE|20-lts, TOMCAT|10.0-java17 or DOCKER|nginx:1.25.3.
 //
-// siteConfig is read with a checked assertion: ARG returns it as a nested
-// object today, but a property bag is map[string]any and a value the schema
-// calls an object can arrive as nil, a string or a list. An unchecked
-// assertion here would panic inside list-all's hot path.
+// siteConfig is asserted, not assumed: a property bag is map[string]any, and
+// an object the schema promises can arrive as nil, a string or a list. An
+// unchecked assertion would panic inside list-all's hot path.
 func webAppStack(props map[string]any) []finding {
 	siteConfig, ok := props["siteConfig"].(map[string]any)
 	if !ok {
@@ -112,21 +103,11 @@ func webAppStack(props map[string]any) []finding {
 
 	version := cpe.NormalizeVersion(value)
 
-	var product string
+	product, ok := webAppStackProducts[stack]
 	if stack == "DOTNETCORE" {
-		// NVD indexes .NET Core (1.x-3.1) and .NET (5.0+) as separate
-		// products; the wrong one is a well-formed CPE that matches nothing.
-		major, ok := leadingMajor(version)
-		if !ok || major < 1 {
-			return nil
-		}
-		product = ".net_core"
-		if major >= 5 {
-			product = ".net"
-		}
-	} else if p, ok := webAppStackProducts[stack]; ok {
-		product = p
-	} else {
+		product, ok = dotnetProduct(version)
+	}
+	if !ok {
 		return nil
 	}
 	return []finding{{
@@ -137,9 +118,19 @@ func webAppStack(props map[string]any) []finding {
 	}}
 }
 
-// leadingMajor parses the digits before the first '.' of a version.
-func leadingMajor(version string) (int, bool) {
+// dotnetProduct resolves DOTNETCORE's product from the observed major. NVD
+// indexes .NET Core (1.x-3.1) separately from .NET (5.0+, after the rename),
+// so the stack name alone cannot name it and the wrong one is a well-formed
+// CPE that matches nothing.
+func dotnetProduct(version string) (string, bool) {
 	head, _, _ := strings.Cut(version, ".")
-	n, err := strconv.Atoi(head)
-	return n, err == nil
+	major, err := strconv.Atoi(head)
+	switch {
+	case err != nil || major < 1:
+		return "", false
+	case major >= 5:
+		return ".net", true
+	default:
+		return ".net_core", true
+	}
 }

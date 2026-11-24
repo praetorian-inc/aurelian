@@ -6,13 +6,10 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/cpe"
 )
 
-// gcpDecoders maps a GCP asset type to its decoders.
-//
-// Unlike AWS, these property bags are not a provider's generic schema output:
-// pkg/gcp/enumeration builds each one by hand from an API response it already
-// holds, so the keys below are the exact keys written there — clusters.go,
-// sql.go, functions.go and appengine.go. No hydration is needed or possible;
-// what the enumerator put in the bag is all there is.
+// gcpDecoders maps a GCP asset type to its decoders. pkg/gcp/enumeration
+// builds these property bags by hand, so the keys below are the exact keys
+// written in clusters.go, sql.go, functions.go and appengine.go, and no
+// hydration is possible — what the enumerator put in the bag is all there is.
 var gcpDecoders = map[string][]decoder{
 	"container.googleapis.com/Cluster":       {gkeVersion},
 	"sqladmin.googleapis.com/Instance":       {cloudSQLVersion},
@@ -70,12 +67,11 @@ func cloudSQLVersion(props map[string]any) []finding {
 	}}
 }
 
-// gcpRuntimeProduct is a product plus how GCP spells its version in a runtime
-// identifier. Cloud Functions and App Engine write the version with the
-// separator removed, so python311 is Python 3.11 and go121 is Go 1.21, while
-// nodejs20, java17 and dotnet8 carry a bare major. Which of the two applies is
-// a property of the language's own versioning, not of the digits, so it is
-// recorded per product rather than guessed from length.
+// gcpRuntimeProduct is a product plus how GCP spells its version. Cloud
+// Functions and App Engine drop the separator, so python311 is 3.11 and go121
+// is 1.21, while nodejs20 and java17 are bare majors. Which applies follows
+// the language's own versioning, so it is recorded rather than guessed from
+// digit count.
 type gcpRuntimeProduct struct {
 	product string
 	dotted  bool

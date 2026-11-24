@@ -1,7 +1,6 @@
 package enrichers_test
 
 import (
-	"context"
 	"slices"
 	"testing"
 
@@ -27,7 +26,7 @@ func runEnrichers(t *testing.T, r *output.GCPResource) {
 	enrichers := plugin.GetGCPEnrichers(r.ResourceType)
 	require.NotEmpty(t, enrichers, "no enricher registered for %s", r.ResourceType)
 	for _, enrich := range enrichers {
-		require.NoError(t, enrich(plugin.GCPEnricherConfig{Context: context.Background()}, r))
+		require.NoError(t, enrich(plugin.GCPEnricherConfig{Context: t.Context()}, r))
 	}
 }
 

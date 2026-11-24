@@ -6,15 +6,9 @@ import (
 	"strings"
 )
 
-// The decoder registry is partitioned per cloud. Each cloud's call site
-// registers itself for exactly the types it can see — the AWS enricher has no
-// business registering for microsoft.web/sites — and the AWS partition is what
-// pkg/software's reachability test holds against AWS's enumerated type list.
-//
-// registry is the union the lookup actually reads, keyed by the lowercased
-// resource type. Detect is called with whatever string the provider handed the
-// call site, and those spellings are not under aurelian's control: ARG returns
-// `type` lowercased today, but nothing in the API contract says it must.
+// registry is the union of the per-cloud decoder tables, keyed by lowercased
+// resource type: Detect is handed whatever spelling the provider used, and
+// ARG's lowercasing of `type` is current behaviour, not a contract.
 var registry map[string][]decoder
 
 func init() {
@@ -35,16 +29,17 @@ func decodersFor(resourceType string) []decoder {
 	return registry[strings.ToLower(resourceType)]
 }
 
-// RegisteredAWSTypes returns the AWS resource types Detect can decode, sorted.
-// It exists so a caller can register itself for exactly those types without
-// restating the list — a second copy would drift the moment a decoder is added.
+// RegisteredAWSTypes returns the AWS resource types Detect can decode, sorted,
+// so the AWS enricher registers for exactly these without a second list to
+// drift. The partition also keeps microsoft.* out of the AWS enricher and is
+// what the reachability test holds against AWS's enumerated types.
 func RegisteredAWSTypes() []string {
 	return slices.Sorted(maps.Keys(awsDecoders))
 }
 
 // RegisteredAzureTypes returns the Azure resource types Detect can decode,
 // sorted. Azure has no registration step — parseARGRow calls Detect for every
-// row — so this exists for tests and for symmetry.
+// row — so this is for tests.
 func RegisteredAzureTypes() []string {
 	return slices.Sorted(maps.Keys(azureDecoders))
 }

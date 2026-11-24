@@ -176,12 +176,9 @@ func parseARGRow(row any, sub azuretypes.SubscriptionInfo) (output.AzureResource
 		tryUnmarshalJSONStrings(resource.Properties)
 	}
 
-	// Azure detection hooks here rather than the enricher registry: Azure
-	// enrichers take *templates.ARGQueryResult and that stage is wired only
-	// into configuration_scan, while parseARGRow is the single function that
-	// builds every AzureResource. It costs nothing — listAllQuery already
-	// projects properties and ARG returns them inline, so there is no
-	// hydration step and no API call. software.Detect is pure.
+	// Detection hooks here rather than the enricher registry: Azure enrichers
+	// take *templates.ARGQueryResult and that stage is wired only into
+	// configuration_scan, while parseARGRow builds every AzureResource.
 	//
 	// After tryUnmarshalJSONStrings, not before: ARG can hand back a nested
 	// object as a JSON string, and a decoder reading a nested path would see

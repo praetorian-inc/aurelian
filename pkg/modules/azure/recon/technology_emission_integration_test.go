@@ -44,7 +44,7 @@ func TestAzureTechnologyEmission(t *testing.T) {
 			Args: map[string]any{
 				"subscription-ids": []string{fixture.Output("subscription_id")},
 			},
-			Context: context.Background(),
+			Context: t.Context(),
 		})
 		require.NoError(t, err)
 
