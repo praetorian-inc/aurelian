@@ -11,8 +11,6 @@ package software
 
 import (
 	"fmt"
-	"maps"
-	"slices"
 	"strings"
 
 	"github.com/praetorian-inc/aurelian/pkg/cpe"
@@ -39,11 +37,11 @@ type finding struct {
 // containers.
 type decoder func(props map[string]any) []finding
 
-// registry maps a resource type to its decoders. It holds a slice rather than a
-// single decoder because one type can carry software in two unrelated places:
-// a Lambda function has both a managed runtime and, when PackageType is Image,
-// a container image, and each needs its own Source.
-var registry = map[string][]decoder{
+// awsDecoders maps an AWS resource type to its decoders. It holds a slice
+// rather than a single decoder because one type can carry software in two
+// unrelated places: a Lambda function has both a managed runtime and, when
+// PackageType is Image, a container image, and each needs its own Source.
+var awsDecoders = map[string][]decoder{
 	"AWS::RDS::DBInstance":               {rdsEngine},
 	"AWS::RDS::DBCluster":                {rdsEngine},
 	"AWS::Lambda::Function":              {lambdaRuntime, lambdaImageURI},
@@ -73,7 +71,7 @@ func Detect(resourceType string, props map[string]any) []output.Technology {
 	}
 
 	var findings []finding
-	for _, decode := range registry[resourceType] {
+	for _, decode := range decodersFor(resourceType) {
 		findings = append(findings, decode(props)...)
 	}
 	return resolveFindings(findings)
@@ -107,7 +105,7 @@ func resolveFindings(findings []finding) []output.Technology {
 // decode runs a type's decoders in order and returns the first product and
 // version extracted, before resolution. DecodeForTest exports it.
 func decode(resourceType string, props map[string]any) (product, version string) {
-	for _, d := range registry[resourceType] {
+	for _, d := range decodersFor(resourceType) {
 		for _, f := range d(props) {
 			if f.product != "" {
 				return f.product, f.version
@@ -340,9 +338,3 @@ func stringProp(props map[string]any, key string) (string, bool) {
 
 func isDigit(r rune) bool { return r >= '0' && r <= '9' }
 
-// RegisteredTypes returns the resource types Detect can decode, sorted. It
-// exists so a caller can register itself for exactly those types without
-// restating the list — a second copy would drift the moment a decoder is added.
-func RegisteredTypes() []string {
-	return slices.Sorted(maps.Keys(registry))
-}

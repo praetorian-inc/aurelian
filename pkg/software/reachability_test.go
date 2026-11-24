@@ -35,7 +35,7 @@ func TestEveryDecodedTypeIsEnumerated(t *testing.T) {
 	require.Contains(t, all, "AWS::Route53::HostedZone",
 		"loader blank-import appears stripped; GetAll() is no longer the real union")
 
-	registered := software.RegisteredTypes()
+	registered := software.RegisteredAWSTypes()
 	require.NotEmpty(t, registered, "no decoders registered; the check would be vacuous")
 
 	for _, rt := range registered {

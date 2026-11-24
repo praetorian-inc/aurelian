@@ -10,7 +10,7 @@ func init() {
 	// Register for exactly the types software.Detect can decode. Reading the
 	// list from the decoder registry keeps the two from drifting when a
 	// decoder is added.
-	for _, resourceType := range software.RegisteredTypes() {
+	for _, resourceType := range software.RegisteredAWSTypes() {
 		plugin.RegisterEnricher(resourceType, enrichTechnologies)
 	}
 }
