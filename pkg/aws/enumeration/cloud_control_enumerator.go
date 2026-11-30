@@ -219,6 +219,22 @@ func (cc *CloudControlEnumerator) requiresSpecialIdentifier(resourceType, resour
 		"AWS::ApiGatewayV2::Api":        trimResourcePrefix("/apis/"),
 		"AWS::Redshift::Cluster":        trimResourcePrefix("cluster:"),
 
+		// A canonical log group ARN — what the console, the CLI and
+		// Terraform emit — carries a "log-group:" resource prefix, and from
+		// the CloudWatch Logs API also a trailing ":*" meaning "every stream
+		// in this group". Cloud Control identifies the group by its bare
+		// name, so both have to come off or GetResource returns
+		// ResourceNotFoundException.
+		//
+		// This is not the shape Guard sends. BuildResourceARN has no case for
+		// log groups, so list-all emits
+		// arn:aws:logs:<region>:<account>:<name> with no resource prefix, and
+		// Guard stores and returns that. Round-tripping Aurelian's own ARN
+		// has always worked and does not reach this entry; parseLogGroupName
+		// leaves that form untouched. This only makes an ARN a user copied
+		// from AWS work the same way.
+		"AWS::Logs::LogGroup": parseLogGroupName,
+
 		"AWS::ElasticBeanstalk::Environment": cc.parseBeanstalkEnvironmentName,
 	}
 
@@ -258,6 +274,16 @@ func (cc *CloudControlEnumerator) parseCloudFormationStackID(_, stackID string) 
 // prefix from an ARN, yielding the bare name/ID that Cloud Control's
 // GetResource expects (e.g. "distribution/E124R3VALIF56C" -> "E124R3VALIF56C").
 // An identifier that does not carry the prefix is returned unchanged.
+// parseLogGroupName extracts the bare log group name from a log group ARN's
+// resource segment, which Cloud Control uses as the identifier.
+//
+//	log-group:/my/group    -> /my/group
+//	log-group:/my/group:*  -> /my/group
+func parseLogGroupName(_, resourceID string) string {
+	name := strings.TrimPrefix(resourceID, "log-group:")
+	return strings.TrimSuffix(name, ":*")
+}
+
 func trimResourcePrefix(prefix string) func(string, string) string {
 	return func(_, resourceID string) string {
 		return strings.TrimPrefix(resourceID, prefix)
