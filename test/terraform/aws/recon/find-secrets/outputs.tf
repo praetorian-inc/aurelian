@@ -61,3 +61,9 @@ output "ssm_versioned_document_name" {
 output "ssm_versioned_document_arn" {
   value = aws_ssm_document.versioned.arn
 }
+
+# Guard targets find-secrets per resource by ARN, and passes logs-since only
+# for AWS::Logs::LogGroup. The by-ARN tests need the ARN, not just the name.
+output "log_group_arn" {
+  value = aws_cloudwatch_log_group.with_secret.arn
+}
