@@ -2,10 +2,16 @@ package enrichers
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/ecr"
+	ecrtypes "github.com/aws/aws-sdk-go-v2/service/ecr/types"
 	"github.com/google/go-containerregistry/pkg/authn"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/praetorian-inc/aurelian/pkg/output"
@@ -171,4 +177,219 @@ func TestEnrichTechnologies_ResourcesWithNoImageMakeNoCall(t *testing.T) {
 
 	assert.Zero(t, *calls)
 	assert.Contains(t, cpeSet(r), "cpe:2.3:a:postgresql:postgresql:15.4:*:*:*:*:*:*:*")
+}
+
+// --- ECR authentication ---
+//
+// ecr:GetAuthorizationToken takes no registry argument: it returns a token for
+// whoever calls it. The fake mirrors that, minting a token that names the
+// credentials it was called with, so a token crossing accounts is visible.
+
+type fakeECR struct {
+	mu    *sync.Mutex
+	calls *int
+	token string
+	err   error
+}
+
+func (f *fakeECR) GetAuthorizationToken(context.Context, *ecr.GetAuthorizationTokenInput, ...func(*ecr.Options)) (*ecr.GetAuthorizationTokenOutput, error) {
+	f.mu.Lock()
+	*f.calls++
+	f.mu.Unlock()
+	if f.err != nil {
+		return nil, f.err
+	}
+	encoded := base64.StdEncoding.EncodeToString([]byte("AWS:" + f.token))
+	return &ecr.GetAuthorizationTokenOutput{
+		AuthorizationData: []ecrtypes.AuthorizationData{{AuthorizationToken: aws.String(encoded)}},
+	}, nil
+}
+
+// withECR swaps the ECR client constructor and empties the package-level auth
+// cache, which otherwise carries one test's tokens into the next.
+func withECR(t *testing.T, err error) *int {
+	t.Helper()
+	original := newECRClient
+	t.Cleanup(func() {
+		newECRClient = original
+		ecrAuthCache.Clear()
+	})
+	ecrAuthCache.Clear()
+
+	var mu sync.Mutex
+	calls := 0
+	newECRClient = func(cfg aws.Config) ecrAuthClient {
+		creds, _ := cfg.Credentials.Retrieve(context.Background())
+		return &fakeECR{mu: &mu, calls: &calls, token: "token-for-" + creds.AccessKeyID, err: err}
+	}
+	return &calls
+}
+
+// scanning returns the config for a scan running as account, whose credentials
+// the fake ECR client reports back in the token it mints.
+func scanning(t *testing.T, account string) plugin.EnricherConfig {
+	t.Helper()
+	return plugin.EnricherConfig{
+		Context: t.Context(),
+		AWSConfig: aws.Config{
+			Region:      "us-east-1",
+			Credentials: credentials.NewStaticCredentialsProvider(account, "secret", ""),
+		},
+	}
+}
+
+func passwordOf(t *testing.T, auth authn.Authenticator) string {
+	t.Helper()
+	require.NotNil(t, auth)
+	ac, err := auth.Authorization()
+	require.NoError(t, err)
+	return ac.Password
+}
+
+func ecrRef(account string) string {
+	return account + ".dkr.ecr.us-east-1.amazonaws.com/app:v1"
+}
+
+func TestAuthFor_SameAccountRegistryGetsTheScannersCredentials(t *testing.T) {
+	calls := withECR(t, nil)
+
+	auth := authFor(t.Context(), scanning(t, "111111111111"), "111111111111", ecrRef("111111111111"))
+
+	assert.Equal(t, "token-for-111111111111", passwordOf(t, auth))
+	assert.Equal(t, 1, *calls)
+}
+
+func TestAuthFor_CrossAccountReferenceAuthenticatesAnonymously(t *testing.T) {
+	// A task definition names a registry belonging to someone else. The
+	// scanner's token is valid for its own registry only, so sending it there
+	// leaks it and buys nothing. Anonymous, exactly as a non-ECR host.
+	calls := withECR(t, nil)
+
+	auth := authFor(t.Context(), scanning(t, "111111111111"), "111111111111", ecrRef("222222222222"))
+
+	assert.Nil(t, auth)
+	assert.Zero(t, *calls, "no token may be minted for a registry we will not authenticate to")
+}
+
+func TestAuthFor_ATokenMintedForOneAccountIsNeverReturnedForAnother(t *testing.T) {
+	// The cross-tenant case, in the order that defeats a host-keyed cache:
+	// B is scanned first and its own registry is cached, then A names that
+	// same host. A must not be handed B's token.
+	withECR(t, nil)
+	host := "222222222222.dkr.ecr.us-east-1.amazonaws.com"
+
+	b := authFor(t.Context(), scanning(t, "222222222222"), "222222222222", ecrRef("222222222222"))
+	require.Equal(t, "token-for-222222222222", passwordOf(t, b))
+
+	a := authFor(t.Context(), scanning(t, "111111111111"), "111111111111", host+"/app:v1")
+
+	assert.Nil(t, a, "account 111111111111 must not receive 222222222222's token")
+}
+
+func TestAuthFor_AnAccountsOwnTokenIsNotPoisonedByAnotherScan(t *testing.T) {
+	// The denial direction: A names B's host first. Whatever that stores must
+	// not be what B gets when B is scanned.
+	withECR(t, nil)
+	host := "222222222222.dkr.ecr.us-east-1.amazonaws.com"
+
+	require.Nil(t, authFor(t.Context(), scanning(t, "111111111111"), "111111111111", host+"/seed:1"))
+
+	b := authFor(t.Context(), scanning(t, "222222222222"), "222222222222", host+"/app:v1")
+
+	assert.Equal(t, "token-for-222222222222", passwordOf(t, b))
+}
+
+func TestAuthFor_UnknownScannedAccountAuthenticatesAnonymously(t *testing.T) {
+	calls := withECR(t, nil)
+
+	auth := authFor(t.Context(), scanning(t, "111111111111"), "", ecrRef("111111111111"))
+
+	assert.Nil(t, auth)
+	assert.Zero(t, *calls)
+}
+
+func TestAuthFor_CachedTokenIsReusedUntilItExpires(t *testing.T) {
+	calls := withECR(t, nil)
+	cfg := scanning(t, "111111111111")
+
+	for range 10 {
+		require.Equal(t, "token-for-111111111111",
+			passwordOf(t, authFor(t.Context(), cfg, "111111111111", ecrRef("111111111111"))))
+	}
+
+	assert.Equal(t, 1, *calls)
+}
+
+func TestAuthFor_ExpiredEntryIsRefetched(t *testing.T) {
+	// An ECR token is valid twelve hours. A process outliving one must mint
+	// another, not keep handing out the dead one.
+	calls := withECR(t, nil)
+	cfg := scanning(t, "111111111111")
+
+	base := time.Now()
+	ecrAuthNow = func() time.Time { return base }
+	t.Cleanup(func() { ecrAuthNow = time.Now })
+
+	require.NotNil(t, authFor(t.Context(), cfg, "111111111111", ecrRef("111111111111")))
+	ecrAuthNow = func() time.Time { return base.Add(ecrAuthTTL + time.Minute) }
+	require.NotNil(t, authFor(t.Context(), cfg, "111111111111", ecrRef("111111111111")))
+
+	assert.Equal(t, 2, *calls)
+}
+
+func TestAuthFor_FailureIsCachedBrieflyThenRetried(t *testing.T) {
+	calls := withECR(t, errors.New("denied"))
+	cfg := scanning(t, "111111111111")
+
+	base := time.Now()
+	ecrAuthNow = func() time.Time { return base }
+	t.Cleanup(func() { ecrAuthNow = time.Now })
+
+	require.Nil(t, authFor(t.Context(), cfg, "111111111111", ecrRef("111111111111")))
+	require.Nil(t, authFor(t.Context(), cfg, "111111111111", ecrRef("111111111111")))
+	assert.Equal(t, 1, *calls, "a denied registry is not re-attempted per image")
+
+	ecrAuthNow = func() time.Time { return base.Add(ecrAuthFailureTTL + time.Second) }
+	require.Nil(t, authFor(t.Context(), cfg, "111111111111", ecrRef("111111111111")))
+	assert.Equal(t, 2, *calls, "a transient denial must not be permanent in a long-lived process")
+}
+
+func TestAuthFor_NonECRHostIsAnonymous(t *testing.T) {
+	calls := withECR(t, nil)
+
+	assert.Nil(t, authFor(t.Context(), scanning(t, "111111111111"), "111111111111", "nginx:1.25.5"))
+	assert.Nil(t, authFor(t.Context(), scanning(t, "111111111111"), "111111111111",
+		"111111111111.dkr.ecr.us-east-1.amazonaws.com.evil.example/app:v1"))
+	assert.Zero(t, *calls)
+}
+
+func taskDefIn(account string, images ...string) *output.AWSResource {
+	r := taskDef(images...)
+	r.AccountRef = account
+	return r
+}
+
+func TestEnrichTechnologies_OneTenantsImageConfigIsNotServedToAnother(t *testing.T) {
+	// The config cache is process-wide too. Keyed on the reference alone, a
+	// private image read under one account's credentials would be handed to
+	// the next account that names the same reference.
+	ref := "222222222222.dkr.ecr.us-east-1.amazonaws.com/app:v1"
+	calls := withFetcher(t, map[string][]string{ref: {"PYTHON_VERSION=3.11.18"}}, nil)
+
+	cfg := plugin.EnricherConfig{Context: t.Context()}
+	require.NoError(t, enrichTechnologies(cfg, taskDefIn("222222222222", ref)))
+	require.NoError(t, enrichTechnologies(cfg, taskDefIn("111111111111", ref)))
+
+	assert.Equal(t, 2, *calls, "each account's scan reads the registry with its own credentials")
+}
+
+func TestEnrichTechnologies_OneAccountStillFetchesEachReferenceOnce(t *testing.T) {
+	calls := withFetcher(t, map[string][]string{"myorg/app:v1": {"RUBY_VERSION=3.3.14"}}, nil)
+	cfg := plugin.EnricherConfig{Context: t.Context()}
+
+	for range 50 {
+		require.NoError(t, enrichTechnologies(cfg, taskDefIn("111111111111", "myorg/app:v1")))
+	}
+
+	assert.Equal(t, 1, *calls)
 }
