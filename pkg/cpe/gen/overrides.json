@@ -1,0 +1,14 @@
+{
+  "deny": [
+    {
+      "product": "go",
+      "vendor": "ecies",
+      "reason": "An ECIES encryption library, not the Go toolchain. 12 dictionary records against golang:go's 377, and target_sw is '*' on both, so the mechanical gate cannot separate them. Measured 2026-11-30: ecies:go:1 matched 1 CVE for a Lambda Go runtime."
+    },
+    {
+      "product": "redis",
+      "vendor": "redislabs",
+      "reason": "Pre-rename Redis Labs. NVD never deprecated it to redis:redis: 5 of 260 records are deprecated and all point back at redislabs:redis itself. Measured 2026-11-30: redislabs:redis:6.0 matched 1 CVE that redis:redis:6.0 already covers."
+    }
+  ]
+}

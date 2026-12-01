@@ -115,6 +115,16 @@ func run() error {
 	log.Printf("cve corpus named %d products; merged %d vendor spellings the dictionary lacked, %d -> %d products",
 		len(cveTable), added, dictOnly, len(table))
 
+	// Curated layer, last: the mechanical gates have had their say and this
+	// removes what measurement says they still get wrong. See overrides.go.
+	ov, err := loadOverrides()
+	if err != nil {
+		return err
+	}
+	droppedByOverride, unmatched := applyOverrides(table, ov)
+	log.Printf("overrides: dropped %d vendor pairs, %d entries matched nothing %v",
+		droppedByOverride, len(unmatched), unmatched)
+
 	// `go generate` runs a directive with the working directory set to the
 	// package that holds it, i.e. pkg/cpe. An explicit argument overrides that
 	// for a manual `go run ./pkg/cpe/gen <dir>` from the repository root.
