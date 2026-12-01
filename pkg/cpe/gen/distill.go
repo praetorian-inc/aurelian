@@ -140,7 +140,14 @@ func DistillChunkWithIndex(body []byte, into Table, idx DeprecationIndex) error 
 
 	for _, p := range chunk.Products {
 		ref, ok := parseCPE(p.CPE.CPEName)
-		if !ok {
+		if !ok || hostedElsewhere(ref.TargetSW) {
+			// The original decides too, not only the resolved name. This
+			// record is keyed on the original's product, so a hosted original
+			// deprecated to a clean-looking successor would put the host
+			// application's vendor back under the standalone product — the
+			// exact false positive the gate exists to kill. A VS Code
+			// extension renamed to its own product is still a VS Code
+			// extension.
 			continue
 		}
 

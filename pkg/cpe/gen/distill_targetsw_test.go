@@ -86,3 +86,22 @@ func TestHarvestCVEChunk_DropsHostedTargetSW(t *testing.T) {
 	assert.Contains(t, keys(into["kubernetes"]), "kubernetes")
 	assert.NotContains(t, keys(into["kubernetes"]), "jenkins")
 }
+
+// A hosted record deprecated to a clean successor. The gate must read both:
+// the original says what the product key means, and a VS Code extension
+// renamed to its own product is still a VS Code extension.
+const hostedToCleanChunk = `{"products":[
+{"cpe":{"cpeName":"cpe:2.3:a:microsoft:python:1.0:*:*:*:*:visual_studio_code:*:*","deprecated":true,
+ "deprecatedBy":[{"cpeName":"cpe:2.3:a:microsoft:python_extension:1.0:*:*:*:*:*:*:*"}]}},
+{"cpe":{"cpeName":"cpe:2.3:a:microsoft:python_extension:1.0:*:*:*:*:*:*:*","deprecated":false,"deprecatedBy":[]}}
+]}`
+
+// The mirror of TestDistillChunk_GatesOnTheSuccessorsTargetSW, in the
+// direction that re-injects the exact false positive this gate exists to
+// kill: the record is keyed on the ORIGINAL's product, so a hosted original
+// puts `microsoft` back under `python` however clean its successor looks.
+func TestDistillChunk_GatesOnTheOriginalsTargetSW(t *testing.T) {
+	into := Table{}
+	require.NoError(t, DistillChunk([]byte(hostedToCleanChunk), into))
+	assert.NotContains(t, keys(into["python"]), "microsoft")
+}

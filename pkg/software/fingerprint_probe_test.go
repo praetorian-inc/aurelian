@@ -13,6 +13,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/software"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // The resolution rule this package shipped before 2026-11-30 was justified by
@@ -145,6 +146,11 @@ func TestProbe_AgainstLiveNVD(t *testing.T) {
 			t.Errorf("emitted %s, which is %s", tech.CPE, what)
 		}
 		n, ok := cveCount(t, tech.CPE)
+		// Paced on every attempt, not only on success. Sleeping only after a
+		// 200 removes the throttle exactly when NVD has started refusing, so
+		// one 429 would cascade into 25 more and the run would report a
+		// confident measurement of three CPEs.
+		time.Sleep(nvdRate)
 		if !ok {
 			continue
 		}
@@ -153,9 +159,16 @@ func TestProbe_AgainstLiveNVD(t *testing.T) {
 			matching++
 		}
 		t.Logf("%6d  %s  (%s)", n, tech.CPE, tech.Source)
-		time.Sleep(nvdRate)
 	}
 	t.Logf("%d of %d queried CPEs match at least one CVE", matching, total)
+
+	// Without a floor, a run that reached NVD twice and gave up reports
+	// "2 of 2 match" and passes, and so does one that reached it zero times.
+	// A measurement that covered almost nothing must not read as a clean
+	// bill of health for the table.
+	require.Greaterf(t, total, len(emitted)*3/4,
+		"only %d of %d CPEs were queried successfully; NVD refused too many for this to measure anything",
+		total, len(emitted))
 }
 
 // cveCount returns how many CVEs NVD matches the CPE to. A transport or

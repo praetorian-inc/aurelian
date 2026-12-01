@@ -32,6 +32,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
+    defaults:
+      run:
+        # GitHub's implicit default is `bash -e {0}` — no pipefail — so a step
+        # that pipes into tee reports tee's exit status and a failed generate
+        # or probe reads as success. `shell: bash` is `bash --noprofile --norc
+        # -eo pipefail {0}`. Declared once here so no later step can forget it.
+        shell: bash
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
