@@ -16,26 +16,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The resolution rule this package shipped before 2026-11-30 was justified by
-// a measurement nobody re-ran. It was taken on one product (rabbitmq 3.13.7),
-// generalised into "a homonym vendor never shipped the observed version, so it
-// matches no CVE", and held for eight days until a live guard deployment found
-// a third of the emitted edges naming the wrong software.
+// The rule this package shipped before 2026-11-30 was justified by a
+// measurement taken on one product and never re-run. This file is that
+// measurement, committed, so the next rule change has to face it.
 //
-// This file is that measurement, committed, so the next rule change has to
-// face it.
-//
-// Be precise about what it does and does not catch. bannedVendors names the
-// three mistakes found on 2026-11-30; it detects their return, not a fourth
-// category nobody has seen. The general guard is
-// TestProbe_EmissionMatchesTheCommittedSnapshot, which cannot recognise wrong
-// software either but turns any change in what aurelian claims about a
-// tenant's estate into a diff somebody has to approve.
-//
-// Only TestProbe_AgainstLiveNVD reaches NVD, so only it is gated: the
-// scheduled table refresh runs it (see .github/workflows/cpe-refresh.yml),
-// ordinary CI does not. The other three run everywhere and are the real
-// gate.
+// What catches what: bannedVendors detects the return of three known
+// mistakes, not a fourth nobody has seen; the snapshot test is the general
+// guard, turning any change in what aurelian claims about an estate into a
+// diff somebody must approve. Only TestProbe_AgainstLiveNVD reaches NVD and
+// so is the only gated one.
 //
 //	AURELIAN_NVD_PROBE=1 go test ./pkg/software/ -run Probe -v -timeout 20m
 const probeEnv = "AURELIAN_NVD_PROBE"
@@ -44,8 +33,8 @@ const probeEnv = "AURELIAN_NVD_PROBE"
 // 6.5s leaves headroom for a retry without tripping it.
 const nvdRate = 6500 * time.Millisecond
 
-// probeCorpus is a representative observation per tier-1 decoder across all
-// three clouds — the same 22 that produced the 2026-11-30 measurement.
+// probeCorpus is one representative observation per tier-1 decoder across the
+// three clouds.
 var probeCorpus = []struct {
 	name, resourceType string
 	props              map[string]any
@@ -74,15 +63,13 @@ var probeCorpus = []struct {
 	{"cloud function go", "cloudfunctions.googleapis.com/Function", map[string]any{"runtime": "go121"}},
 }
 
-// bannedVendors are the vendors measured on 2026-11-30 as naming software no
-// managed cloud service runs. None may appear for any observation above.
+// bannedVendors name software no managed cloud service runs. None may appear
+// for any observation above.
 //
-// redislabs:redis is deliberately absent. It looks like the same kind of
-// mistake — a pre-rename vendor NVD never deprecated — and it was in this list
-// until the CVE sets were compared: redislabs:redis:6.0 matches CVE-2021-32761
-// and redis:redis:6.0 matches twenty others, with no overlap. Dropping it
-// would lose a real Redis CVE. A stale-looking vendor is not evidence of a
-// wrong one; only the CVE sets are.
+// redislabs:redis is deliberately absent, and was in this list until the CVE
+// sets were compared: redislabs:redis:6.0 matches CVE-2021-32761 and
+// redis:redis:6.0 matches twenty others, with no overlap. A stale-looking
+// vendor is not evidence of a wrong one; only the CVE sets are.
 var bannedVendors = map[string]string{
 	"microsoft:python":   "the VS Code Python extension",
 	"jenkins:kubernetes": "a Jenkins plugin",
@@ -97,8 +84,7 @@ func vendorProductOf(cpeString string) string {
 	return c[3] + ":" + c[4]
 }
 
-// TestProbe_NoEmittedCPENamesTheWrongSoftware is the offline half: it needs no
-// network and states the invariant the gates exist to hold.
+// The offline invariant the gates exist to hold.
 func TestProbe_NoEmittedCPENamesTheWrongSoftware(t *testing.T) {
 	for _, tc := range probeCorpus {
 		t.Run(tc.name, func(t *testing.T) {
@@ -112,8 +98,8 @@ func TestProbe_NoEmittedCPENamesTheWrongSoftware(t *testing.T) {
 	}
 }
 
-// TestProbe_EveryObservationStillFingerprints guards the other direction: a
-// gate that silenced the corpus would "fix" accuracy by emitting nothing.
+// The other direction: a gate that silenced the corpus would "fix" accuracy
+// by emitting nothing.
 func TestProbe_EveryObservationStillFingerprints(t *testing.T) {
 	for _, tc := range probeCorpus {
 		assert.NotEmpty(t, software.Detect(tc.resourceType, tc.props),
@@ -121,17 +107,13 @@ func TestProbe_EveryObservationStillFingerprints(t *testing.T) {
 	}
 }
 
-// TestProbe_AgainstLiveNVD counts, for every emitted CPE, how many CVEs NVD
-// matches it to under NVD's own range semantics, and logs the table.
-//
-// It asserts only what it can prove offline plus one live invariant: nothing
-// banned appears. The counts are reported, not asserted — they move as NVD
-// publishes, and a test that pinned them would fail for the wrong reason. A
-// reviewer reads the log to see coverage move.
+// Counts how many CVEs NVD matches each emitted CPE to, and logs the table.
+// Counts are reported, not asserted: they move as NVD publishes, and a pinned
+// count would fail for the wrong reason.
 //
 // virtualMatchString is NVD's expansion endpoint, not the cpeMatch windows a
-// consumer's matcher evaluates. The two correlate but are not the same
-// measurement, so these counts are not any consumer's expected output.
+// consumer's matcher evaluates, so these counts are not any consumer's
+// expected output.
 func TestProbe_AgainstLiveNVD(t *testing.T) {
 	if os.Getenv(probeEnv) != "1" {
 		t.Skipf("set %s=1 to run (reaches nvd.nist.gov, ~6.5s per CPE)", probeEnv)
@@ -157,10 +139,8 @@ func TestProbe_AgainstLiveNVD(t *testing.T) {
 			t.Errorf("emitted %s, which is %s", tech.CPE, what)
 		}
 		n, ok := cveCount(t, tech.CPE)
-		// Paced on every attempt, not only on success. Sleeping only after a
-		// 200 removes the throttle exactly when NVD has started refusing, so
-		// one 429 would cascade into 25 more and the run would report a
-		// confident measurement of three CPEs.
+		// Paced on every attempt: sleeping only after a 200 drops the
+		// throttle exactly when NVD starts refusing, so one 429 cascades.
 		time.Sleep(nvdRate)
 		if !ok {
 			continue
@@ -174,17 +154,14 @@ func TestProbe_AgainstLiveNVD(t *testing.T) {
 	t.Logf("%d of %d queried CPEs match at least one CVE", matching, total)
 
 	// Without a floor, a run that reached NVD twice and gave up reports
-	// "2 of 2 match" and passes, and so does one that reached it zero times.
-	// A measurement that covered almost nothing must not read as a clean
-	// bill of health for the table.
+	// "2 of 2 match" and passes, as does one that reached it zero times.
 	require.Greaterf(t, total, len(emitted)*3/4,
 		"only %d of %d CPEs were queried successfully; NVD refused too many for this to measure anything",
 		total, len(emitted))
 }
 
 // cveCount returns how many CVEs NVD matches the CPE to. A transport or
-// status failure reports !ok and is skipped rather than failed: the probe
-// measures our table, not NVD's uptime.
+// status failure reports !ok: the probe measures our table, not NVD's uptime.
 func cveCount(t *testing.T, cpeString string) (int, bool) {
 	t.Helper()
 	q := url.Values{"virtualMatchString": {cpeString}, "resultsPerPage": {"1"}}
@@ -194,7 +171,6 @@ func cveCount(t *testing.T, cpeString string) (int, bool) {
 		t.Logf("build request for %s: %v", cpeString, err)
 		return 0, false
 	}
-	// A generic client name: the probe says nothing about who is running it.
 	req.Header.Set("User-Agent", "aurelian-cpe-probe/1.0")
 
 	resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(req)
@@ -218,13 +194,9 @@ func cveCount(t *testing.T, cpeString string) (int, bool) {
 	return body.TotalResults, true
 }
 
-// snapshotPath holds every CPE the corpus emits, sorted. It is the general
-// guard the bannedVendors list is not: that list names the three mistakes
-// found on 2026-11-30, so a rule change that introduces a *fourth* category
-// of wrong software passes every other assertion in this file. A snapshot
-// cannot recognise wrong software, but it makes every change to what we
-// claim about a tenant's estate show up as a line a human has to approve —
-// and the monthly refresh PR is where they see it.
+// snapshotPath holds every CPE the corpus emits, sorted. It cannot recognise
+// wrong software, but it makes every change to what we claim about a tenant's
+// estate show up as a line a human must approve, in the monthly refresh PR.
 const snapshotPath = "testdata/fingerprint_snapshot.txt"
 
 func emittedSnapshot() []string {

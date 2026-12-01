@@ -182,16 +182,10 @@ func lambdaRuntime(props map[string]any) []finding {
 		return nil
 	}
 
-	// go1.x names the runtime family, not a version: the `1` is Go's permanent
-	// major and AWS patches the toolchain underneath it without publishing a
-	// point release through ListResources. Normalised it becomes version "1",
-	// which matched 151 CVEs under the correct vendor golang:go when measured
-	// against live NVD on 2026-11-30 — every Go Lambda in a tenant inheriting
-	// the whole history of the language.
-	//
-	// Matched exactly rather than by prefix, so a real version keeps emitting:
-	// a future go1.22 is an observation, and Cloud Functions' go121 already is
-	// one.
+	// go1.x names the runtime family, not a version — the `1` is Go's
+	// permanent major. It normalises to "1", which matched 151 CVEs under the
+	// correct vendor golang:go: every Go Lambda inheriting the language's
+	// whole history. Matched exactly, so a real go1.22 still emits.
 	if strings.EqualFold(raw, "go1.x") {
 		return nil
 	}

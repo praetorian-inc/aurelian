@@ -139,15 +139,11 @@ func DistillChunkWithIndex(body []byte, into Table, idx DeprecationIndex) error 
 	}
 
 	for _, p := range chunk.Products {
+		// Both ends are gated: this records the original's product under the
+		// resolved name's vendor, so a hosted record on either side would put
+		// a host application's vendor under a standalone product.
 		ref, ok := parseCPE(p.CPE.CPEName)
 		if !ok || hostedElsewhere(ref.TargetSW) {
-			// The original decides too, not only the resolved name. This
-			// record is keyed on the original's product, so a hosted original
-			// deprecated to a clean-looking successor would put the host
-			// application's vendor back under the standalone product — the
-			// exact false positive the gate exists to kill. A VS Code
-			// extension renamed to its own product is still a VS Code
-			// extension.
 			continue
 		}
 
@@ -157,9 +153,6 @@ func DistillChunkWithIndex(body []byte, into Table, idx DeprecationIndex) error 
 		}
 
 		for _, name := range names {
-			// The resolved name is what the lookup stands for, so its
-			// target_sw is what decides: a record deprecated in favour of a
-			// hosted one contributes nothing.
 			live, ok := parseCPE(name)
 			if !ok || hostedElsewhere(live.TargetSW) {
 				continue
@@ -182,10 +175,9 @@ func successorsOf(by []struct {
 	return out
 }
 
-// cpeRef is the part of a CPE 2.3 application entry this generator reads, as
-// **unescaped literals**: NVD publishes `notepad\+\+` and the table keys on
-// `notepad++`, because callers spell a product the plain way and assemble
-// re-applies the escaping on the way out.
+// cpeRef holds the fields this generator reads, as unescaped literals: NVD
+// publishes `notepad\+\+` and the table keys on `notepad++`, because callers
+// spell a product the plain way and assemble re-escapes on the way out.
 type cpeRef struct {
 	Vendor   string
 	Product  string
@@ -194,9 +186,8 @@ type cpeRef struct {
 }
 
 // parseCPE returns the fields of a well-formed 13-component CPE 2.3
-// application entry. Anything else is rejected outright rather than partially
-// read: a short name would otherwise index out of range, and a long one would
-// read the wrong component as target_sw.
+// application entry. Anything else is rejected rather than partially read: a
+// long name would otherwise yield the wrong component as target_sw.
 func parseCPE(name string) (cpeRef, bool) {
 	c := splitEscaped(name)
 	if len(c) != 13 || c[0] != "cpe" || c[1] != "2.3" || c[2] != "a" {
@@ -210,19 +201,14 @@ func parseCPE(name string) (cpeRef, bool) {
 	}, true
 }
 
-// hostedElsewhere reports whether target_sw names a host application, meaning
-// the record describes software running *inside* that application rather than
-// the standalone product.
+// hostedElsewhere reports whether target_sw names a host application — the
+// record describes software running inside it, which a managed cloud service
+// never is. It is what keeps the VS Code Python extension and the Jenkins
+// Kubernetes plugin out of the table; no version rule can, since their CVE
+// criteria carry a wildcard version.
 //
-// This is the gate that keeps the VS Code Python extension
-// (`cpe:2.3:a:microsoft:python:*:...:visual_studio_code:*:*`) and the Jenkins
-// Kubernetes plugin out of a table used to fingerprint managed cloud services,
-// which are never a component of another application. Measured against live
-// NVD on 2026-11-30, those two were the largest source of CPEs naming the
-// wrong software, and neither can be excluded by version: their CVE criteria
-// carry a wildcard version that matches everything.
-//
-// `*` (ANY) and `-` (NA) both mean "no host application named" and are kept.
+// `*` (ANY) and `-` (NA) name no host and are kept. Anything else, including
+// the empty string, is treated as hosted.
 func hostedElsewhere(targetSW string) bool {
 	return targetSW != "*" && targetSW != "-"
 }

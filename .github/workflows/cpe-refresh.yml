@@ -1,20 +1,15 @@
 name: Refresh CPE Table
 
-# The vendor table is distilled from NVD and committed, so `go build` and
-# `go test` never reach the network. That artifact goes stale: NVD publishes
-# new products, renames vendors, and deprecates names continuously, and a
-# vendor dropped for lack of evidence only comes back when something
-# regenerates. This is that something.
-#
-# It also runs the accuracy probe, which is what keeps the resolution rule
-# honest. The rule this replaced was justified by a measurement taken once and
-# never re-run; it survived eight days before a live deployment found a third
-# of the emitted edges naming the wrong software.
+# The vendor table is committed so `go build` and `go test` never reach the
+# network, which means it goes stale: NVD renames and deprecates continuously,
+# and a vendor the gates drop for lack of evidence only returns when something
+# regenerates. This is that something, and running the accuracy probe here is
+# what keeps the resolution rule honest.
 
 on:
   schedule:
-    # 06:00 UTC on the 1st. NVD's bulk feeds update daily, but the table only
-    # needs to track them loosely, and a monthly PR is one a human will read.
+    # Monthly: the feeds update daily but the table tracks them loosely, and a
+    # monthly PR is one a human will actually read.
     - cron: '0 6 1 * *'
   workflow_dispatch:
 
@@ -35,9 +30,9 @@ jobs:
     defaults:
       run:
         # GitHub's implicit default is `bash -e {0}` — no pipefail — so a step
-        # that pipes into tee reports tee's exit status and a failed generate
-        # or probe reads as success. `shell: bash` is `bash --noprofile --norc
-        # -eo pipefail {0}`. Declared once here so no later step can forget it.
+        # piping into tee reports tee's status and a failed generate reads as
+        # success. `shell: bash` adds pipefail. Declared once so no step can
+        # forget it.
         shell: bash
 
     steps:
@@ -58,15 +53,13 @@ jobs:
         run: echo "bytes=$(wc -c < pkg/cpe/cpemap.json.gz)" >> "$GITHUB_OUTPUT"
 
       - name: Regenerate the table
-        # The minProducts and minCVEVendorProducts floors fail this step on a
-        # truncated feed rather than committing a shrunken table.
+        # The minProducts floors fail this step on a truncated feed rather
+        # than committing a shrunken table.
         run: go generate ./pkg/cpe/... 2>&1 | tee generate.log
 
       - name: Refresh the emission snapshot
-        # The table moved, so what the corpus emits may have moved with it.
-        # Rewriting it here is what puts the change in the PR diff, where a
-        # human can see which claims about a tenant's estate were added or
-        # lost. The suite below then runs against the refreshed file.
+        # Rewriting it here puts any change to what we claim about an estate
+        # into the PR diff. The suite below then runs against it.
         env:
           AURELIAN_UPDATE_SNAPSHOT: '1'
         run: go test ./pkg/software/ -run EmissionMatchesTheCommittedSnapshot
@@ -76,8 +69,7 @@ jobs:
 
       - name: Run the accuracy probe against live NVD
         # Unauthenticated NVD allows 5 requests per 30 seconds, so this paces
-        # itself and needs a long timeout. A non-200 from NVD skips rather
-        # than fails: the probe measures our table, not NVD's uptime.
+        # itself and needs a long timeout.
         env:
           AURELIAN_NVD_PROBE: '1'
         run: go test ./pkg/software/ -run Probe -v -timeout 40m 2>&1 | tee probe.log
@@ -86,8 +78,8 @@ jobs:
         id: changed
         run: |
           set -euo pipefail
-          # Same paths the commit stages, or a stray file under pkg/cpe/
-          # reports a change with nothing to commit and fails the step.
+          # Same paths the commit stages, or a stray file reports a change
+          # with nothing to commit and fails the step.
           if [ -n "$(git status --porcelain pkg/cpe/cpemap.json.gz pkg/cpe/snapshot_gen.go pkg/software/testdata/fingerprint_snapshot.txt)" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           else
@@ -102,11 +94,9 @@ jobs:
           BEFORE: ${{ steps.before.outputs.bytes }}
         run: |
           set -euo pipefail
-          # One stable branch, not one per run. A refresh PR's diff is a
-          # gzipped blob, which is exactly the kind that sits unmerged, so a
-          # per-run branch would leave N open PRs with identical titles over
-          # the same artifact, each cut from a different main. Force-pushing
-          # one branch updates the open PR in place instead.
+          # One stable branch, not one per run: a gzipped-blob diff is the
+          # kind that sits unmerged, so per-run branches pile up identical
+          # PRs. Force-pushing one branch updates the open PR in place.
           branch="cpe-refresh"
           git config user.name 'github-actions[bot]'
           git config user.email 'github-actions[bot]@users.noreply.github.com'
@@ -118,7 +108,7 @@ jobs:
           git push --force origin "$branch"
 
           # The diff is a gzipped blob, so the body carries what a reviewer
-          # can actually judge: how coverage moved and what the probe saw.
+          # can judge instead.
           {
             echo "Regenerated \`pkg/cpe/cpemap.json.gz\` from the current NVD feeds."
             echo
@@ -148,8 +138,7 @@ jobs:
             echo "</details>"
           } > body.md
 
-          # The force-push above already refreshed any open PR's diff, so
-          # only the body needs updating when one exists.
+          # The force-push already refreshed any open PR's diff.
           existing=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
             gh pr edit "$existing" --body-file body.md
@@ -157,10 +146,9 @@ jobs:
             exit 0
           fi
 
-          # Creating a PR needs "Allow GitHub Actions to create and approve
-          # pull requests" (org and repo). If it is off, gh fails here with
-          # the branch already pushed. Say which setting, and do not leave a
-          # branch behind that no PR will ever reference.
+          # Needs "Allow GitHub Actions to create and approve pull requests"
+          # (org and repo). If off, gh fails with the branch already pushed,
+          # so name the setting and do not strand the branch.
           if ! gh pr create --base main --head "$branch" \
                  --title "chore(cpe): refresh the vendor table from NVD" \
                  --body-file body.md; then
@@ -170,7 +158,6 @@ jobs:
             exit 1
           fi
 
-          # A PR opened with GITHUB_TOKEN does not trigger on: pull_request
-          # workflows, so ci.yml and ai-review.yml will not run on it. The
-          # generate, suite and probe steps above are this change's only
-          # automated signal, which is why the body reports them.
+          # A PR opened with GITHUB_TOKEN does not trigger on: pull_request,
+          # so ci.yml and ai-review.yml will not run on it — the steps above
+          # are this change's only automated signal.

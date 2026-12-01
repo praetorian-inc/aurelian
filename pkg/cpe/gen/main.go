@@ -30,19 +30,11 @@ const (
 	archiveURL = "https://nvd.nist.gov/feeds/json/cpe/2.0/nvdcpe-2.0.tar.gz"
 	userAgent  = "aurelian-cpegen"
 
-	// minProducts fails the build on a truncated download or a schema change,
-	// not on a deliberate scope change.
-	//
-	// It was 40000 while every dictionary record counted. The target_sw gate
-	// (see hostedElsewhere) drops records describing software hosted inside
-	// another application, which is most of an ecosystem: npm packages carry
-	// target_sw=node.js, PyPI packages python, Jenkins plugins jenkins. None
-	// of them is ever a managed cloud service or a container image's primary
-	// stack, so none is in scope. Measured 2026-11-30, that took the table
-	// from 46187 products to 32867.
-	//
-	// The floor sits just under the gated size: a truncated feed loses whole
-	// chunks and lands far below it.
+	// minProducts fails the build on a truncated download, not on the
+	// deliberate scope change. It was 40000 until the target_sw gate dropped
+	// ecosystem packages wholesale (npm carries target_sw=node.js, PyPI
+	// python), taking the dictionary pass to 32867. A truncated feed loses
+	// whole chunks and lands far below this.
 	minProducts = 30000
 
 	// The CVE corpus is published one gzipped JSON file per year, with a
@@ -129,8 +121,7 @@ func run() error {
 	log.Printf("cve corpus named %d products; merged %d vendor spellings the dictionary lacked, %d -> %d products",
 		len(cveTable), added, dictOnly, len(table))
 
-	// Curated layer, last: the mechanical gates have had their say and this
-	// removes what measurement says they still get wrong. See overrides.go.
+	// Curated layer last, over what the mechanical gates still get wrong.
 	ov, err := loadOverrides()
 	if err != nil {
 		return err
