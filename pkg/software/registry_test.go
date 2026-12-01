@@ -37,9 +37,12 @@ func TestRegisteredTypes_PartitionedByCloud(t *testing.T) {
 // registry is an exact-match map.
 func TestDetect_ResourceTypeLookupIsCaseInsensitive(t *testing.T) {
 	props := map[string]any{"Engine": "postgres", "EngineVersion": "15.4"}
-	want := []string{
-		"cpe:2.3:a:anynines:postgresql:15.4:*:*:*:*:*:*:*",
-		"cpe:2.3:a:postgresql:postgresql:15.4:*:*:*:*:*:*:*",
-	}
-	assert.ElementsMatch(t, want, cpeStrings(software.Detect("aws::rds::dbinstance", props)))
+
+	// Asserted against the canonical spelling rather than a frozen vendor
+	// list: this test is about the lookup, and the vendor set moves whenever
+	// the table is regenerated.
+	canonical := cpeStrings(software.Detect("AWS::RDS::DBInstance", props))
+	require.NotEmpty(t, canonical)
+	assert.Contains(t, canonical, "cpe:2.3:a:postgresql:postgresql:15.4:*:*:*:*:*:*:*")
+	assert.ElementsMatch(t, canonical, cpeStrings(software.Detect("aws::rds::dbinstance", props)))
 }

@@ -26,10 +26,24 @@ import (
 )
 
 const (
-	metaURL     = "https://nvd.nist.gov/feeds/json/cpe/2.0/nvdcpe-2.0.meta"
-	archiveURL  = "https://nvd.nist.gov/feeds/json/cpe/2.0/nvdcpe-2.0.tar.gz"
-	userAgent   = "aurelian-cpegen"
-	minProducts = 40000
+	metaURL    = "https://nvd.nist.gov/feeds/json/cpe/2.0/nvdcpe-2.0.meta"
+	archiveURL = "https://nvd.nist.gov/feeds/json/cpe/2.0/nvdcpe-2.0.tar.gz"
+	userAgent  = "aurelian-cpegen"
+
+	// minProducts fails the build on a truncated download or a schema change,
+	// not on a deliberate scope change.
+	//
+	// It was 40000 while every dictionary record counted. The target_sw gate
+	// (see hostedElsewhere) drops records describing software hosted inside
+	// another application, which is most of an ecosystem: npm packages carry
+	// target_sw=node.js, PyPI packages python, Jenkins plugins jenkins. None
+	// of them is ever a managed cloud service or a container image's primary
+	// stack, so none is in scope. Measured 2026-11-30, that took the table
+	// from 46187 products to 32867.
+	//
+	// The floor sits just under the gated size: a truncated feed loses whole
+	// chunks and lands far below it.
+	minProducts = 30000
 
 	// The CVE corpus is published one gzipped JSON file per year, with a
 	// sibling .meta carrying the sha256 used as a cache key.

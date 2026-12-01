@@ -49,20 +49,29 @@ func TestResolveVendors_SiblingVendorsAreBothReturned(t *testing.T) {
 	assert.Contains(t, got, "redislabs")
 }
 
-func TestResolveVendors_HomonymVendorsAreReturnedAndAreInert(t *testing.T) {
+func TestResolveVendors_HostedHomonymsAreNotReturned(t *testing.T) {
 	// A homonym is unrelated software sharing a product string —
-	// voxpupuli:rabbitmq is a Puppet module, makandra:consul a Rails gem.
+	// voxpupuli:rabbitmq is a Puppet module, microsoft:python the VS Code
+	// extension, jenkins:kubernetes a Jenkins plugin.
 	//
-	// The old rule worked hard to keep these out. Measured, that was the wrong
-	// target: a homonym never shipped the observed version, so its CPE matches
-	// no CVE. rabbitmq 3.13.7 under all five vendors yields exactly the one
-	// CVE that truly applies. The version is the filter.
+	// This assertion is the inverse of what it was until 2026-11-30, and the
+	// reversal is the point. The old rule kept homonyms on the measured
+	// premise that "a homonym never shipped the observed version, so its CPE
+	// matches no CVE". That was measured on rabbitmq 3.13.7, where it holds,
+	// and generalised. It does not generalise: a homonym whose CVE criteria
+	// carry a wildcard version matches *every* observed version, and no
+	// version rule can exclude it.
 	//
-	// They are not free — each is a Technology node — but they are not a
-	// correctness problem, and excluding them cost real CVEs.
-	got := cpe.ResolveVendors("rabbitmq")
-	assert.Contains(t, got, "voxpupuli", "a homonym vendor is returned, and is inert at a version it never shipped")
-	assert.Greater(t, len(got), 1)
+	// Measured against live NVD on 2026-11-30 over the 46 CPEs emitted for a
+	// representative tier-1 corpus, 7 of the 21 that matched any CVE named the
+	// wrong software. All of these carry a target_sw naming the application
+	// they run inside, which is what now excludes them.
+	assert.NotContains(t, cpe.ResolveVendors("rabbitmq"), "voxpupuli")
+	assert.NotContains(t, cpe.ResolveVendors("python"), "microsoft")
+	assert.NotContains(t, cpe.ResolveVendors("kubernetes"), "jenkins")
+
+	// The real vendor survives, so this is exclusion and not silence.
+	assert.Contains(t, cpe.ResolveVendors("rabbitmq"), "vmware")
 }
 
 // This was pinned as a known recall gap, and is now the fix for it.
@@ -121,4 +130,32 @@ func TestTableSize_CoversTheWholeDictionary(t *testing.T) {
 
 func TestNVDSnapshot_RecordsTheFeedDate(t *testing.T) {
 	assert.NotEmpty(t, cpe.NVDSnapshot)
+}
+
+// Measured against live NVD on 2026-11-30. Each of these named the wrong
+// software for a real cloud resource: 21 of the 46 CPEs this branch emits for
+// a representative tier-1 corpus matched at least one CVE, and 7 of those 21
+// were these. See docs/superpowers/specs/2026-11-30-technology-fingerprinting-design.md.
+func TestResolveVendors_ExcludesMeasuredFalsePositives(t *testing.T) {
+	for _, tc := range []struct{ product, vendor, what string }{
+		{"python", "microsoft", "the VS Code Python extension"},
+		{"kubernetes", "jenkins", "a Jenkins plugin"},
+		{"go", "ecies", "an ECIES library"},
+	} {
+		assert.NotContains(t, cpe.ResolveVendors(tc.product), tc.vendor,
+			"%s must not resolve to %s (%s)", tc.product, tc.vendor, tc.what)
+	}
+}
+
+// The gates must not take the real vendor with them. Every product a tier-1
+// decoder can emit, with the vendor that actually ships it.
+func TestResolveVendors_KeepsTheRealVendors(t *testing.T) {
+	for product, vendor := range map[string]string{
+		"python": "python", "kubernetes": "kubernetes", "go": "golang",
+		"mysql": "oracle", "postgresql": "postgresql", "opensearch": "amazon",
+		"node.js": "nodejs", "openjdk": "oracle", "ruby": "ruby-lang",
+		"kafka": "apache", "redis": "redis",
+	} {
+		assert.Contains(t, cpe.ResolveVendors(product), vendor, "%s", product)
+	}
 }
