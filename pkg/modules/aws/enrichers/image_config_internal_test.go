@@ -375,10 +375,10 @@ func TestEnrichTechnologies_OneTenantsImageConfigIsNotServedToAnother(t *testing
 	// the next account that names the same reference.
 	ref := "222222222222.dkr.ecr.us-east-1.amazonaws.com/app:v1"
 	calls := withFetcher(t, map[string][]string{ref: {"PYTHON_VERSION=3.11.18"}}, nil)
+	withECR(t, nil)
 
-	cfg := plugin.EnricherConfig{Context: t.Context()}
-	require.NoError(t, enrichTechnologies(cfg, taskDefIn("222222222222", ref)))
-	require.NoError(t, enrichTechnologies(cfg, taskDefIn("111111111111", ref)))
+	require.NoError(t, enrichTechnologies(scanning(t, "222222222222"), taskDefIn("222222222222", ref)))
+	require.NoError(t, enrichTechnologies(scanning(t, "111111111111"), taskDefIn("111111111111", ref)))
 
 	assert.Equal(t, 2, *calls, "each account's scan reads the registry with its own credentials")
 }
