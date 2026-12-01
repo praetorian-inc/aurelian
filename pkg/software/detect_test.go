@@ -323,3 +323,22 @@ func assertEmits(t *testing.T, want, got []string) {
 	}
 	assert.Subset(t, got, want)
 }
+
+// Measured against live NVD on 2026-11-30: go1.x normalises to version "1",
+// which matches 151 CVEs under the correct vendor golang:go. It names the
+// runtime family the way provided.* does — AWS patches the toolchain
+// underneath it and publishes no point release through ListResources — so the
+// version carries no observation and the emission is noise at scale.
+func TestDetect_LambdaGo1xEmitsNothing(t *testing.T) {
+	assert.Empty(t, software.Detect("AWS::Lambda::Function",
+		map[string]any{"Runtime": "go1.x"}))
+}
+
+// Review Focus 5: the suppression keys on the exact identifier, so a real Go
+// version still emits. A `go1` prefix match would kill these too.
+func TestDetect_RealGoVersionsStillEmit(t *testing.T) {
+	assert.NotEmpty(t, software.Detect("cloudfunctions.googleapis.com/Function",
+		map[string]any{"runtime": "go121"}))
+	assert.NotEmpty(t, software.Detect("AWS::Lambda::Function",
+		map[string]any{"Runtime": "go1.22"}))
+}
