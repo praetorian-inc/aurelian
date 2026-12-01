@@ -61,3 +61,27 @@ output "private_dns_zone_name" {
 output "prefix" {
   value = local.prefix
 }
+
+# Technology-emission expectations. These are hand-written literals, never
+# computed: a test that derived them from software.Detect would compare the
+# system to itself and pass regardless of what it emitted. Each list was
+# produced by running Detect once during authoring and reviewing every vendor
+# against the CPE dictionary.
+
+# databaseVersion=POSTGRES_15. The minor is unknown, so two live vendors each
+# get the major-only version and both are emitted.
+output "expected_sql_cpes" {
+  value = [
+    "cpe:2.3:a:anynines:postgresql:15:*:*:*:*:*:*:*",
+    "cpe:2.3:a:postgresql:postgresql:15:*:*:*:*:*:*:*",
+  ]
+}
+
+# runtime=python312 decodes to 3.12; three vendors ship a "python" product.
+output "expected_function_cpes" {
+  value = [
+    "cpe:2.3:a:microsoft:python:3.12:*:*:*:*:*:*:*",
+    "cpe:2.3:a:python:python:3.12:*:*:*:*:*:*:*",
+    "cpe:2.3:a:python_software_foundation:python:3.12:*:*:*:*:*:*:*",
+  ]
+}

@@ -45,8 +45,9 @@ func TestAWSRetryBackoff_RequestsWaitForSDKDelay(t *testing.T) {
 			require.Equal(t, []int{1, 2}, retryer.attempts)
 			require.Len(t, retryer.delays, 2)
 			for i, delay := range retryer.delays {
-				// Full jitter need not increase monotonically; its exponential
-				// windows are 0–2s, then 0–4s (legacy SDK retry behavior).
+				// Full jitter need not increase monotonically. These are loose
+				// ceilings: under Retry Behavior 2.1 the window is
+				// base * 2^i, with base 1s for a throttle and 50ms otherwise.
 				assert.Positive(t, delay)
 				assert.LessOrEqual(t, delay, time.Second*time.Duration(1<<(i+1)))
 				elapsed := sent[i+1].Sub(sent[i])
@@ -57,15 +58,34 @@ func TestAWSRetryBackoff_RequestsWaitForSDKDelay(t *testing.T) {
 	}
 }
 
+// The cap bounds the exponential term, and jitter is applied after it, so one
+// delay is uniform over [0, 20s] rather than equal to 20s. Asserting the
+// ceiling alone would also pass if the cap were ten seconds, so this samples
+// enough draws that the maximum has to land near 20s: 500 draws miss 19s with
+// probability 0.95^500, about one in 10^11.
 func TestAWSRetryBackoff_CappedAtTwentySeconds(t *testing.T) {
+	const (
+		draws   = 500
+		ceiling = 20 * time.Second
+	)
 	client := defaultRetryTestClient(t, nil, func(*http.Request) (*http.Response, error) {
 		t.Fatal("delay calculation must not send requests")
 		return nil, nil
 	})
 	retryer := observeDefaultRetryer(t, client)
-	delay, err := retryer.RetryDelay(30, nil)
-	require.NoError(t, err)
-	assert.Equal(t, 20*time.Second, delay)
+
+	var highest time.Duration
+	for range draws {
+		// Attempt 30 is far past the point where the exponential term
+		// saturates: uncapped it would be 2^29 seconds, about 17 years.
+		delay, err := retryer.RetryDelay(30, nil)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, delay, time.Duration(0))
+		require.LessOrEqual(t, delay, ceiling)
+		highest = max(highest, delay)
+	}
+	assert.Greater(t, highest, ceiling-time.Second,
+		"largest of %d delays was %s; the cap looks lower than %s", draws, highest, ceiling)
 }
 
 func TestAWSRetryBackoff_CancellationStopsRetries(t *testing.T) {
