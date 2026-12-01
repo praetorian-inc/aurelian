@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -48,7 +49,7 @@ func TestFetch_ReturnsEnvEntrypointAndCmd(t *testing.T) {
 		byRef:   map[string]*v1.ConfigFile{"nginx:1.25": cfgFile([]string{"NGINX_VERSION=1.25.5", "PATH=/usr/bin"}, []string{"/docker-entrypoint.sh"}, []string{"nginx", "-g", "daemon off;"})},
 		digests: map[string]string{"nginx:1.25": "sha256:aaa"},
 	}
-	got := New(f.get).Fetch(t.Context(), "nginx:1.25", nil)
+	got := New(f.get).Fetch(t.Context(), "acct", "nginx:1.25", nil)
 
 	assert.Equal(t, "nginx:1.25", got.Ref)
 	assert.Equal(t, "sha256:aaa", got.Digest)
@@ -66,7 +67,7 @@ func TestFetch_SameReferenceIsFetchedOnce(t *testing.T) {
 	}
 	fetcher := New(f.get)
 	for range 50 {
-		require.Equal(t, "sha256:bbb", fetcher.Fetch(t.Context(), "app:1", nil).Digest)
+		require.Equal(t, "sha256:bbb", fetcher.Fetch(t.Context(), "acct", "app:1", nil).Digest)
 	}
 	assert.Equal(t, 1, f.calls)
 }
@@ -82,7 +83,7 @@ func TestFetch_ConcurrentCallersForOneReferenceFetchOnce(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 20 {
 		wg.Go(func() {
-			fetcher.Fetch(t.Context(), "app:1", nil)
+			fetcher.Fetch(t.Context(), "acct", "app:1", nil)
 		})
 	}
 	wg.Wait()
@@ -96,7 +97,7 @@ func TestFetch_FailureYieldsEmptyConfigAndIsNotRetried(t *testing.T) {
 	f := &fake{err: errors.New("denied")}
 	fetcher := New(f.get)
 	for range 10 {
-		got := fetcher.Fetch(t.Context(), "private/app:1", nil)
+		got := fetcher.Fetch(t.Context(), "acct", "private/app:1", nil)
 		assert.True(t, got.Empty())
 	}
 	assert.Equal(t, 1, f.calls)
@@ -104,7 +105,7 @@ func TestFetch_FailureYieldsEmptyConfigAndIsNotRetried(t *testing.T) {
 
 func TestFetch_EmptyReferenceMakesNoCall(t *testing.T) {
 	f := &fake{}
-	assert.True(t, New(f.get).Fetch(t.Context(), "", nil).Empty())
+	assert.True(t, New(f.get).Fetch(t.Context(), "acct", "", nil).Empty())
 	assert.Equal(t, 0, f.calls)
 }
 
@@ -122,7 +123,7 @@ func TestFetch_BoundsHostileEnvironments(t *testing.T) {
 		byRef:   map[string]*v1.ConfigFile{"hostile:1": cfgFile(many, nil, nil)},
 		digests: map[string]string{"hostile:1": "sha256:ddd"},
 	}
-	got := New(f.get).Fetch(t.Context(), "hostile:1", nil)
+	got := New(f.get).Fetch(t.Context(), "acct", "hostile:1", nil)
 
 	assert.LessOrEqual(t, len(got.Env), MaxEnvEntries)
 	for _, e := range got.Env {
@@ -139,7 +140,7 @@ func TestFetch_BoundsEntrypointAndCmd(t *testing.T) {
 		byRef:   map[string]*v1.ConfigFile{"hostile:2": cfgFile(nil, many, many)},
 		digests: map[string]string{"hostile:2": "sha256:eee"},
 	}
-	got := New(f.get).Fetch(t.Context(), "hostile:2", nil)
+	got := New(f.get).Fetch(t.Context(), "acct", "hostile:2", nil)
 	assert.LessOrEqual(t, len(got.Entrypoint), MaxArgs)
 	assert.LessOrEqual(t, len(got.Cmd), MaxArgs)
 }
@@ -150,4 +151,46 @@ func TestConfig_EmptyIsTrueOnlyWhenNothingWasObserved(t *testing.T) {
 	assert.False(t, Config{Env: []string{"A=b"}}.Empty())
 	assert.False(t, Config{Cmd: []string{"nginx"}}.Empty())
 	assert.False(t, Config{Entrypoint: []string{"sh"}}.Empty())
+}
+
+func internalRef(t *testing.T, ref string) bool {
+	t.Helper()
+	parsed, err := name.ParseReference(ref)
+	require.NoError(t, err)
+	return internalRegistry(parsed.Context().Registry)
+}
+
+func TestInternalRegistry_NamesHostsOnTheWorkersOwnNetwork(t *testing.T) {
+	for _, ref := range []string{
+		"10.0.1.5:8080/app:latest",
+		"172.16.4.4/app:latest",
+		"192.168.1.10/app:latest",
+		"127.0.0.1:5000/app:latest",
+		"localhost:5000/app:latest",
+		"registry.local/app:latest",
+		"registry.localhost/app:latest",
+		"169.254.169.254/app:latest",
+	} {
+		assert.True(t, internalRef(t, ref), "%s must not be reached from a scanning worker", ref)
+	}
+}
+
+func TestInternalRegistry_LeavesRealRegistriesAlone(t *testing.T) {
+	for _, ref := range []string{
+		"nginx:1.25.5",
+		"myorg/app:v1",
+		"111111111111.dkr.ecr.us-east-1.amazonaws.com/app:v1",
+		"public.ecr.aws/nginx/nginx:latest",
+		"ghcr.io/owner/app@sha256:" + strings.Repeat("a", 64),
+	} {
+		assert.False(t, internalRef(t, ref), "%s is an ordinary registry", ref)
+	}
+}
+
+func TestRemoteGet_RefusesAnInternalRegistryWithoutReachingIt(t *testing.T) {
+	// A task definition naming 10.0.1.5:8080 would otherwise make the worker
+	// issue a plaintext GET inside its own VPC.
+	_, _, err := RemoteGet(t.Context(), "127.0.0.1:5000/app:latest", nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "refusing")
 }

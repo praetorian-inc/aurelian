@@ -16,7 +16,10 @@ package imageconfig
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
+	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -71,7 +74,8 @@ func (c Config) Empty() bool {
 // the AWS integration test.
 type GetFunc func(ctx context.Context, ref string, auth authn.Authenticator) (*v1.ConfigFile, string, error)
 
-// Fetcher fetches image configs, at most once per reference for its lifetime.
+// Fetcher fetches image configs, at most once per scope and reference for its
+// lifetime.
 //
 // Safe for concurrent use: it is held by an enricher that runs inside the
 // shared concurrent pipeline stage, so several workers reach the same
@@ -101,6 +105,12 @@ func New(get GetFunc) *Fetcher {
 
 // Fetch returns the config for ref, or a zero Config if it cannot be had.
 //
+// scope partitions the cache by the identity whose credentials the fetch is
+// made with — the scanned account. A Fetcher outlives a single scan and a
+// reference is attacker-chosen, so a cache keyed on the reference alone would
+// serve one tenant the private image config another tenant's credentials
+// read, and let one tenant's failed pull suppress another's inventory.
+//
 // It never returns an error. An image that cannot be pulled — withdrawn,
 // denied, rate-limited, malformed, unreachable — contributes no technology and
 // is logged at debug. The caller is an enricher on a scan path; a registry it
@@ -109,13 +119,14 @@ func New(get GetFunc) *Fetcher {
 // A failed reference is cached as failed. Re-fetching a known-bad image once
 // per resource that names it would turn one unreachable reference into a
 // scan-long stall.
-func (f *Fetcher) Fetch(ctx context.Context, ref string, auth authn.Authenticator) Config {
+func (f *Fetcher) Fetch(ctx context.Context, scope, ref string, auth authn.Authenticator) Config {
 	if ref == "" {
 		return Config{}
 	}
 
+	key := scope + "\x00" + ref
 	f.mu.Lock()
-	e, ok := f.cache[ref]
+	e, ok := f.cache[key]
 	if !ok {
 		// Built under the lock but invoked outside it: holding the mutex
 		// across a registry round trip would serialise every other reference
@@ -123,7 +134,7 @@ func (f *Fetcher) Fetch(ctx context.Context, ref string, auth authn.Authenticato
 		e = &entry{get: sync.OnceValue(func() Config {
 			return f.fetchOnce(ctx, ref, auth)
 		})}
-		f.cache[ref] = e
+		f.cache[key] = e
 	}
 	f.mu.Unlock()
 
@@ -188,6 +199,10 @@ func RemoteGet(ctx context.Context, ref string, auth authn.Authenticator) (*v1.C
 		return nil, "", err
 	}
 
+	if reg := parsed.Context().Registry; internalRegistry(reg) {
+		return nil, "", fmt.Errorf("refusing registry on the worker's own network: %s", reg.RegistryStr())
+	}
+
 	opts := []remote.Option{remote.WithContext(ctx)}
 	if auth != nil {
 		opts = append(opts, remote.WithAuth(auth))
@@ -212,4 +227,21 @@ func RemoteGet(ctx context.Context, ref string, auth authn.Authenticator) (*v1.C
 		return nil, digest, err
 	}
 	return cf, digest, nil
+}
+
+// internalRegistry reports whether a reference names a host a scanning worker
+// must not reach. An image reference is chosen by whoever registered the
+// resource, and go-containerregistry resolves loopback, RFC1918 and .local
+// hosts over plain HTTP — so left alone, a task definition naming
+// 10.0.1.5:8080 makes the worker issue a plaintext GET inside its own network.
+func internalRegistry(reg name.Registry) bool {
+	if reg.Scheme() != "https" {
+		return true
+	}
+	host := reg.RegistryStr()
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified())
 }
