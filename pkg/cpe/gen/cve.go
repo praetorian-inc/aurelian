@@ -73,11 +73,11 @@ func harvestNode(node cveNode, into Table, depth int) {
 		return
 	}
 	for _, m := range node.CPEMatch {
-		product, vendor, ok := splitCPE(m.Criteria)
-		if !ok {
+		ref, ok := parseCPE(m.Criteria)
+		if !ok || hostedElsewhere(ref.TargetSW) {
 			continue
 		}
-		record(into, product, vendor)
+		record(into, ref.Product, ref.Vendor)
 	}
 	for _, child := range node.Children {
 		harvestNode(child, into, depth+1)
