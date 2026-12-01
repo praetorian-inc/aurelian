@@ -37,6 +37,11 @@ docker-images
 .claude/*
 .worktrees/
 *.txt
+# Committed snapshot: every CPE the tier-1 corpus emits. Its diff is the only
+# human-readable record of what a table regeneration changed about the claims
+# aurelian makes, so it must be reviewable in a PR. Must sit after the *.txt
+# ignore above, since git applies the last matching rule.
+!pkg/software/testdata/fingerprint_snapshot.txt
 *superpowers*
 .mailmap
 

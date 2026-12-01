@@ -22,9 +22,20 @@ import (
 // matches no CVE", and held for eight days until a live guard deployment found
 // a third of the emitted edges naming the wrong software.
 //
-// This test is that measurement, committed, so the next rule change has to
-// face it. It reaches NVD, so it is gated: the scheduled table refresh runs it
-// (see .github/workflows/cpe-refresh.yml), ordinary CI does not.
+// This file is that measurement, committed, so the next rule change has to
+// face it.
+//
+// Be precise about what it does and does not catch. bannedVendors names the
+// three mistakes found on 2026-11-30; it detects their return, not a fourth
+// category nobody has seen. The general guard is
+// TestProbe_EmissionMatchesTheCommittedSnapshot, which cannot recognise wrong
+// software either but turns any change in what aurelian claims about a
+// tenant's estate into a diff somebody has to approve.
+//
+// Only TestProbe_AgainstLiveNVD reaches NVD, so only it is gated: the
+// scheduled table refresh runs it (see .github/workflows/cpe-refresh.yml),
+// ordinary CI does not. The other three run everywhere and are the real
+// gate.
 //
 //	AURELIAN_NVD_PROBE=1 go test ./pkg/software/ -run Probe -v -timeout 20m
 const probeEnv = "AURELIAN_NVD_PROBE"
@@ -205,4 +216,51 @@ func cveCount(t *testing.T, cpeString string) (int, bool) {
 		return 0, false
 	}
 	return body.TotalResults, true
+}
+
+// snapshotPath holds every CPE the corpus emits, sorted. It is the general
+// guard the bannedVendors list is not: that list names the three mistakes
+// found on 2026-11-30, so a rule change that introduces a *fourth* category
+// of wrong software passes every other assertion in this file. A snapshot
+// cannot recognise wrong software, but it makes every change to what we
+// claim about a tenant's estate show up as a line a human has to approve —
+// and the monthly refresh PR is where they see it.
+const snapshotPath = "testdata/fingerprint_snapshot.txt"
+
+func emittedSnapshot() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, tc := range probeCorpus {
+		for _, tech := range software.Detect(tc.resourceType, tc.props) {
+			line := tc.name + "\t" + tech.CPE
+			if seen[line] {
+				continue
+			}
+			seen[line] = true
+			out = append(out, line)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func TestProbe_EmissionMatchesTheCommittedSnapshot(t *testing.T) {
+	got := emittedSnapshot()
+
+	if os.Getenv("AURELIAN_UPDATE_SNAPSHOT") == "1" {
+		require.NoError(t, os.MkdirAll("testdata", 0o755))
+		require.NoError(t, os.WriteFile(snapshotPath,
+			[]byte(strings.Join(got, "\n")+"\n"), 0o644))
+		t.Log("snapshot rewritten")
+		return
+	}
+
+	raw, err := os.ReadFile(snapshotPath)
+	require.NoError(t, err, "missing snapshot; regenerate with AURELIAN_UPDATE_SNAPSHOT=1")
+	want := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+
+	assert.Equal(t, want, got,
+		"what aurelian claims about these resources changed.\n"+
+			"Every added line is a new assertion about a customer's estate and every removed line is lost coverage.\n"+
+			"Check each against NVD, then rerun with AURELIAN_UPDATE_SNAPSHOT=1 to accept.")
 }
