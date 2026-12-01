@@ -123,9 +123,18 @@ func TestResolveVendors_SortedAndStable(t *testing.T) {
 	}
 }
 
-func TestTableSize_CoversTheWholeDictionary(t *testing.T) {
+// The committed table is a floor check, not a coverage claim. It was both
+// until 2026-11-30, when this stopped being true in each clause: the table no
+// longer covers the whole dictionary, because records naming a host
+// application in target_sw are dropped, and there is now a curated denylist
+// (pkg/cpe/gen/overrides.json).
+//
+// What remains worth asserting is that a regeneration which silently produced
+// almost nothing cannot ship. The generator's own minProducts floor is the
+// real gate; this catches a committed artifact that never passed it.
+func TestTableSize_IsNotCatastrophicallySmall(t *testing.T) {
 	assert.Greater(t, cpe.TableSize(), 40_000,
-		"the table covers the whole dictionary; there is no curated product allowlist")
+		"the committed table is far smaller than a healthy regeneration produces")
 }
 
 func TestNVDSnapshot_RecordsTheFeedDate(t *testing.T) {
