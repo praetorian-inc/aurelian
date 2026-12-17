@@ -126,3 +126,42 @@ func isRegionUnsupportedError(err error) bool {
 	}
 	return false
 }
+
+// permanentSkipCodes lists error codes that a retry cannot change: the caller
+// is denied (an SCP, IAM policy, resource policy, or region opt-in), or the
+// resource no longer exists. A scan that skipped only these has read everything
+// it is able to read, so callers that gate a checkpoint on a complete scan must
+// not treat them as incomplete. Throttling and server faults are absent on
+// purpose: a retry would read what they skipped.
+var permanentSkipCodes = map[string]struct{}{
+	// Denied.
+	"AccessDenied":                  {},
+	"AccessDeniedException":         {},
+	"AuthorizationError":            {},
+	"AuthorizationErrorException":   {},
+	"Forbidden":                     {},
+	"UnauthorizedOperation":         {},
+	"UnauthorizedException":         {},
+	"OptInRequired":                 {},
+	"SubscriptionRequiredException": {},
+	"RegionUnsupported":             {},
+
+	// Gone.
+	"ResourceNotFoundException": {},
+	"NoSuchEntity":              {},
+	"NoSuchBucket":              {},
+	"NotFound":                  {},
+	"NotFoundException":         {},
+	"ParameterNotFound":         {},
+}
+
+// IsPermanentSkip reports whether err is a skippable error that a retry
+// cannot change: an access denial or a resource that no longer exists.
+func IsPermanentSkip(err error) bool {
+	return IsSkippableAWSError(err) && isPermanentSkipCode(SkipReason(err))
+}
+
+func isPermanentSkipCode(code string) bool {
+	_, ok := permanentSkipCodes[code]
+	return ok
+}

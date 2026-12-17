@@ -148,17 +148,30 @@ func (m *AWSFindSecretsModule) Run(cfg plugin.Config, out *pipeline.P[model.Aure
 	if err := risks.Wait(); err != nil {
 		return err
 	}
-	// An incremental caller advances its checkpoint when Run succeeds, so a
-	// region or type that enumeration could not read must fail the run rather
-	// than be silently treated as scanned.
-	if incremental && lister.Skipped.Len() > 0 {
-		return fmt.Errorf("resource enumeration was incomplete: %s", lister.Skipped.Summary())
-	}
-
-	if checkpointed && lister.Skipped.Len() > 0 {
-		return fmt.Errorf("incomplete log scan: %s", lister.Skipped.Summary())
+	if err := incompleteScanError(incremental, checkpointed, lister.Skipped); err != nil {
+		return err
 	}
 
 	cfg.Success("secret scanning complete")
 	return nil
+}
+
+// incompleteScanError fails a checkpointed run whose enumeration skipped
+// something a retry could read. A caller that advances a checkpoint when Run
+// succeeds must not move it past such a resource. Access denials (SCPs, IAM)
+// and deleted resources are excluded: a retry reads them no better, so failing
+// on them would fail every run for that resource without protecting the
+// checkpoint (LAB-9019). They stay in the skip report and its log summary.
+func incompleteScanError(incremental, checkpointed bool, skipped *cclist.SkipReport) error {
+	if !checkpointed {
+		return nil
+	}
+	retryable := skipped.Retryable()
+	if retryable.Len() == 0 {
+		return nil
+	}
+	if incremental {
+		return fmt.Errorf("resource enumeration was incomplete: %s", retryable.Summary())
+	}
+	return fmt.Errorf("incomplete log scan: %s", retryable.Summary())
 }

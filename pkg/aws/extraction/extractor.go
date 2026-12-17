@@ -7,6 +7,7 @@ import (
 	"time"
 
 	awshelpers "github.com/praetorian-inc/aurelian/internal/helpers/aws"
+	"github.com/praetorian-inc/aurelian/pkg/aws/enumeration"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
@@ -74,7 +75,10 @@ func (e *AWSExtractor) Extract(r output.AWSResource, out *pipeline.P[output.Scan
 		for _, ext := range extractors {
 			if err := ext.Fn(ec, r, out); err != nil {
 				slog.Warn("extractor failed", "name", ext.Name, "type", r.ResourceType, "resource", r.ResourceID, "error", err)
-				if e.cfg.FailOnError {
+				// A denial or a deleted resource reads the same on every
+				// retry, so failing on it would fail the job forever without
+				// protecting the checkpoint (LAB-9019).
+				if e.cfg.FailOnError && !enumeration.IsPermanentSkip(err) {
 					return fmt.Errorf("extract %s with %s: %w", r.ResourceID, ext.Name, err)
 				}
 			}

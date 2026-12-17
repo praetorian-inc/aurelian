@@ -85,6 +85,19 @@ func (r *SkipReport) Len() int {
 	return len(r.ops)
 }
 
+// Retryable returns a new report holding only the skips a retry could read:
+// everything except access denials and missing resources. The receiver is
+// unchanged.
+func (r *SkipReport) Retryable() *SkipReport {
+	out := NewSkipReport()
+	for _, op := range r.Snapshot() {
+		if !isPermanentSkipCode(op.ErrorCode) {
+			out.ops = append(out.ops, op)
+		}
+	}
+	return out
+}
+
 // Summary renders a compact, deterministic summary grouped by
 // "<service> <operation>". Region lists exceeding 5 entries are collapsed
 // to a count. All distinct error codes per group are shown with counts.

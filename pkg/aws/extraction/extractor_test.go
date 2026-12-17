@@ -2,9 +2,11 @@ package extraction
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
+	smithy "github.com/aws/smithy-go"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
@@ -203,4 +205,57 @@ func TestExtract_NilLastModifiedIsNeverSkipped(t *testing.T) {
 	items, err := out.Collect()
 	require.NoError(t, err)
 	require.Len(t, items, 1, "a resource with no LastModified must always be extracted")
+}
+
+type deniedAPIError struct{ code string }
+
+func (e *deniedAPIError) Error() string                 { return e.code + ": denied by SCP" }
+func (e *deniedAPIError) ErrorCode() string             { return e.code }
+func (e *deniedAPIError) ErrorMessage() string          { return "denied by SCP" }
+func (e *deniedAPIError) ErrorFault() smithy.ErrorFault { return smithy.FaultClient }
+
+// An SCP denial or a deleted resource reads the same on every retry, so strict
+// mode must not fail the job over it; the other extractors still run (LAB-9019).
+func TestExtract_FailOnErrorToleratesPermanentDenial(t *testing.T) {
+	for _, code := range []string{"AccessDeniedException", "ResourceNotFoundException"} {
+		t.Run(code, func(t *testing.T) {
+			typ := "AWS::UnitTest::Denied" + code
+			mustRegister(typ, "denied", func(_ extractContext, _ output.AWSResource, _ *pipeline.P[output.ScanInput]) error {
+				return fmt.Errorf("get function code: %w", &deniedAPIError{code: code})
+			})
+			mustRegister(typ, "works", func(_ extractContext, r output.AWSResource, out *pipeline.P[output.ScanInput]) error {
+				out.Send(output.ScanInput{ResourceID: r.ResourceID, Label: "ok", Content: []byte("content")})
+				return nil
+			})
+
+			ex := NewAWSExtractor(plugin.AWSCommonRecon{Concurrency: 1}, Config{FailOnError: true})
+			out := pipeline.New[output.ScanInput]()
+			go func() {
+				err := ex.Extract(output.AWSResource{ResourceType: typ, ResourceID: "r1", Region: "us-east-1"}, out)
+				out.CloseWithError(err)
+			}()
+
+			items, err := out.Collect()
+			require.NoError(t, err)
+			require.Len(t, items, 1)
+			assert.Equal(t, "ok", items[0].Label)
+		})
+	}
+}
+
+func TestExtract_FailOnErrorStillRejectsThrottling(t *testing.T) {
+	mustRegister("AWS::UnitTest::Throttled", "throttled", func(_ extractContext, _ output.AWSResource, _ *pipeline.P[output.ScanInput]) error {
+		return fmt.Errorf("filter log events: %w", &deniedAPIError{code: "ThrottlingException"})
+	})
+
+	ex := NewAWSExtractor(plugin.AWSCommonRecon{Concurrency: 1}, Config{FailOnError: true})
+	out := pipeline.New[output.ScanInput]()
+	go func() {
+		err := ex.Extract(output.AWSResource{ResourceType: "AWS::UnitTest::Throttled", ResourceID: "r1", Region: "us-east-1"}, out)
+		out.CloseWithError(err)
+	}()
+
+	_, err := out.Collect()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ThrottlingException")
 }

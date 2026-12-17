@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/praetorian-inc/aurelian/pkg/aws/enumeration"
 	"github.com/praetorian-inc/aurelian/pkg/aws/extraction"
 	"github.com/praetorian-inc/aurelian/pkg/model"
 	"github.com/praetorian-inc/aurelian/pkg/output"
@@ -366,4 +367,46 @@ func TestFindSecretsRejectsInvalidLogsSince(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid logs-since timestamp")
 	assert.Contains(t, err.Error(), "yesterday")
+}
+
+// The checkpoint rail exists so Guard does not advance modified-since past a
+// resource a retry would read. An SCP denial or a deleted resource reads the
+// same on every retry, so failing on it only fails the job forever (LAB-9019).
+func TestIncompleteScanError(t *testing.T) {
+	denied := enumeration.SkippedOp{Region: "us-east-1", Service: "lambda", Operation: "GetFunction", ErrorCode: "AccessDeniedException"}
+	gone := enumeration.SkippedOp{Region: "us-west-2", Service: "cloudcontrol", Operation: "GetResource", ErrorCode: "ResourceNotFoundException"}
+	throttled := enumeration.SkippedOp{Region: "us-east-2", Service: "cloudcontrol", Operation: "GetResource", ErrorCode: "ThrottlingException"}
+
+	tests := []struct {
+		name        string
+		incremental bool
+		logsSince   bool
+		ops         []enumeration.SkippedOp
+		wantErr     string
+	}{
+		{name: "full scan tolerates throttling", ops: []enumeration.SkippedOp{throttled}},
+		{name: "incremental with no skips", incremental: true},
+		{name: "incremental tolerates SCP denial", incremental: true, ops: []enumeration.SkippedOp{denied}},
+		{name: "incremental tolerates deleted resource", incremental: true, ops: []enumeration.SkippedOp{gone}},
+		{name: "incremental fails on throttling", incremental: true, ops: []enumeration.SkippedOp{denied, throttled}, wantErr: "resource enumeration was incomplete"},
+		{name: "logs-since tolerates SCP denial", logsSince: true, ops: []enumeration.SkippedOp{denied}},
+		{name: "logs-since fails on throttling", logsSince: true, ops: []enumeration.SkippedOp{throttled}, wantErr: "incomplete log scan"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			report := enumeration.NewSkipReport()
+			report.RecordBatch(tt.ops)
+
+			err := incompleteScanError(tt.incremental, tt.incremental || tt.logsSince, report)
+
+			if tt.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tt.wantErr)
+			assert.Contains(t, err.Error(), "ThrottlingException")
+			assert.NotContains(t, err.Error(), "AccessDeniedException", "the error should name only the skips a retry can fix")
+		})
+	}
 }

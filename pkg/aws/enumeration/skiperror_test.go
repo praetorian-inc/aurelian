@@ -101,3 +101,40 @@ func TestFatalErrorCodes_AllBlocked(t *testing.T) {
 		})
 	}
 }
+
+// A denial or a missing resource is the same on every retry, so it must not
+// count as an incomplete scan. Throttling and other transient failures would
+// read differently on retry, so they must (LAB-9019).
+func TestIsPermanentSkip(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"lambda SCP denial", &fakeAPIError{code: "AccessDeniedException"}, true},
+		{"s3 denial", &fakeAPIError{code: "AccessDenied"}, true},
+		{"ec2 denial", &fakeAPIError{code: "UnauthorizedOperation"}, true},
+		{"sns denial", &fakeAPIError{code: "AuthorizationError"}, true},
+		{"head bucket 403", &fakeAPIError{code: "Forbidden"}, true},
+		{"wrapped denial", fmt.Errorf("get function: %w", &fakeAPIError{code: "AccessDeniedException"}), true},
+		{"deleted resource", &fakeAPIError{code: "ResourceNotFoundException"}, true},
+		{"deleted iam entity", &fakeAPIError{code: "NoSuchEntity"}, true},
+		{"deleted bucket", &fakeAPIError{code: "NoSuchBucket"}, true},
+		{"deleted parameter", &fakeAPIError{code: "ParameterNotFound"}, true},
+		{"head bucket 404", &fakeAPIError{code: "NotFound"}, true},
+		{"region not opted in", &fakeAPIError{code: "OptInRequired"}, true},
+		{"region unsupported", errors.New("could not resolve endpoint"), true},
+		{"throttling", &fakeAPIError{code: "ThrottlingException"}, false},
+		{"cfn throttling", &fakeAPIError{code: "Throttling"}, false},
+		{"ec2 throttling", &fakeAPIError{code: "RequestLimitExceeded"}, false},
+		{"internal failure", &fakeAPIError{code: "InternalFailure"}, false},
+		{"expired credentials", &fakeAPIError{code: "ExpiredToken"}, false},
+		{"plain error", errors.New("boom"), false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, IsPermanentSkip(tt.err))
+		})
+	}
+}
