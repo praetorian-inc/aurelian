@@ -125,6 +125,13 @@ func TestIsPermanentSkip(t *testing.T) {
 		{"head bucket 404", &fakeAPIError{code: "NotFound"}, true},
 		{"region not opted in", &fakeAPIError{code: "OptInRequired"}, true},
 		{"region unsupported", errors.New("could not resolve endpoint"), true},
+		// Some services use this for a rejected token, not a policy denial.
+		{"unauthorized exception", &fakeAPIError{code: "UnauthorizedException"}, false},
+		// A denied role assumption fails every call; it is a setup error, not a
+		// resource the caller cannot read.
+		{"assume role denied", &smithy.OperationError{ServiceID: "Lambda", OperationName: "GetFunction",
+			Err: fmt.Errorf("failed to refresh cached credentials, %w", &smithy.OperationError{ServiceID: "STS", OperationName: "AssumeRole",
+				Err: &fakeAPIError{code: "AccessDenied"}})}, false},
 		{"throttling", &fakeAPIError{code: "ThrottlingException"}, false},
 		{"cfn throttling", &fakeAPIError{code: "Throttling"}, false},
 		{"ec2 throttling", &fakeAPIError{code: "RequestLimitExceeded"}, false},

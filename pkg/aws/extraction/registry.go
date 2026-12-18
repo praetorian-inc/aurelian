@@ -2,8 +2,11 @@ package extraction
 
 import (
 	"context"
+	"errors"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	smithy "github.com/aws/smithy-go"
+	"github.com/praetorian-inc/aurelian/pkg/aws/enumeration"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 )
@@ -14,6 +17,25 @@ type extractContext struct {
 	AWSConfig   aws.Config
 	Config      Config
 	Concurrency int
+}
+
+// tolerate reports whether err is a permanent skip (a denial or a missing
+// resource) and, if so, records it in the configured skip report. service and
+// operation label the record when err carries no AWS operation.
+func (c extractContext) tolerate(r output.AWSResource, service, operation string, err error) bool {
+	if err == nil || !enumeration.IsPermanentSkip(err) {
+		return false
+	}
+	if c.Config.Skipped != nil {
+		var opErr *smithy.OperationError
+		if errors.As(err, &opErr) {
+			service, operation = opErr.ServiceID, opErr.OperationName
+		}
+		if op := enumeration.ClassifySkippable(err, service, operation, r.Region); op != nil {
+			c.Config.Skipped.Record(*op)
+		}
+	}
+	return true
 }
 
 // extractorFunc is the signature for per-resource extraction functions.

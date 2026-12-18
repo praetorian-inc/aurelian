@@ -127,41 +127,55 @@ func isRegionUnsupportedError(err error) bool {
 	return false
 }
 
-// permanentSkipCodes lists error codes that a retry cannot change: the caller
-// is denied (an SCP, IAM policy, resource policy, or region opt-in), or the
-// resource no longer exists. A scan that skipped only these has read everything
-// it is able to read, so callers that gate a checkpoint on a complete scan must
+// permanentSkipCodes lists error codes a retry cannot change: the caller is
+// denied by an SCP, IAM policy, resource policy, or region opt-in, or the
+// resource no longer exists. A scan that skipped only these read everything it
+// is able to read, so callers that gate a checkpoint on a complete scan must
 // not treat them as incomplete. Throttling and server faults are absent on
-// purpose: a retry would read what they skipped.
+// purpose: a retry would read what they skipped. So is UnauthorizedException,
+// which some services also return for a rejected token. RegionUnsupported
+// stays: every account-wide scan meets services absent from some regions.
 var permanentSkipCodes = map[string]struct{}{
 	// Denied.
 	"AccessDenied":                  {},
 	"AccessDeniedException":         {},
 	"AuthorizationError":            {},
 	"AuthorizationErrorException":   {},
-	"Forbidden":                     {},
-	"UnauthorizedOperation":         {},
-	"UnauthorizedException":         {},
+	"Forbidden":                     {}, // S3 HeadBucket 403 has no body.
+	"UnauthorizedOperation":         {}, // EC2.
 	"OptInRequired":                 {},
 	"SubscriptionRequiredException": {},
 	"RegionUnsupported":             {},
-
 	// Gone.
 	"ResourceNotFoundException": {},
 	"NoSuchEntity":              {},
 	"NoSuchBucket":              {},
-	"NotFound":                  {},
+	"NotFound":                  {}, // S3 HeadBucket 404 has no body.
 	"NotFoundException":         {},
 	"ParameterNotFound":         {},
 }
 
 // IsPermanentSkip reports whether err is a skippable error that a retry
-// cannot change: an access denial or a resource that no longer exists.
+// cannot change: an access denial or a resource that no longer exists. A
+// denied role assumption is excluded: it fails every call, so it is a setup
+// error, not a resource the caller cannot read.
 func IsPermanentSkip(err error) bool {
-	return IsSkippableAWSError(err) && isPermanentSkipCode(SkipReason(err))
+	return IsSkippableAWSError(err) && isPermanentSkipCode(SkipReason(err)) && !isCredentialFailure(err)
 }
 
 func isPermanentSkipCode(code string) bool {
 	_, ok := permanentSkipCodes[code]
 	return ok
+}
+
+// isCredentialFailure reports whether err came from fetching credentials
+// (an STS call nested inside the failed operation) rather than from the
+// operation itself.
+func isCredentialFailure(err error) bool {
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		if op, ok := e.(*smithy.OperationError); ok && op.ServiceID == "STS" {
+			return true
+		}
+	}
+	return false
 }

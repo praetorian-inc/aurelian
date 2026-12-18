@@ -123,6 +123,7 @@ func (m *AWSFindSecretsModule) Run(cfg plugin.Config, out *pipeline.P[model.Aure
 		ModifiedSince: modifiedSince,
 		LogsSince:     logsSince,
 		FailOnError:   checkpointed,
+		Skipped:       lister.Skipped,
 	})
 
 	extracted := pipeline.New[output.ScanInput]()
@@ -161,7 +162,8 @@ func (m *AWSFindSecretsModule) Run(cfg plugin.Config, out *pipeline.P[model.Aure
 // succeeds must not move it past such a resource. Access denials (SCPs, IAM)
 // and deleted resources are excluded: a retry reads them no better, so failing
 // on them would fail every run for that resource without protecting the
-// checkpoint (LAB-9019). They stay in the skip report and its log summary.
+// checkpoint (LAB-9019). They stay in the skip report, its log summary, and
+// enumeration-skips.json; the extractor records its own tolerated errors there.
 func incompleteScanError(incremental, checkpointed bool, skipped *cclist.SkipReport) error {
 	if !checkpointed {
 		return nil

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	smithy "github.com/aws/smithy-go"
+	"github.com/praetorian-inc/aurelian/pkg/aws/enumeration"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
@@ -228,7 +229,8 @@ func TestExtract_FailOnErrorToleratesPermanentDenial(t *testing.T) {
 				return nil
 			})
 
-			ex := NewAWSExtractor(plugin.AWSCommonRecon{Concurrency: 1}, Config{FailOnError: true})
+			skipped := enumeration.NewSkipReport()
+			ex := NewAWSExtractor(plugin.AWSCommonRecon{Concurrency: 1}, Config{FailOnError: true, Skipped: skipped})
 			out := pipeline.New[output.ScanInput]()
 			go func() {
 				err := ex.Extract(output.AWSResource{ResourceType: typ, ResourceID: "r1", Region: "us-east-1"}, out)
@@ -239,6 +241,11 @@ func TestExtract_FailOnErrorToleratesPermanentDenial(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, items, 1)
 			assert.Equal(t, "ok", items[0].Label)
+
+			ops := skipped.Snapshot()
+			require.Len(t, ops, 1, "a tolerated denial is recorded in the skip report")
+			assert.Equal(t, code, ops[0].ErrorCode)
+			assert.Equal(t, "us-east-1", ops[0].Region)
 		})
 	}
 }
