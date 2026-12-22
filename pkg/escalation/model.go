@@ -234,6 +234,10 @@ const (
 	FactGroupMembership        StructuralFactType = "group_membership"
 	FactPolicyAttachment       StructuralFactType = "policy_attachment"
 	FactWebIdentityTrust       StructuralFactType = "web_identity_trust"
+	FactSAMLTrust              StructuralFactType = "saml_trust"
+
+	// The role trusts a SAML provider that no longer exists.
+	FactSAMLTrustMissingProvider StructuralFactType = "saml_trust_missing_provider"
 
 	FactSSMManagedInstance    StructuralFactType = "ssm_managed_instance"
 	FactPolicyHasAdminVersion StructuralFactType = "policy_has_admin_version"

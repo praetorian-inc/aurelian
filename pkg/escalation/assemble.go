@@ -33,6 +33,10 @@ type AssembleInput struct {
 	// were not collected.
 	OIDCProviders []types.OIDCProvider
 
+	// SAMLProviders are the ARNs of the account's IAM SAML providers. nil means
+	// that they were not collected.
+	SAMLProviders []string
+
 	// CollectionCoverage and CollectionErrors are the serialized collector
 	// results used by offline snapshot replay. Live collection uses Coverage
 	// instead; setting both is an error.
@@ -50,13 +54,15 @@ func Assemble(in AssembleInput) (*Model, error) {
 	}
 
 	outsiders, webIdentityTrust := CollectWebIdentityTrust(in.GAAD, in.OIDCProviders)
+	structuralFacts := append(CollectStructuralFacts(in.GAAD, in.Resources), webIdentityTrust...)
+	structuralFacts = append(structuralFacts, CollectSAMLTrust(in.GAAD, in.SAMLProviders)...)
 	warnUnreadScps(in.GAAD.AccountID, in.OrgPolicies)
 
 	m := &Model{
 		Version:          ModelVersion,
 		Principals:       append(principals, outsiders...),
 		Resources:        CollectResources(in.Resources),
-		StructuralFacts:  append(CollectStructuralFacts(in.GAAD, in.Resources), webIdentityTrust...),
+		StructuralFacts:  structuralFacts,
 		ResourcePolicies: CollectResourcePolicies(in.Resources),
 		Accounts:         collectAccounts(in.GAAD),
 		Goal: Goal{
