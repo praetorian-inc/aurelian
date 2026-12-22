@@ -22,6 +22,100 @@ func BuildGroupsByName(gaad *types.AuthorizationAccountDetails) map[string]types
 	return groups
 }
 
+// roleTrustsService requires a concrete Allow for the service principal before
+// emitting a resource-to-runtime-role fact. A role ARN in service configuration
+// is only an association; an incompatible trust policy makes it unusable.
+func roleTrustsService(gaad *types.AuthorizationAccountDetails, roleARN, service string) bool {
+	role, ok := gaad.Roles.Get(roleARN)
+	if !ok || role.AssumeRolePolicyDocument.Statement == nil {
+		return false
+	}
+	allowed := false
+	denied := false
+	for _, statement := range *role.AssumeRolePolicyDocument.Statement {
+		if !actionMatchesPattern(statement.Action, "sts:AssumeRole") || !principalIncludesService(statement.Principal, service) {
+			continue
+		}
+		if strings.EqualFold(statement.Effect, "Deny") {
+			// The structural model cannot evaluate a trust condition against
+			// service invocation context. Conservatively retain possible Deny;
+			// ignoring it could assert an execution-role relationship that AWS denies.
+			denied = true
+		}
+		if statement.Condition == nil && strings.EqualFold(statement.Effect, "Allow") {
+			allowed = true
+		}
+	}
+	return allowed && !denied
+}
+
+// conditionalServiceTrustConfidence marks trust that depends on a condition,
+// such as aws:SourceAccount, which cannot be evaluated here. The solver treats
+// anything below full confidence as unconfirmed.
+const conditionalServiceTrustConfidence = 0.5
+
+// serviceTrustFacts reports the AWS services that may assume a role. Services
+// that an unconditional Deny blocks are omitted.
+func serviceTrustFacts(role types.RoleDetail) []StructuralFact {
+	if role.AssumeRolePolicyDocument.Statement == nil {
+		return nil
+	}
+	var services []string // in policy order, for stable output
+	confidence := make(map[string]float64)
+	denied := make(map[string]bool)
+	conditionallyDenied := make(map[string]bool)
+	for _, statement := range *role.AssumeRolePolicyDocument.Statement {
+		if statement.Principal == nil || statement.Principal.Service == nil ||
+			!actionMatchesPattern(statement.Action, "sts:AssumeRole") {
+			continue
+		}
+		for _, service := range *statement.Principal.Service {
+			service = strings.ToLower(service)
+			switch {
+			case strings.EqualFold(statement.Effect, "Deny") && statement.Condition == nil:
+				denied[service] = true
+			case strings.EqualFold(statement.Effect, "Deny"):
+				conditionallyDenied[service] = true
+			case strings.EqualFold(statement.Effect, "Allow"):
+				if _, seen := confidence[service]; !seen {
+					services = append(services, service)
+					confidence[service] = conditionalServiceTrustConfidence
+				}
+				if statement.Condition == nil {
+					confidence[service] = 1.0
+				}
+			}
+		}
+	}
+	var facts []StructuralFact
+	for _, service := range services {
+		if denied[service] {
+			continue
+		}
+		c := confidence[service]
+		if conditionallyDenied[service] {
+			c = conditionalServiceTrustConfidence
+		}
+		facts = append(facts, StructuralFact{Type: FactServiceTrust, From: role.Arn, To: service, Confidence: c})
+	}
+	return facts
+}
+
+func principalIncludesService(principal *types.Principal, service string) bool {
+	if principal == nil {
+		return false
+	}
+	if principal.Service == nil {
+		return false
+	}
+	for _, value := range *principal.Service {
+		if strings.EqualFold(value, service) || value == "*" {
+			return true
+		}
+	}
+	return false
+}
+
 // awsResourceTypeToSolver maps Aurelian CloudControl resource types to the
 // solver's resource type enum.
 var awsResourceTypeToSolver = map[string]ResourceType{
@@ -282,6 +376,7 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 
 	// Trust relationships: from role being assumed → to principal trusted to assume it
 	gaad.Roles.Range(func(_ string, r types.RoleDetail) bool {
+		facts = append(facts, serviceTrustFacts(r)...)
 		if r.AssumeRolePolicyDocument.Statement == nil {
 			return true
 		}
@@ -337,7 +432,7 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	resources.Range(func(_ string, r output.AWSResource) bool {
 		switch r.ResourceType {
 		case "AWS::Lambda::Function":
-			if roleARN, ok := extractProperty(r, "Role"); ok {
+			if roleARN, ok := extractProperty(r, "Role"); ok && roleTrustsService(gaad, roleARN, "lambda.amazonaws.com") {
 				facts = append(facts, StructuralFact{
 					Type:       FactLambdaExecutionRole,
 					From:       r.ARN,
