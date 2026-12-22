@@ -2,6 +2,7 @@ package recon
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 
 	"golang.org/x/sync/errgroup"
@@ -38,6 +39,7 @@ type AWSGraphModule struct {
 	GraphConfig
 
 	log                   *plugin.Logger
+	skippedOps            []enumeration.SkippedOp
 	gaadData              *types.AuthorizationAccountDetails
 	resourcesWithPolicies store.Map[output.AWSResource]
 	ec2Instances          store.Map[output.AWSResource]
@@ -148,6 +150,8 @@ func (m *AWSGraphModule) collectInputs() error {
 	if err := eg.Wait(); err != nil {
 		return err
 	}
+
+	m.skippedOps = skipReport.Snapshot()
 
 	// EC2 instances carry no resource policy, so they are collected separately from
 	// the policy-bearing types. Merge them into the resource set the analyzer sees
@@ -381,7 +385,9 @@ func (m *AWSGraphModule) collectResources(eg *errgroup.Group, c GraphConfig, lab
 
 func (m *AWSGraphModule) collectEC2Instances(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "EC2 instances", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
-		return enumeration.NewEC2InstanceEnumerator(o, p, s)
+		instances := enumeration.NewEC2InstanceEnumerator(o, p, s)
+		instances.ListManagedNodes = m.Format == "escalation-solver-v1"
+		return instances
 	}, &m.ec2Instances)
 }
 
@@ -500,6 +506,7 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 
 	coverage := escalation.NewCoverageTracker()
 	coverage.MarkIAMGAAD()
+	markManagedNodes(coverage, m.skippedOps)
 
 	// Mark all attempted resource types (even if zero results).
 	for _, rt := range m.attemptedTypes {
@@ -524,6 +531,22 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 
 	out.Send(solverModel)
 	return nil
+}
+
+// markManagedNodes records that the SSM managed nodes were listed, with one error
+// for each reason why regions could not be.
+func markManagedNodes(coverage *escalation.CoverageTracker, skipped []enumeration.SkippedOp) {
+	coverage.MarkSSMManagedInstances()
+	regions := map[string][]string{}
+	for _, op := range skipped {
+		if op.Service == "ssm" && op.Operation == "DescribeInstanceInformation" {
+			regions[op.ErrorCode] = append(regions[op.ErrorCode], op.Region)
+		}
+	}
+	for _, code := range slices.Sorted(maps.Keys(regions)) {
+		slices.Sort(regions[code])
+		coverage.RecordError(escalation.SourceSSMManagedInstances, "ssm:DescribeInstanceInformation: "+code, regions[code]...)
+	}
 }
 
 func (m *AWSGraphModule) emitOutputs(out *pipeline.P[model.AurelianModel]) {

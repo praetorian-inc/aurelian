@@ -457,11 +457,7 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 				if roles, found := ipToRoles[profileRef]; found {
 					for _, roleARN := range roles {
 						facts = appendRuntimeRoleFact(facts, gaad, FactInstanceProfile, r.ARN, roleARN, "ec2.amazonaws.com")
-						if role, ok := gaad.Roles.Get(roleARN); ok && canRegisterWithSSM(role, gaad) {
-							if confidence := serviceTrustConfidence(role, "ec2.amazonaws.com"); confidence > 0 {
-								facts = append(facts, StructuralFact{Type: FactSSMManagedInstance, From: r.ARN, To: roleARN, Confidence: confidence})
-							}
-						}
+						facts = appendManagedInstanceFact(facts, gaad, r, roleARN)
 					}
 				}
 			}
@@ -533,6 +529,36 @@ var ssmAgentActions = []string{
 	"ssmmessages:CreateDataChannel",
 	"ssmmessages:OpenControlChannel",
 	"ssmmessages:OpenDataChannel",
+}
+
+// lostConnectionConfidence scales the fact of a managed node whose agent does not
+// answer. A command waits for the agent, but expires if it does not come back.
+const lostConnectionConfidence = 0.5
+
+// appendManagedInstanceFact emits ssm_managed_instance if Systems Manager manages
+// the instance. If nobody asked Systems Manager, as for a Terraform plan, the
+// permissions of the role decide.
+func appendManagedInstanceFact(facts []StructuralFact, gaad *types.AuthorizationAccountDetails, instance output.AWSResource, roleARN string) []StructuralFact {
+	confidence := 0.0
+	if status, collected := instance.Properties["SSMPingStatus"]; collected {
+		switch status {
+		case "Online":
+			confidence = 1
+		case "ConnectionLost":
+			confidence = lostConnectionConfidence
+		}
+	} else if role, ok := gaad.Roles.Get(roleARN); ok && canRegisterWithSSM(role, gaad) {
+		confidence = 1
+	}
+	if confidence == 0 {
+		return facts
+	}
+	known := len(facts)
+	facts = appendRuntimeRoleFact(facts, gaad, FactSSMManagedInstance, instance.ARN, roleARN, "ec2.amazonaws.com")
+	for i := range facts[known:] {
+		facts[known+i].Confidence *= confidence
+	}
+	return facts
 }
 
 // canRegisterWithSSM reports whether an instance that runs as role can become
@@ -662,6 +688,12 @@ func NewCoverageTracker() *CoverageTracker {
 
 // MarkIAMGAAD marks IAM GAAD as attempted.
 func (ct *CoverageTracker) MarkIAMGAAD() { ct.coverage.IAMGAAD = true }
+
+// SourceSSMManagedInstances is the source of errors about SSM managed nodes.
+const SourceSSMManagedInstances = "ssm_managed_instances"
+
+// MarkSSMManagedInstances marks the list of SSM managed nodes as attempted.
+func (ct *CoverageTracker) MarkSSMManagedInstances() { ct.coverage.SSMManagedInstances = true }
 
 // MarkAttempted marks a resource type as attempted. Call this for every type
 // the enumerator tried, regardless of whether it found results.
