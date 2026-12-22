@@ -234,6 +234,10 @@ const (
 	FactGroupMembership        StructuralFactType = "group_membership"
 	FactPolicyAttachment       StructuralFactType = "policy_attachment"
 	FactWebIdentityTrust       StructuralFactType = "web_identity_trust"
+	FactSAMLTrust              StructuralFactType = "saml_trust"
+
+	// The role trusts a SAML provider that no longer exists.
+	FactSAMLTrustMissingProvider StructuralFactType = "saml_trust_missing_provider"
 
 	// Whether an IAM user has a console password. From and To are both the user.
 	FactUserWithLoginProfile    StructuralFactType = "user_with_login_profile"
