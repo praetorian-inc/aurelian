@@ -1,0 +1,13 @@
+{
+  "checks": [
+    {"name": "build", "run": ["go", "build", "./..."]},
+    {"name": "test", "run": ["go", "test", "./..."]},
+    {"name": "integration-vet", "run": ["go", "vet", "-tags", "compute,integration", "./..."]},
+    {
+      "name": "integration-testutil",
+      "run": ["go", "test", "-tags", "compute,integration", "./test/testutil/..."],
+      "paths": ["test/testutil", "go.mod", "go.sum"]
+    }
+  ],
+  "test_paths": ["test/testutil"]
+}
