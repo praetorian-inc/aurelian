@@ -1,7 +1,6 @@
 package escalation
 
 import (
-	"path"
 	"slices"
 	"strings"
 
@@ -555,7 +554,8 @@ func canRegisterWithSSM(role types.RoleDetail, gaad *types.AuthorizationAccountD
 func allowsOnAnyResource(stmts []types.PolicyStatement, action string) bool {
 	allowed := false
 	for _, stmt := range stmts {
-		if !resourceMatchesStar(stmt.Resource) || !actionMatchesGlob(stmt.Action, action) {
+		if !resourceMatchesStar(stmt.Resource) || stmt.Action == nil ||
+			!slices.ContainsFunc(*stmt.Action, func(a string) bool { return iam.MatchesPattern(a, action) }) {
 			continue
 		}
 		if strings.EqualFold(stmt.Effect, "Deny") {
@@ -564,19 +564,6 @@ func allowsOnAnyResource(stmts []types.PolicyStatement, action string) bool {
 		allowed = allowed || stmt.Condition == nil
 	}
 	return allowed
-}
-
-func actionMatchesGlob(patterns *types.DynaString, action string) bool {
-	if patterns == nil {
-		return false
-	}
-	for _, pattern := range *patterns {
-		// Action names contain no "/", so path.Match has IAM's "*" and "?".
-		if ok, err := path.Match(strings.ToLower(pattern), strings.ToLower(action)); err == nil && ok {
-			return true
-		}
-	}
-	return false
 }
 
 func hasInactiveAdminVersion(policy types.ManagedPolicyDetail) bool {
