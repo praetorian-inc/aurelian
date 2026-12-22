@@ -316,6 +316,27 @@ func TestTerraformPlanWebIdentityTrust(t *testing.T) {
 	requireUnknown(t, snapshotFromPlan(t, nil, provider, role("repo:*")), "url")
 }
 
+func TestTerraformPlanSAMLTrust(t *testing.T) {
+	const providerARN = planAccount + "saml-provider/corp"
+	role := planResource{address: "aws_iam_role.staff", values: map[string]any{"name": "staff",
+		"assume_role_policy": `{"Statement":[{"Effect":"Allow","Action":"sts:AssumeRoleWithSAML","Principal":{"Federated":"` + providerARN + `"}}]}`}}
+	provider := planResource{address: "aws_iam_saml_provider.corp", values: map[string]any{"name": "corp"}}
+
+	for kind, resources := range map[StructuralFactType][]planResource{
+		FactSAMLTrust:                {provider, role},
+		FactSAMLTrustMissingProvider: {role}, // the plan is the whole account
+	} {
+		snapshot := snapshotFromPlan(t, nil, resources...)
+		require.Empty(t, snapshot.Unknowns)
+		model, err := snapshot.Assemble()
+		require.NoError(t, err)
+		require.Contains(t, model.StructuralFacts, StructuralFact{Type: kind, From: providerARN, To: planAccount + "role/staff", Confidence: 1})
+	}
+
+	delete(provider.values, "name")
+	requireUnknown(t, snapshotFromPlan(t, nil, provider, role), "name")
+}
+
 func TestTerraformPlanToleratesNestedExpressions(t *testing.T) {
 	plan := []byte(`{"format_version":"1.2","planned_values":{"root_module":{"resources":[
     {"address":"aws_codebuild_project.build","type":"aws_codebuild_project","values":{"name":"build","service_role":"arn:aws:iam::111111111111:role/service"}}

@@ -57,6 +57,12 @@ func applyTerraformIAMState(snapshot *CollectionSnapshot, resource terraformReso
 		editUser(snapshot, resource, "user", func(u *types.UserDetail) { u.HasLoginProfile = &hasLoginProfile })
 	case "aws_iam_openid_connect_provider":
 		addTerraformOIDCProvider(snapshot, resource, partition)
+	case "aws_iam_saml_provider":
+		if name := stringValue(resource.Values, "name"); name != "" {
+			snapshot.SAMLProviders = append(snapshot.SAMLProviders, terraformIAMARN(partition, snapshot.GAAD.AccountID, "saml-provider", "/", name))
+		} else {
+			appendTerraformUnknown(snapshot, resource.Address, "name", "provider name is unknown after plan")
+		}
 	case "aws_iam_instance_profile":
 		addTerraformInstanceProfile(snapshot, resource, arns)
 	default:

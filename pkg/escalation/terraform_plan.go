@@ -116,6 +116,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 		Attacker: opts.Attacker,
 		// The plan is the whole account: no provider is a known answer.
 		OIDCProviders: []types.OIDCProvider{},
+		SAMLProviders: []string{},
 		CollectionCoverage: map[string]*CollectionCoverage{
 			opts.AccountID: {IAMGAAD: true},
 		},
