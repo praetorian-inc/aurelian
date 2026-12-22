@@ -2,11 +2,11 @@ package escalation
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
-	"github.com/praetorian-inc/aurelian/pkg/aws/iam"
 	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
@@ -305,9 +305,12 @@ func tenantClaim(key string, issuer tokenIssuer, issuerName string) (tokenIssuer
 	return tokenIssuer{}, false
 }
 
+// anyPattern matches like StringLike, which is case-sensitive, unlike
+// iam.MatchesPattern.
 func anyPattern(patterns []string, value string) bool {
 	for _, pattern := range patterns {
-		if iam.MatchesPattern(pattern, value) {
+		expr := strings.NewReplacer(`\*`, ".*", `\?`, ".").Replace(regexp.QuoteMeta(pattern))
+		if matched, err := regexp.MatchString("^(?:"+expr+")$", value); err == nil && matched {
 			return true
 		}
 	}

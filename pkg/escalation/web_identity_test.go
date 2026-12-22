@@ -79,6 +79,7 @@ func TestCollectWebIdentityTrust_Conditions(t *testing.T) {
 		"terraform, one organization":           {webProviders[1].ARN, `{"StringLike":{"app.terraform.io:sub":"organization:acme:*"}}`, 0},
 
 		// AWS rejects a token whose audience the provider or the role does not accept.
+		"audience in another case":            {githubARN, `{"StringLike":{"` + gh + `:aud":"STS.*"}}`, 0},
 		"audience the provider does not have": {githubARN, `{"StringEquals":{"` + gh + `:aud":"other"}}`, 0},
 
 		// Not decidable from what is collected.
