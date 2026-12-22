@@ -695,6 +695,25 @@ func TestCollectStructuralFacts_GlueJobRoleNameThatWasNotCollected(t *testing.T)
 		"a bare name is not the ARN of a role")
 }
 
+// Only a Spark session runs code as the role of its workgroup. A SQL workgroup
+// uses the role for Identity Center users instead.
+func TestCollectStructuralFacts_AthenaRoleNeedsSpark(t *testing.T) {
+	for engine, want := range map[string]int{
+		"PySpark engine version 3": 1,
+		"Apache Spark version 3.5": 1,
+		"Athena engine version 3":  0,
+	} {
+		resources := store.NewMap[output.AWSResource]()
+		resources.Set("wg", output.AWSResource{
+			ResourceType: "AWS::Athena::WorkGroup",
+			ARN:          "wg",
+			Properties:   map[string]any{"ExecutionRole": "arn:aws:iam::111111111111:role/R", "EngineVersion": engine},
+		})
+		gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
+		assert.Len(t, CollectStructuralFacts(gaad, resources), want, engine)
+	}
+}
+
 func TestCollectStructuralFacts_AthenaWorkGroupRole(t *testing.T) {
 	gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
 	resources := store.NewMap[output.AWSResource]()

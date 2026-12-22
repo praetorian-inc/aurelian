@@ -468,6 +468,10 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 				facts = appendRuntimeRoleFact(facts, gaad, FactECSTaskRole, r.ARN, roleARN, "ecs-tasks.amazonaws.com")
 			}
 		case "AWS::Athena::WorkGroup":
+			// Only Spark sessions run code as the role; SQL queries do not.
+			if engine, ok := extractProperty(r, "EngineVersion"); ok && engine != "" && !strings.Contains(engine, "Spark") {
+				return true
+			}
 			roleARN, _ := extractProperty(r, "ExecutionRole")
 			facts = appendRuntimeRoleFact(facts, gaad, FactAthenaWorkgroupRole, r.ARN, roleARN, "athena.amazonaws.com")
 		case "AWS::SageMaker::Space":
