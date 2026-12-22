@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/service/organizations"
@@ -378,13 +379,14 @@ func BuildOrgPoliciesFromHierarchy(ou *OrgUnit, scps []PolicyData, rcps []Policy
 			},
 		})
 
-		parentSCPsForChildren := append(parentSCPs, ParentPolicy{
+		// Clip, so that sibling units do not append into the same array.
+		parentSCPsForChildren := append(slices.Clip(parentSCPs), ParentPolicy{
 			Name:     unit.Name,
 			ID:       unit.ID,
 			Policies: targetToSCPs[unit.ID],
 		})
 
-		parentRCPsForChildren := append(parentRCPs, ParentPolicy{
+		parentRCPsForChildren := append(slices.Clip(parentRCPs), ParentPolicy{
 			Name:     unit.Name,
 			ID:       unit.ID,
 			Policies: targetToRCPs[unit.ID],

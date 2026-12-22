@@ -72,8 +72,10 @@ func collectGroupEffectiveStatements(group types.GroupDetail, gaad *types.Author
 	})
 }
 
-// scpStatements extracts SCP statements for the principal's account and returns
-// them as solver-format PolicyStatements. Returns nil if no SCPs apply.
+// scpStatements returns the SCP statements that apply to the principal's
+// account. Each organization level (the account, its organizational units and
+// the root) has its own source, "scp:<ID>", because AWS requires an Allow at
+// every level.
 func scpStatements(principalArn string, orgPolicies *orgpolicies.OrgPolicies) []PolicyStatement {
 	if orgPolicies == nil {
 		return nil
@@ -82,11 +84,17 @@ func scpStatements(principalArn string, orgPolicies *orgpolicies.OrgPolicies) []
 	if err != nil {
 		return nil
 	}
-	scps := orgPolicies.GetAllScpPoliciesForTarget(parsed.AccountID)
-	if scps == nil || len(*scps) == 0 {
+	account := parsed.AccountID
+	target := orgPolicies.GetPolicyForTarget(account)
+	if target == nil {
 		return nil
 	}
-	return flattenStatements(scps, "scp")
+	stmts := flattenStatements(orgPolicies.GetDirectScpStatementsForTarget(account), "scp:"+account)
+	parents := orgPolicies.GetMergedParentScpsForTarget(account)
+	for _, level := range target.SCPs.ParentPolicies {
+		stmts = append(stmts, flattenStatements(parents[level.ID], "scp:"+level.ID)...)
+	}
+	return stmts
 }
 
 // indexResourcePolicyGrants scans all resource policies and builds a map of

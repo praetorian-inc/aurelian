@@ -3,6 +3,7 @@ package orgpolicies
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/service/organizations"
@@ -875,5 +876,31 @@ func TestBoolPtr(t *testing.T) {
 	falseVal := boolPtr(false)
 	if falseVal == nil || *falseVal {
 		t.Error("expected false pointer")
+	}
+}
+
+// Organizational units next to each other must not overwrite each other's levels.
+func TestBuildOrgPoliciesFromHierarchy_SiblingLevels(t *testing.T) {
+	ou := func(id string, children ...OrgUnit) OrgUnit {
+		return OrgUnit{ID: id, Children: children, Accounts: []Account{{ID: "account-" + id}}}
+	}
+	root := ou("root", ou("a", ou("b", ou("c1"), ou("c2"))))
+
+	result := BuildOrgPoliciesFromHierarchy(&root, nil, nil)
+
+	for _, id := range []string{"c1", "c2"} {
+		target := result.GetPolicyForTarget("account-" + id)
+		if target == nil {
+			t.Fatalf("no target for account-%s", id)
+		}
+		for kind, parents := range map[string][]ParentPolicy{"SCP": target.SCPs.ParentPolicies, "RCP": target.RCPs.ParentPolicies} {
+			var levels []string
+			for _, parent := range parents {
+				levels = append(levels, parent.ID)
+			}
+			if want := []string{"root", "a", "b", id}; !slices.Equal(levels, want) {
+				t.Errorf("%s levels of account-%s = %v, want %v", kind, id, levels, want)
+			}
+		}
 	}
 }

@@ -427,9 +427,54 @@ func TestCollectPolicySummary_SCPIntegration(t *testing.T) {
 	require.Len(t, entries, 1)
 	found := false
 	for _, s := range entries[0].EffectiveStatements {
-		if s.Effect == "Deny" && s.Action == "s3:DeleteBucket" && s.Source == "scp" {
+		if s.Effect == "Deny" && s.Action == "s3:DeleteBucket" && s.Source == "scp:111111111111" {
 			found = true
 		}
 	}
-	assert.True(t, found, "should include SCP deny statement with scp source")
+	assert.True(t, found, "should include SCP deny statement with its level as source")
+}
+
+// AWS requires an Allow at every level of the organization, so each level keeps
+// its own source.
+func TestCollectPolicySummary_SCPLevels(t *testing.T) {
+	const account, roleARN = "111111111111", "arn:aws:iam::111111111111:role/R"
+	policy := func(name string, targets []string, statements ...types.PolicyStatement) orgpolicies.PolicyData {
+		policyARN := "arn:aws:organizations::222222222222:policy/" + name
+		list := types.PolicyStatementList(statements)
+		data := orgpolicies.PolicyData{
+			PolicySummary: orgpolicies.PolicySummaryRef{Arn: &policyARN},
+			PolicyContent: types.Policy{Statement: &list},
+		}
+		for _, id := range targets {
+			data.Targets = append(data.Targets, orgpolicies.PolicyTarget{TargetID: id})
+		}
+		return data
+	}
+	statement := func(effect, action string) types.PolicyStatement {
+		return types.PolicyStatement{Effect: effect, Action: &types.DynaString{action}, Resource: &types.DynaString{"*"}}
+	}
+	hierarchy := &orgpolicies.OrgUnit{ID: "r-root", Children: []orgpolicies.OrgUnit{
+		{ID: "ou-none", Children: []orgpolicies.OrgUnit{
+			{ID: "ou-s3", Accounts: []orgpolicies.Account{{ID: account}}},
+			{ID: "ou-other"},
+		}},
+	}}
+	entries := CollectPolicySummary(PolicySummaryInput{
+		GAAD: types.NewAuthorizationAccountDetails(account, nil, nil, []types.RoleDetail{{Arn: roleARN, RoleName: "R"}}, nil),
+		OrgPolicies: orgpolicies.BuildOrgPoliciesFromHierarchy(hierarchy, []orgpolicies.PolicyData{
+			policy("full", []string{"r-root", account}, statement("Allow", "*")),
+			policy("s3", []string{"ou-s3"}, statement("Allow", "s3:*")),
+			policy("deny", []string{"ou-s3"}, statement("Deny", "s3:DeleteBucket")),
+			policy("other", []string{"ou-other"}, statement("Deny", "*")),
+		}, nil),
+		Resources: store.NewMap[output.AWSResource](),
+	})
+
+	require.Len(t, entries, 1)
+	assert.Equal(t, []PolicyStatement{
+		{Effect: "Allow", Action: "*", Resource: "*", Source: "scp:111111111111"},
+		{Effect: "Allow", Action: "*", Resource: "*", Source: "scp:r-root"},
+		{Effect: "Allow", Action: "s3:*", Resource: "*", Source: "scp:ou-s3"},
+		{Effect: "Deny", Action: "s3:DeleteBucket", Resource: "*", Source: "scp:ou-s3"},
+	}, entries[0].EffectiveStatements)
 }
