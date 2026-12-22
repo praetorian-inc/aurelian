@@ -1082,6 +1082,27 @@ func TestCollectStructuralFacts_GlueDevEndpointRole(t *testing.T) {
 	assert.True(t, found, "should find glue_endpoint_role from dev endpoint ARN to role ARN")
 }
 
+func TestCollectStructuralFacts_NotebookLifecycleConfig(t *testing.T) {
+	const account = "arn:aws-us-gov:sagemaker:us-gov-west-1:111111111111:"
+	for name, want := range map[string][]StructuralFact{
+		"setup": {{
+			Type: "sagemaker_notebook_lifecycle_config", Confidence: 1.0,
+			From: account + "notebook-instance/nb",
+			To:   account + "notebook-instance-lifecycle-config/setup",
+		}},
+		"": nil,
+	} {
+		resources := store.NewMap[output.AWSResource]()
+		resources.Set("nb", output.AWSResource{
+			ResourceType: "AWS::SageMaker::NotebookInstance",
+			ARN:          account + "notebook-instance/nb",
+			Properties:   map[string]any{"NotebookInstanceLifecycleConfigName": name},
+		})
+		gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
+		assert.Equal(t, want, CollectStructuralFacts(gaad, resources), name)
+	}
+}
+
 func TestCollectStructuralFacts_SageMakerNotebookRole(t *testing.T) {
 	gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
 	resources := store.NewMap[output.AWSResource]()

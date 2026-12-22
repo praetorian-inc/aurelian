@@ -479,6 +479,16 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 		case "AWS::SageMaker::NotebookInstance":
 			roleARN, _ := extractProperty(r, "RoleArn")
 			facts = appendRuntimeRoleFact(facts, gaad, FactSageMakerNotebookRole, r.ARN, roleARN, "sagemaker.amazonaws.com")
+			// AWS returns the configuration by name. It is in the notebook's account and region.
+			config, _ := extractProperty(r, "NotebookInstanceLifecycleConfigName")
+			if scope, _, ok := strings.Cut(r.ARN, ":notebook-instance/"); ok && config != "" {
+				facts = append(facts, StructuralFact{
+					Type:       FactSageMakerNotebookLifecycleConfig,
+					From:       r.ARN,
+					To:         scope + ":notebook-instance-lifecycle-config/" + config,
+					Confidence: 1.0,
+				})
+			}
 		case "AWS::Glue::DevEndpoint":
 			roleARN, _ := extractProperty(r, "RoleArn")
 			facts = appendRuntimeRoleFact(facts, gaad, FactGlueEndpointRole, r.ARN, roleARN, "glue.amazonaws.com")
