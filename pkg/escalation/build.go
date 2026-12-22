@@ -132,17 +132,22 @@ func roleARNByNameOrARN(gaad *types.AuthorizationAccountDetails, role string) st
 // awsResourceTypeToSolver maps Aurelian CloudControl resource types to the
 // solver's resource type enum.
 var awsResourceTypeToSolver = map[string]ResourceType{
-	"AWS::Lambda::Function":    ResourceTypeLambdaFunction,
-	"AWS::EC2::Instance":       ResourceTypeEC2Instance,
-	"AWS::S3::Bucket":          ResourceTypeS3Bucket,
-	"AWS::CodeBuild::Project":  ResourceTypeCodeBuildProject,
-	"AWS::ECS::TaskDefinition": ResourceTypeECSTask,
-	"AWS::SQS::Queue":          ResourceTypeSQSQueue,
-	"AWS::SNS::Topic":          ResourceTypeSNSTopic,
-	"AWS::KMS::Key":            ResourceTypeKMSKey,
-	"AWS::Athena::WorkGroup":   ResourceTypeAthenaWorkgroup,
-	"AWS::SageMaker::Space":    ResourceTypeSageMakerSpace,
-	"AWS::Glue::Job":           ResourceTypeGlueJob,
+	"AWS::Lambda::Function":                  ResourceTypeLambdaFunction,
+	"AWS::EC2::Instance":                     ResourceTypeEC2Instance,
+	"AWS::S3::Bucket":                        ResourceTypeS3Bucket,
+	"AWS::CodeBuild::Project":                ResourceTypeCodeBuildProject,
+	"AWS::ECS::TaskDefinition":               ResourceTypeECSTask,
+	"AWS::SQS::Queue":                        ResourceTypeSQSQueue,
+	"AWS::SNS::Topic":                        ResourceTypeSNSTopic,
+	"AWS::KMS::Key":                          ResourceTypeKMSKey,
+	"AWS::Athena::WorkGroup":                 ResourceTypeAthenaWorkgroup,
+	"AWS::SageMaker::Space":                  ResourceTypeSageMakerSpace,
+	"AWS::Glue::Job":                         ResourceTypeGlueJob,
+	"AWS::AppRunner::Service":                ResourceTypeAppRunnerService,
+	"AWS::BedrockAgentCore::CodeInterpreter": ResourceTypeBedrockInterpreter,
+	"AWS::EC2::LaunchTemplate":               ResourceTypeEC2LaunchTemplate,
+	"AWS::Glue::DevEndpoint":                 ResourceTypeGlueEndpoint,
+	"AWS::SageMaker::NotebookInstance":       ResourceTypeSageMakerNotebookInstance,
 }
 
 // ---------------------------------------------------------------------------

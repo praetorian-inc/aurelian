@@ -475,9 +475,14 @@ func TestCollectStructuralFacts_ProfileNameIndexDoesNotAliasARNIndex(t *testing.
 
 func TestCollectResources_ExistingComputeTypes(t *testing.T) {
 	for resourceType, want := range map[string]ResourceType{
-		"AWS::Athena::WorkGroup": "athena_workgroup",
-		"AWS::SageMaker::Space":  "sagemaker_space",
-		"AWS::Glue::Job":         "glue_job",
+		"AWS::Athena::WorkGroup":                 "athena_workgroup",
+		"AWS::SageMaker::Space":                  "sagemaker_space",
+		"AWS::Glue::Job":                         "glue_job",
+		"AWS::AppRunner::Service":                "apprunner_service",
+		"AWS::BedrockAgentCore::CodeInterpreter": "bedrock_interpreter",
+		"AWS::EC2::LaunchTemplate":               "ec2_launch_template",
+		"AWS::Glue::DevEndpoint":                 "glue_endpoint",
+		"AWS::SageMaker::NotebookInstance":       "sagemaker_notebook_instance",
 	} {
 		resources := store.NewMap[output.AWSResource]()
 		resources.Set("r", output.AWSResource{ResourceType: resourceType, ARN: "r", AccountRef: "111111111111"})
