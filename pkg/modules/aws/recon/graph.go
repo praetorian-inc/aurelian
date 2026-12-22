@@ -29,7 +29,7 @@ type GraphConfig struct {
 	plugin.GraphOutputBase
 	plugin.OrgPoliciesParam
 	Format           string `param:"format" desc:"Output format: json (default) or escalation-solver-v1" default:"json"`
-	PermissionFormat string `param:"permission-format" desc:"Permission source format: policy_summary (default) or evaluated_triples" default:"policy_summary"`
+	PermissionFormat string `param:"permission-format" desc:"Permission source format: policy_summary (default) or evaluated_triples, which misses paths that create a resource" default:"policy_summary"`
 	Attacker         string `param:"attacker" desc:"Attacker principal ARN for escalation-solver goal, or * for all principals" default:"*"`
 }
 

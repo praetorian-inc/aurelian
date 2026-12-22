@@ -85,6 +85,9 @@ func Assemble(in AssembleInput) (*Model, error) {
 
 	switch in.PermissionFormat {
 	case "evaluated_triples":
+		// The solver looks triples up by exact ARN. A resource that does not exist
+		// yet has none, and finding a name that the policies allow needs the policies.
+		slog.Warn("evaluated_triples does not cover resources that do not exist yet, so paths that create a resource, such as a new Lambda function, are missed. Use policy_summary to find them")
 		m.PermissionSource = PermissionSource{
 			Type:    PermSourceEvaluatedTriples,
 			Triples: collectEvaluatedTriples(in.Relationships),
