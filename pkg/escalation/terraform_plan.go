@@ -114,6 +114,8 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 		Version:  CollectionSnapshotVersion,
 		GAAD:     gaad,
 		Attacker: opts.Attacker,
+		// The plan is the whole account: no provider is a known answer.
+		OIDCProviders: []types.OIDCProvider{},
 		CollectionCoverage: map[string]*CollectionCoverage{
 			opts.AccountID: {IAMGAAD: true},
 		},
@@ -201,7 +203,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 		case "aws_iam_group", "aws_iam_policy":
 			// Complete after the first pass.
 		default:
-			if !applyTerraformIAMState(snapshot, resource, configured[resource.Address], arnsByAddress) && isIAMResource(resource) {
+			if !applyTerraformIAMState(snapshot, resource, configured[resource.Address], arnsByAddress, opts.Partition) && isIAMResource(resource) {
 				appendTerraformUnknown(snapshot, resource.Address, "type", "IAM resource type "+resource.Type+" is not supported")
 			}
 		}

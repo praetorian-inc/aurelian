@@ -273,6 +273,35 @@ func TestTerraformPlanRecordsUnknownInstance(t *testing.T) {
 	}), "iam_instance_profile")
 }
 
+func TestTerraformPlanWebIdentityTrust(t *testing.T) {
+	const issuer = "token.actions.githubusercontent.com"
+	outsider := "arn:aurelian:oidc::111111111111:web-identity/" + issuer
+	trust := func(subject string) string {
+		return `{"Statement":[{"Effect":"Allow","Action":"sts:AssumeRoleWithWebIdentity","Principal":{"Federated":"` + planAccount + `oidc-provider/` + issuer +
+			`"},"Condition":{"StringLike":{"` + issuer + `:sub":"` + subject + `"}}}]}`
+	}
+	provider := planResource{address: "aws_iam_openid_connect_provider.github", values: map[string]any{"url": "https://" + issuer, "client_id_list": []string{"sts.amazonaws.com"}}}
+	role := func(subject string) planResource {
+		return planResource{address: "aws_iam_role.deploy", values: map[string]any{"name": "deploy", "assume_role_policy": trust(subject)}}
+	}
+	fact := StructuralFact{Type: FactWebIdentityTrust, From: outsider, To: planAccount + "role/deploy", Confidence: 1}
+
+	model, err := snapshotFromPlan(t, nil, provider, role("repo:*")).Assemble()
+	require.NoError(t, err)
+	require.Contains(t, model.StructuralFacts, fact)
+	model, err = snapshotFromPlan(t, nil, provider, role("repo:example/*")).Assemble()
+	require.NoError(t, err)
+	require.NotContains(t, model.StructuralFacts, fact)
+	model, err = snapshotFromPlan(t, nil, role("repo:*")).Assemble()
+	require.NoError(t, err)
+	for _, f := range model.StructuralFacts {
+		require.NotEqual(t, FactWebIdentityTrust, f.Type, "the plan has no such provider")
+	}
+
+	delete(provider.values, "client_id_list")
+	requireUnknown(t, snapshotFromPlan(t, nil, provider, role("repo:*")), "url")
+}
+
 func TestTerraformPlanToleratesNestedExpressions(t *testing.T) {
 	plan := []byte(`{"format_version":"1.2","planned_values":{"root_module":{"resources":[
     {"address":"aws_codebuild_project.build","type":"aws_codebuild_project","values":{"name":"build","service_role":"arn:aws:iam::111111111111:role/service"}}

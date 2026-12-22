@@ -15,7 +15,7 @@ const terraformReplayOutput = "aurelian_synthetic_snapshot_v1"
 
 // applyTerraformIAMState adds the state that planned IAM resources attach to
 // already collected principals. It reports whether the type is one it handles.
-func applyTerraformIAMState(snapshot *CollectionSnapshot, resource terraformResource, config terraformConfigResource, arns map[string]string) bool {
+func applyTerraformIAMState(snapshot *CollectionSnapshot, resource terraformResource, config terraformConfigResource, arns map[string]string, partition string) bool {
 	switch resource.Type {
 	case "aws_iam_user":
 		if boundary, ok := terraformPermissionsBoundary(snapshot, resource, config, arns); ok {
@@ -55,6 +55,8 @@ func applyTerraformIAMState(snapshot *CollectionSnapshot, resource terraformReso
 	case "aws_iam_user_login_profile":
 		hasLoginProfile := true
 		editUser(snapshot, resource, "user", func(u *types.UserDetail) { u.HasLoginProfile = &hasLoginProfile })
+	case "aws_iam_openid_connect_provider":
+		addTerraformOIDCProvider(snapshot, resource, partition)
 	case "aws_iam_instance_profile":
 		addTerraformInstanceProfile(snapshot, resource, arns)
 	default:
@@ -105,6 +107,18 @@ func addTerraformGroupMember(snapshot *CollectionSnapshot, resource terraformRes
 			appendTerraformUnknown(snapshot, resource.Address, "user", "the plan has no such user")
 		}
 	}
+}
+
+func addTerraformOIDCProvider(snapshot *CollectionSnapshot, resource terraformResource, partition string) {
+	issuer, clientIDs := stringValue(resource.Values, "url"), stringSliceValue(resource.Values, "client_id_list")
+	if issuer == "" || len(clientIDs) == 0 {
+		appendTerraformUnknown(snapshot, resource.Address, "url", "issuer URL or audiences are unknown after plan")
+		return
+	}
+	name := strings.TrimSuffix(strings.TrimPrefix(issuer, "https://"), "/")
+	snapshot.OIDCProviders = append(snapshot.OIDCProviders, types.OIDCProvider{
+		ARN: fmt.Sprintf("arn:%s:iam::%s:oidc-provider/%s", partition, snapshot.GAAD.AccountID, name), ClientIDs: clientIDs,
+	})
 }
 
 func addTerraformInstanceProfile(snapshot *CollectionSnapshot, resource terraformResource, arns map[string]string) {
