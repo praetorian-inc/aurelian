@@ -121,16 +121,16 @@ func (m *AWSGraphModule) Run(cfg plugin.Config, out *pipeline.P[model.AurelianMo
 }
 
 func (m *AWSGraphModule) collectInputs() error {
-	var eg errgroup.Group
-	m.collectAccountAuthorizationDetails(&eg, m.GraphConfig)
-
 	if m.Offline {
 		m.log.Warn("--offline: no AWS resources or resource policies are collected, so paths through them are missing")
 		if m.OrgPoliciesFile == "" {
 			m.log.Warn("--offline without --org-policies-file: SCPs and RCPs are not applied, so paths that they block may be reported")
 		}
-		return eg.Wait()
+		return m.loadGAADFromFile(m.GAADFile)
 	}
+
+	var eg errgroup.Group
+	m.collectAccountAuthorizationDetails(&eg, m.GraphConfig)
 
 	policyCollector := resourcepolicies.New(m.AWSCommonRecon)
 	regions := m.Regions
