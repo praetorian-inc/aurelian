@@ -484,6 +484,42 @@ func TestCollectPolicySummary_SCPLevels(t *testing.T) {
 // A level with an SCP that could not be read keeps its Denies, but must not rule
 // anything out by a missing Allow. The solver requires an Allow in every source
 // that starts with "scp:".
+func TestCollectPolicySummary_SCPsDoNotApplyToServiceLinkedRoles(t *testing.T) {
+	const (
+		account    = "111111111111"
+		linkedRole = "arn:aws:iam::111111111111:role/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS"
+		// Customers can create roles under service-role/, so SCPs do apply to them.
+		serviceRole = "arn:aws:iam::111111111111:role/service-role/R"
+	)
+	scpARN := "arn:aws:organizations::222222222222:policy/deny"
+	deny := types.PolicyStatementList{{Effect: "Deny", Action: &types.DynaString{"*"}, Resource: &types.DynaString{"*"}}}
+	grant := []types.InlinePolicy{{PolicyName: "p", PolicyDocument: types.Policy{Statement: &types.PolicyStatementList{
+		{Effect: "Allow", Action: &types.DynaString{"ec2:*"}, Resource: &types.DynaString{"*"}},
+	}}}}
+	entries := CollectPolicySummary(PolicySummaryInput{
+		GAAD: types.NewAuthorizationAccountDetails(account, nil, nil, []types.RoleDetail{
+			{Arn: linkedRole, RoleName: "AWSServiceRoleForECS", RolePolicyList: grant},
+			{Arn: serviceRole, RoleName: "R"},
+		}, nil),
+		OrgPolicies: orgpolicies.BuildOrgPoliciesFromHierarchy(
+			&orgpolicies.OrgUnit{ID: "r-1", Accounts: []orgpolicies.Account{{ID: account}}},
+			[]orgpolicies.PolicyData{{
+				PolicySummary: orgpolicies.PolicySummaryRef{Arn: &scpARN}, PolicyContent: types.Policy{Statement: &deny},
+				Targets: []orgpolicies.PolicyTarget{{TargetID: "r-1"}},
+			}}, nil),
+		Resources: store.NewMap[output.AWSResource](),
+	})
+
+	got := map[string][]PolicyStatement{}
+	for _, entry := range entries {
+		got[entry.Principal] = entry.EffectiveStatements
+	}
+	assert.Equal(t, map[string][]PolicyStatement{
+		linkedRole:  {{Effect: "Allow", Action: "ec2:*", Resource: "*", Source: "inline:AWSServiceRoleForECS/p"}},
+		serviceRole: {{Effect: "Deny", Action: "*", Resource: "*", Source: "scp:r-1"}},
+	}, got)
+}
+
 func TestAssemble_UnreadSCPLevel(t *testing.T) {
 	const account = "111111111111"
 	full, s3, unread := "arn:full", "arn:s3", "arn:unread"
