@@ -1,6 +1,7 @@
 package escalation
 
 import (
+	"path"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
@@ -375,6 +376,9 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 							To:         roleARN,
 							Confidence: 1.0,
 						})
+						if role, ok := gaad.Roles.Get(roleARN); ok && canRegisterWithSSM(role, gaad) {
+							facts = append(facts, StructuralFact{Type: FactSSMManagedInstance, From: r.ARN, To: roleARN, Confidence: 1.0})
+						}
 					}
 				}
 			}
@@ -441,6 +445,59 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	})
 
 	return facts
+}
+
+// ssmAgentActions are the calls the SSM agent makes to register an instance and
+// to receive commands. AWS supports only "*" as their resource.
+var ssmAgentActions = []string{
+	"ssm:UpdateInstanceInformation",
+	"ssmmessages:CreateControlChannel",
+	"ssmmessages:CreateDataChannel",
+	"ssmmessages:OpenControlChannel",
+	"ssmmessages:OpenDataChannel",
+}
+
+// canRegisterWithSSM reports whether an instance that runs as role can become
+// an SSM managed node. It shows that the role allows it, not that an agent is
+// running. A permissions boundary counts like it does for any other request.
+func canRegisterWithSSM(role types.RoleDetail, gaad *types.AuthorizationAccountDetails) bool {
+	identity := collectAllRoleStatements(role, gaad)
+	boundary := gaad.ResolveManagedPolicyStatements(role.PermissionsBoundary.PolicyArn)
+	for _, action := range ssmAgentActions {
+		if !allowsOnAnyResource(identity, action) || (boundary != nil && !allowsOnAnyResource(*boundary, action)) {
+			return false
+		}
+	}
+	return true
+}
+
+// allowsOnAnyResource reports whether stmts allow action on "*" without
+// conditions. A conditional Deny counts as a Deny.
+func allowsOnAnyResource(stmts []types.PolicyStatement, action string) bool {
+	allowed := false
+	for _, stmt := range stmts {
+		if !resourceMatchesStar(stmt.Resource) || !actionMatchesGlob(stmt.Action, action) {
+			continue
+		}
+		if strings.EqualFold(stmt.Effect, "Deny") {
+			return false
+		}
+		allowed = allowed || stmt.Condition == nil
+	}
+	return allowed
+}
+
+func actionMatchesGlob(patterns *types.DynaString, action string) bool {
+	if patterns == nil {
+		return false
+	}
+	for _, pattern := range *patterns {
+		// Action names contain no "/", so path.Match has IAM's "*" and "?".
+		if ok, err := path.Match(strings.ToLower(pattern), strings.ToLower(action)); err == nil && ok {
+			return true
+		}
+	}
+	return false
 }
 
 func hasInactiveAdminVersion(policy types.ManagedPolicyDetail) bool {
