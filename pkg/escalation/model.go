@@ -219,6 +219,7 @@ type StructuralFactType string
 const (
 	FactLambdaExecutionRole    StructuralFactType = "lambda_execution_role"
 	FactBedrockRuntimeRole     StructuralFactType = "bedrock_runtime_role"
+	FactBedrockRuntimeEndpoint StructuralFactType = "bedrock_runtime_endpoint"
 	FactInstanceProfile        StructuralFactType = "instance_profile"
 	FactTrustRelationship      StructuralFactType = "trust_relationship"
 	FactServiceTrust           StructuralFactType = "service_trust"
