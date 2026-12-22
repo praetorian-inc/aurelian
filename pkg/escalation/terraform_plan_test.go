@@ -87,6 +87,36 @@ func TestTerraformPlanToCollectionSnapshotNeverGuessesUnknownIAMNames(t *testing
 	require.ErrorContains(t, err, "name")
 }
 
+func TestTerraformPlanReadsTheLifecycleConfigurationOfANotebook(t *testing.T) {
+	const setting = `"lifecycle_config_name":`
+	for name, tc := range map[string]struct {
+		values  string
+		config  any
+		unknown bool
+	}{
+		"set":         {values: "," + setting + `"setup"`, config: "setup"},
+		"null":        {values: "," + setting + "null"},
+		"not planned": {unknown: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			plan := []byte(`{
+  "format_version": "1.2",
+  "planned_values": {"root_module": {"resources": [
+    {"address":"aws_sagemaker_notebook_instance.app","type":"aws_sagemaker_notebook_instance","values":{"name":"app","role_arn":"arn:aws:iam::111111111111:role/service"` + tc.values + `}}
+  ]}},
+  "configuration": {"root_module": {"resources": [
+    {"address":"aws_sagemaker_notebook_instance.app","expressions":{"lifecycle_config_name":{"references":["var.config"]}}}
+  ]}}
+}`)
+			snapshot, err := CollectionSnapshotFromTerraformPlan(plan, TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"})
+			require.NoError(t, err)
+			require.Len(t, snapshot.Resources, 1)
+			require.Equal(t, tc.config, snapshot.Resources[0].Properties["NotebookInstanceLifecycleConfigName"])
+			require.Equal(t, tc.unknown, len(snapshot.Unknowns) == 1)
+		})
+	}
+}
+
 func TestTerraformPlanToCollectionSnapshotResolvesReferencesInsideChildModule(t *testing.T) {
 	plan := []byte(`{
   "format_version": "1.2",
