@@ -2,6 +2,7 @@ package escalation
 
 import (
 	"fmt"
+	"log/slog"
 
 	"github.com/praetorian-inc/aurelian/pkg/aws/iam/orgpolicies"
 	"github.com/praetorian-inc/aurelian/pkg/output"
@@ -27,6 +28,12 @@ type AssembleInput struct {
 	// Attacker is the goal.attacker value. Default "*" means all non-admin
 	// principals. A specific ARN pins the solver to one starting principal.
 	Attacker string
+
+	// CollectionCoverage and CollectionErrors are the serialized collector
+	// results used by offline snapshot replay. Live collection uses Coverage
+	// instead; setting both is an error.
+	CollectionCoverage map[string]*CollectionCoverage
+	CollectionErrors   []CollectionError
 }
 
 // Assemble builds a complete model-v1 Model from collected data.
@@ -37,6 +44,8 @@ func Assemble(in AssembleInput) (*Model, error) {
 	if len(principals) == 0 {
 		return nil, fmt.Errorf("no IAM principals found in GAAD (account: %s); cannot produce a valid model (schema requires at least one principal)", in.GAAD.AccountID)
 	}
+
+	warnUnreadScps(in.GAAD.AccountID, in.OrgPolicies)
 
 	m := &Model{
 		Version:          ModelVersion,
@@ -51,6 +60,16 @@ func Assemble(in AssembleInput) (*Model, error) {
 		},
 	}
 
+	if len(in.CollectionCoverage) > 0 {
+		if in.Coverage != nil {
+			return nil, fmt.Errorf("Assemble: Coverage and CollectionCoverage are mutually exclusive")
+		}
+		m.CollectionCoverage = in.CollectionCoverage
+	}
+	if len(in.CollectionErrors) > 0 {
+		m.CollectionErrors = append(m.CollectionErrors, in.CollectionErrors...)
+	}
+
 	if in.Coverage != nil {
 		if cov := in.Coverage.Build(); cov != nil {
 			acctID := in.GAAD.AccountID
@@ -60,7 +79,7 @@ func Assemble(in AssembleInput) (*Model, error) {
 			m.CollectionCoverage = map[string]*CollectionCoverage{acctID: cov}
 		}
 		if errs := in.Coverage.Errors(); len(errs) > 0 {
-			m.CollectionErrors = errs
+			m.CollectionErrors = append(m.CollectionErrors, errs...)
 		}
 	}
 
@@ -82,6 +101,19 @@ func Assemble(in AssembleInput) (*Model, error) {
 	}
 
 	return m, nil
+}
+
+// warnUnreadScps names the organization levels of the account whose SCPs were
+// not all read. Paths that those SCPs block may be reported.
+func warnUnreadScps(accountID string, orgPolicies *orgpolicies.OrgPolicies) {
+	if orgPolicies == nil {
+		return
+	}
+	for _, level := range orgPolicies.GetScpLevelsForTarget(accountID) {
+		if len(level.Unread) > 0 {
+			slog.Warn("Not all SCPs of an organization level could be read, so paths that they block may be reported", "account", accountID, "level", level.ID, "unread", level.Unread)
+		}
+	}
 }
 
 // collectAccounts extracts the unique account ID from GAAD.
