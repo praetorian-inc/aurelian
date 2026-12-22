@@ -234,6 +234,10 @@ const (
 	FactGroupMembership        StructuralFactType = "group_membership"
 	FactPolicyAttachment       StructuralFactType = "policy_attachment"
 	FactWebIdentityTrust       StructuralFactType = "web_identity_trust"
+
+	// Whether an IAM user has a console password. From and To are both the user.
+	FactUserWithLoginProfile    StructuralFactType = "user_with_login_profile"
+	FactUserWithoutLoginProfile StructuralFactType = "user_without_login_profile"
 )
 
 // StructuralFact is a non-permission relationship between entities.
