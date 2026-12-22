@@ -113,6 +113,8 @@ func TestCollectWebIdentityTrust_Statements(t *testing.T) {
 		"one open statement is enough":  {closed + "," + open, 1},
 		"sts:* covers the action":       {`{"Effect":"Allow","Principal":{"Federated":"` + githubARN + `"},"Action":"sts:*"}`, 1},
 		"partial action wildcard":       {`{"Effect":"Allow","Principal":{"Federated":"` + githubARN + `"},"Action":"sts:AssumeRole*"}`, 1},
+		"action in another case":        {`{"Effect":"Allow","Principal":{"Federated":"` + githubARN + `"},"Action":"STS:assumerolewithwebidentity"}`, 1},
+		"deny in another case":          {open + `,{"Effect":"Deny","Principal":"*","Action":"STS:ASSUMEROLE*"}`, 0},
 		"another action":                {`{"Effect":"Allow","Principal":{"Federated":"` + githubARN + `"},"Action":"sts:AssumeRole"}`, 0},
 		"SAML provider":                 {`{"Effect":"Allow","Principal":{"Federated":"arn:aws:iam::111111111111:saml-provider/idp"},"Action":"sts:*"}`, 0},
 		"unregistered provider":         {webStatement("Allow", "arn:aws:iam::111111111111:oidc-provider/gitlab.com", `{}`), 0},
