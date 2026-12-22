@@ -256,3 +256,13 @@ func TestAssemble_SpecificAttacker(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "arn:aws:iam::111111111111:user/Dev", m.Goal.Attacker)
 }
+
+func TestAssemble_RejectsLiveAndSerializedCoverageTogether(t *testing.T) {
+	_, err := Assemble(AssembleInput{
+		GAAD:               newTestGAAD(),
+		Resources:          store.NewMap[output.AWSResource](),
+		Coverage:           NewCoverageTracker(),
+		CollectionCoverage: map[string]*CollectionCoverage{"111111111111": {IAMGAAD: true}},
+	})
+	require.ErrorContains(t, err, "mutually exclusive")
+}
