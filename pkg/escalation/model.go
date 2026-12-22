@@ -18,17 +18,17 @@ const ModelVersion = "1.1"
 // a bare object rather than wrapping in an array.
 type Model struct {
 	model.BaseAurelianModel `json:"-"`
-	Version            string              `json:"version"`
-	CollectionCoverage map[string]*CollectionCoverage `json:"collection_coverage,omitempty"`
-	CollectionErrors   []CollectionError   `json:"collection_errors,omitempty"`
-	Accounts           []Account           `json:"accounts,omitempty"`
-	Principals         []Principal         `json:"principals"`
-	Resources          []Resource          `json:"resources,omitempty"`
-	PermissionSource   PermissionSource    `json:"permission_source"`
-	ResourcePolicies   []ResourcePolicy    `json:"resource_policies,omitempty"`
-	StructuralFacts    []StructuralFact    `json:"structural_facts,omitempty"`
-	Goal               Goal                `json:"goal"`
-	Config             *SolverConfig       `json:"config,omitempty"`
+	Version                 string                         `json:"version"`
+	CollectionCoverage      map[string]*CollectionCoverage `json:"collection_coverage,omitempty"`
+	CollectionErrors        []CollectionError              `json:"collection_errors,omitempty"`
+	Accounts                []Account                      `json:"accounts,omitempty"`
+	Principals              []Principal                    `json:"principals"`
+	Resources               []Resource                     `json:"resources,omitempty"`
+	PermissionSource        PermissionSource               `json:"permission_source"`
+	ResourcePolicies        []ResourcePolicy               `json:"resource_policies,omitempty"`
+	StructuralFacts         []StructuralFact               `json:"structural_facts,omitempty"`
+	Goal                    Goal                           `json:"goal"`
+	Config                  *SolverConfig                  `json:"config,omitempty"`
 }
 
 // IsSingleObjectOutput marks Model for bare-object JSON serialization.
@@ -52,8 +52,8 @@ type CollectionCoverage struct {
 
 // CollectionError records a failure during data collection.
 type CollectionError struct {
-	Source  string `json:"source"`  // data source key (matches collection_coverage keys)
-	Error   string `json:"error"`   // error message
+	Source  string   `json:"source"`            // data source key (matches collection_coverage keys)
+	Error   string   `json:"error"`             // error message
 	Regions []string `json:"regions,omitempty"` // affected regions, if regional
 }
 
