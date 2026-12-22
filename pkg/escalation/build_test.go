@@ -586,8 +586,7 @@ func TestCollectStructuralFacts_LambdaRequiresCompatibleServiceTrust(t *testing.
 		trustStatement("Allow", "ec2.amazonaws.com", "LaMbDa.AmAzOnAwS.CoM"),
 		awsTrustStatement("Deny", "*"),
 	), resources)
-	require.Len(t, facts, 1)
-	assert.Equal(t, StructuralFact{Type: FactLambdaExecutionRole, From: functionARN, To: roleARN, Confidence: 1.0}, facts[0])
+	assert.Contains(t, facts, StructuralFact{Type: FactLambdaExecutionRole, From: functionARN, To: roleARN, Confidence: 1.0})
 }
 
 func TestCollectStructuralFacts_AthenaWorkGroupRole(t *testing.T) {
@@ -1110,4 +1109,51 @@ func TestCollectStructuralFacts_WildcardTrustPrincipal(t *testing.T) {
 		}
 	}
 	assert.Equal(t, 1, count, "wildcard trust principal '*' should produce exactly 1 trust_relationship fact, not duplicates")
+}
+
+func TestCollectStructuralFacts_ServiceTrust(t *testing.T) {
+	const roleARN = "arn:aws:iam::111111111111:role/R"
+	condition := &types.Condition{"StringEquals": types.ConditionStatement{"aws:SourceAccount": types.DynaString{"111111111111"}}}
+	statement := func(effect string, condition *types.Condition, services ...string) types.PolicyStatement {
+		principals := types.DynaString(services)
+		return types.PolicyStatement{
+			Effect: effect, Condition: condition, Principal: &types.Principal{Service: &principals},
+			Action: &types.DynaString{"sts:AssumeRole"},
+		}
+	}
+	fact := func(service string, confidence float64) StructuralFact {
+		return StructuralFact{Type: FactServiceTrust, From: roleARN, To: service, Confidence: confidence}
+	}
+	for name, tc := range map[string]struct {
+		statements types.PolicyStatementList
+		want       []StructuralFact
+	}{
+		"every service, once, in lower case": {
+			types.PolicyStatementList{statement("Allow", nil, "Lambda.amazonaws.com", "ec2.amazonaws.com"), statement("Allow", nil, "lambda.amazonaws.com")},
+			[]StructuralFact{fact("lambda.amazonaws.com", 1.0), fact("ec2.amazonaws.com", 1.0)},
+		},
+		"conditional allow is unconfirmed": {
+			types.PolicyStatementList{statement("Allow", condition, "lambda.amazonaws.com")},
+			[]StructuralFact{fact("lambda.amazonaws.com", 0.5)},
+		},
+		"unconditional allow wins over a conditional one": {
+			types.PolicyStatementList{statement("Allow", condition, "lambda.amazonaws.com"), statement("Allow", nil, "lambda.amazonaws.com")},
+			[]StructuralFact{fact("lambda.amazonaws.com", 1.0)},
+		},
+		"conditional deny is unconfirmed": {
+			types.PolicyStatementList{statement("Allow", nil, "lambda.amazonaws.com"), statement("Deny", condition, "lambda.amazonaws.com")},
+			[]StructuralFact{fact("lambda.amazonaws.com", 0.5)},
+		},
+		"deny removes only its service": {
+			types.PolicyStatementList{statement("Allow", nil, "lambda.amazonaws.com", "ec2.amazonaws.com"), statement("Deny", nil, "lambda.amazonaws.com")},
+			[]StructuralFact{fact("ec2.amazonaws.com", 1.0)},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{
+				Arn: roleARN, RoleName: "R", AssumeRolePolicyDocument: types.Policy{Statement: &tc.statements},
+			}}, nil)
+			assert.Equal(t, tc.want, CollectStructuralFacts(gaad, store.NewMap[output.AWSResource]()))
+		})
+	}
 }
