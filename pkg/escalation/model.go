@@ -229,6 +229,9 @@ const (
 	FactBedrockInterpreterRole StructuralFactType = "bedrock_interpreter_role"
 	FactGroupMembership        StructuralFactType = "group_membership"
 	FactPolicyAttachment       StructuralFactType = "policy_attachment"
+
+	FactPolicyHasAdminVersion   StructuralFactType = "policy_has_admin_version"
+	FactUserWithoutLoginProfile StructuralFactType = "user_without_login_profile"
 )
 
 // StructuralFact is a non-permission relationship between entities.

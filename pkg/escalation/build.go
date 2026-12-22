@@ -83,21 +83,27 @@ func CollectPrincipals(gaad *types.AuthorizationAccountDetails) []Principal {
 // isAdminRole returns true if the role has admin-level access.
 // Conservative: false negatives are acceptable.
 func isAdminRole(role types.RoleDetail, gaad *types.AuthorizationAccountDetails) bool {
-	stmts := collectAllRoleStatements(role, gaad)
-	return isAdmin(stmts)
+	return isAdmin(collectAllRoleStatements(role, gaad)) && boundaryAllowsAdmin(role.PermissionsBoundary, gaad)
 }
 
 // isAdminUser returns true if the user (including group policies) has
 // admin-level access.
 func isAdminUser(user types.UserDetail, gaad *types.AuthorizationAccountDetails, groupsByName map[string]types.GroupDetail) bool {
-	stmts := collectAllUserStatements(user, gaad, groupsByName)
-	return isAdmin(stmts)
+	return isAdmin(collectAllUserStatements(user, gaad, groupsByName)) && boundaryAllowsAdmin(user.PermissionsBoundary, gaad)
 }
 
 // isAdminGroup returns true if the group's own policies grant admin-level access.
 func isAdminGroup(group types.GroupDetail, gaad *types.AuthorizationAccountDetails) bool {
 	stmts := collectAllGroupStatements(group, gaad)
 	return isAdmin(stmts)
+}
+
+// boundaryAllowsAdmin reports whether a permissions boundary leaves
+// administrative permissions in place. A boundary that was not collected is
+// ignored, as in boundaryStatements.
+func boundaryAllowsAdmin(boundary types.ManagedPolicy, gaad *types.AuthorizationAccountDetails) bool {
+	stmts := gaad.ResolveManagedPolicyStatements(boundary.PolicyArn)
+	return stmts == nil || isAdmin(*stmts)
 }
 
 // isAdmin checks two heuristics from the spec (section 3.3):
@@ -235,6 +241,24 @@ func CollectResources(resources store.Map[output.AWSResource]) []Resource {
 func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources store.Map[output.AWSResource]) []StructuralFact {
 	var facts []StructuralFact
 	groupsByName := BuildGroupsByName(gaad)
+
+	// CreateLoginProfile needs a user without a console profile. An unknown
+	// state (nil) emits nothing.
+	gaad.Users.Range(func(_ string, u types.UserDetail) bool {
+		if u.HasLoginProfile != nil && !*u.HasLoginProfile {
+			facts = append(facts, StructuralFact{Type: FactUserWithoutLoginProfile, From: u.Arn, To: u.Arn, Confidence: 1.0})
+		}
+		return true
+	})
+
+	// SetDefaultPolicyVersion can activate an administrative version that is
+	// not in force today.
+	gaad.Policies.Range(func(_ string, p types.ManagedPolicyDetail) bool {
+		if isCustomerManagedPolicyARN(p.Arn) && hasInactiveAdminVersion(p) {
+			facts = append(facts, StructuralFact{Type: FactPolicyHasAdminVersion, From: p.Arn, To: p.Arn, Confidence: 1.0})
+		}
+		return true
+	})
 
 	// Group memberships: user → group
 	gaad.Users.Range(func(_ string, u types.UserDetail) bool {
@@ -417,6 +441,15 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	})
 
 	return facts
+}
+
+func hasInactiveAdminVersion(policy types.ManagedPolicyDetail) bool {
+	for _, version := range policy.PolicyVersionList {
+		if !version.IsDefaultVersion && version.Document.Statement != nil && isAdmin(*version.Document.Statement) {
+			return true
+		}
+	}
+	return false
 }
 
 // appendPolicyAttachmentFacts emits policy_attachment facts for customer-managed
