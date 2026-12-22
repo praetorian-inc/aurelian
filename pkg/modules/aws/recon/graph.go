@@ -125,7 +125,10 @@ func (m *AWSGraphModule) collectInputs() error {
 	m.collectAccountAuthorizationDetails(&eg, m.GraphConfig)
 
 	if m.Offline {
-		m.log.Warn("--offline: skipping structural facts and resource policy collection")
+		m.log.Warn("--offline: no AWS resources or resource policies are collected, so paths through them are missing")
+		if m.OrgPoliciesFile == "" {
+			m.log.Warn("--offline without --org-policies-file: SCPs and RCPs are not applied, so paths that they block may be reported")
+		}
 		return eg.Wait()
 	}
 
@@ -286,8 +289,30 @@ func (m *AWSGraphModule) loadGAADFromFile(path string) error {
 	}
 	m.log.Success("GAAD loaded from file (account: %s, users: %d, roles: %d, groups: %d)",
 		gaadData.AccountID, gaadData.Users.Len(), gaadData.Roles.Len(), gaadData.Groups.Len())
+	m.warnMissingFromGAADFile(data, &gaadData)
 	m.gaadData = &gaadData
 	return nil
+}
+
+// warnMissingFromGAADFile names what a GAAD file lacks compared with a live
+// collection, which reads all pages and also looks up each user's console
+// password and access keys.
+func (m *AWSGraphModule) warnMissingFromGAADFile(data []byte, details *types.AuthorizationAccountDetails) {
+	var response struct{ IsTruncated bool }
+	if err := json.Unmarshal(data, &response); err == nil && response.IsTruncated {
+		m.log.Warn("the GAAD file has only one page of the AWS response (IsTruncated), so principals and policies are missing")
+	}
+	unknown := 0
+	details.Users.Range(func(_ string, user types.UserDetail) bool {
+		if user.HasLoginProfile == nil || user.AccessKeyCount == nil {
+			unknown++
+		}
+		return true
+	})
+	if unknown > 0 {
+		m.log.Warn("the GAAD file does not say whether %d of %d users have a console password or access keys, so paths that depend on that cannot be confirmed or ruled out. "+
+			"The AWS API does not return this; a file written by the account-auth-details module has it", unknown, details.Users.Len())
+	}
 }
 
 // normalizeGAADAccountID makes --gaad-file work with both Aurelian's enriched

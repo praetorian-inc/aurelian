@@ -1,10 +1,13 @@
 package recon
 
 import (
+	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/praetorian-inc/aurelian/pkg/escalation"
 	"github.com/praetorian-inc/aurelian/pkg/model"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
@@ -252,11 +255,106 @@ func TestCollectInputs_OfflineMode(t *testing.T) {
 
 	m := &AWSGraphModule{}
 	m.log = plugin.NewLogger(nil, true, true)
-	m.GraphConfig.GAADFile = path
-	m.GraphConfig.Offline = true
+	m.GAADFile = path
+	m.Offline = true
 
 	err := m.collectInputs()
 	require.NoError(t, err)
 	require.NotNil(t, m.gaadData)
 	assert.Equal(t, "123456789012", m.gaadData.AccountID)
+}
+
+// An offline model must use the login profiles, service trust and SCPs that its
+// files contain, and must tell the operator what they do not contain.
+func TestOfflineSolverModel(t *testing.T) {
+	const (
+		account = "111111111111"
+		user    = `{"Arn": "arn:aws:iam::111111111111:user/%s", "UserName": "%s"%s}`
+		role    = `{"Arn": "arn:aws:iam::111111111111:role/R", "RoleName": "R", "AssumeRolePolicyDocument": {"Statement": [
+			{"Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}, "Action": "sts:AssumeRole"}]}}`
+		orgPolicies = `{"scps": [{"policySummary": {"Arn": "arn:scp"}, "policyContent": {"Statement": [
+				{"Effect": "Deny", "Action": "iam:*", "Resource": "*"}]}}],
+			"targets": [{"id": "111111111111", "type": "ACCOUNT", "account": {"id": "111111111111"}, "scps": {"direct": ["arn:scp"]}}]}`
+
+		unknownUsers = "2 of 2 users"
+		truncated    = "one page"
+		noSCPs       = "--org-policies-file"
+	)
+	enriched := `, "AccessKeyCount": 0, "HasLoginProfile": `
+	for name, tc := range map[string]struct {
+		alice, bob, extra string
+		orgPolicies       bool
+		wantFacts         []escalation.StructuralFactType
+		warns, silent     []string
+	}{
+		"complete files": {
+			alice: enriched + "true", bob: enriched + "false", orgPolicies: true,
+			wantFacts: []escalation.StructuralFactType{"service_trust", "user_with_login_profile", "user_without_login_profile"},
+			silent:    []string{unknownUsers, truncated, noSCPs},
+		},
+		"AWS CLI output without SCPs": {
+			wantFacts: []escalation.StructuralFactType{"service_trust"},
+			warns:     []string{unknownUsers, noSCPs},
+			silent:    []string{truncated},
+		},
+		"one page of the API response": {
+			alice: enriched + "true", bob: enriched + "false", orgPolicies: true, extra: `"IsTruncated": true,`,
+			wantFacts: []escalation.StructuralFactType{"service_trust", "user_with_login_profile", "user_without_login_profile"},
+			warns:     []string{truncated},
+			silent:    []string{unknownUsers, noSCPs},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			write := func(name, content string) string {
+				path := filepath.Join(t.TempDir(), name)
+				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+				return path
+			}
+			m := &AWSGraphModule{}
+			m.Offline, m.Format = true, "escalation-solver-v1"
+			m.GAADFile = write("gaad.json", fmt.Sprintf(`{%s "UserDetailList": [%s, %s], "RoleDetailList": [%s]}`, tc.extra,
+				fmt.Sprintf(user, "alice", "alice", tc.alice), fmt.Sprintf(user, "bob", "bob", tc.bob), role))
+			if tc.orgPolicies {
+				m.OrgPoliciesFile = write("org.json", orgPolicies)
+			}
+			require.NoError(t, m.OrgPoliciesParam.PostBind(plugin.Config{}, m))
+
+			var log bytes.Buffer
+			out := pipeline.New[model.AurelianModel]()
+			var runErr error
+			go func() {
+				defer out.Close()
+				runErr = m.Run(plugin.Config{Log: plugin.NewLogger(&log, true, false)}, out)
+			}()
+			models, err := out.Collect()
+			require.NoError(t, err)
+			require.NoError(t, runErr)
+			require.Len(t, models, 1)
+			solverModel := models[0].(*escalation.Model)
+
+			var facts []escalation.StructuralFactType
+			for _, fact := range solverModel.StructuralFacts {
+				facts = append(facts, fact.Type)
+			}
+			assert.ElementsMatch(t, tc.wantFacts, facts)
+			for _, entry := range solverModel.PermissionSource.Entries {
+				var sources []string
+				for _, statement := range entry.EffectiveStatements {
+					sources = append(sources, statement.Source)
+				}
+				if tc.orgPolicies {
+					assert.Equal(t, []string{"scp:" + account}, sources, entry.Principal)
+				} else {
+					assert.Empty(t, sources, entry.Principal)
+				}
+			}
+			assert.Contains(t, log.String(), "resource policies")
+			for _, warning := range tc.warns {
+				assert.Contains(t, log.String(), warning)
+			}
+			for _, warning := range tc.silent {
+				assert.NotContains(t, log.String(), warning)
+			}
+		})
+	}
 }
