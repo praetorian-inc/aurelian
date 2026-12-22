@@ -55,6 +55,20 @@ func TestCollectSAMLTrust_Statements(t *testing.T) {
 		"another action":               {`{"Effect":"Allow","Principal":{"Federated":"` + samlARN + `"},"Action":["sts:AssumeRole","sts:TagSession"]}`, 0},
 		"OIDC provider":                {`{"Effect":"Allow","Principal":{"Federated":"` + githubARN + `"},"Action":"sts:*"}`, 0},
 
+		// AWS does not say whether "everyone" includes SAML callers.
+		"everyone":                       {`{"Effect":"Allow","Principal":"*","Action":"sts:AssumeRoleWithSAML","Condition":{"StringEquals":{"saml:doc":"111111111111/corp"}}}`, 0.5},
+		"every AWS principal":            {`{"Effect":"Allow","Principal":{"AWS":"*"},"Action":"sts:*","Condition":{"StringEquals":{"saml:doc":"111111111111/corp"}}}`, 0.5},
+		"everyone and the provider":      {`{"Effect":"Allow","Principal":"*","Action":"sts:*","Condition":{"StringEquals":{"saml:doc":"111111111111/corp"}}},` + open, 1},
+		"everyone, another action":       {`{"Effect":"Allow","Principal":"*","Action":"sts:AssumeRole"}`, 0},
+		"everyone but the provider":      {`{"Effect":"Allow","Principal":"*","Action":"sts:*","Condition":{"StringEquals":{"saml:doc":"111111111111/corp"}}},` + samlStatement("Deny", samlARN, `{}`), 0},
+		"deny a list with the provider":  {open + `,{"Effect":"Deny","Principal":{"Federated":["` + otherSAMLARN + `","` + samlARN + `"]},"Action":"sts:*"}`, 0},
+		"deny every federated principal": {open + `,{"Effect":"Deny","Principal":{"Federated":"*"},"Action":"sts:*"}`, 0},
+		"second deny is decisive":        {open + "," + samlStatement("Deny", samlARN, `{"IpAddress":{"aws:SourceIp":"192.0.2.0/24"}}`) + "," + samlStatement("Deny", samlARN, `{}`), 0},
+		"deny needs all its conditions":  {open + "," + samlStatement("Deny", samlARN, `{"StringEquals":{"saml:doc":"111111111111/partner"},"IpAddress":{"aws:SourceIp":"192.0.2.0/24"}}`), 1},
+		"name pattern of the provider":   {samlStatement("Allow", samlARN, `{"ForAnyValue:StringLike":{"SAML:doc":["111111111111/x*","111111111111/co*"]}}`), 1},
+		"name comparison without case":   {samlStatement("Allow", samlARN, `{"StringEqualsIgnoreCase":{"saml:doc":"111111111111/CORP"}}`), 1},
+		"no name matches without case":   {samlStatement("Allow", samlARN, `{"StringEqualsIgnoreCase":{"saml:doc":"111111111111/partner"}}`), 0},
+
 		"deny the provider":             {open + "," + samlStatement("Deny", samlARN, `{}`), 0},
 		"deny everyone":                 {open + `,{"Effect":"Deny","Principal":"*","Action":"sts:*"}`, 0},
 		"deny every AWS principal":      {open + `,{"Effect":"Deny","Principal":{"AWS":"*"},"Action":"sts:*"}`, 0},
@@ -86,6 +100,11 @@ func TestCollectSAMLTrust_Providers(t *testing.T) {
 	assert.Equal(t, fact(FactSAMLTrust, 0.5), samlFacts(t, samlRoleARN, "Staff", open, nil), "providers were not collected")
 	assert.Equal(t, fact(FactSAMLTrustMissingProvider, 1), samlFacts(t, samlRoleARN, "Staff", open, []string{otherSAMLARN}), "the provider was deleted")
 	assert.Empty(t, samlFacts(t, samlRoleARN, "Staff", samlStatement("Allow", otherAccountARN, `{}`), []string{samlARN}), "the provider must be in the role's account")
+
+	mixed := `{"Effect":"Allow","Principal":{"AWS":"*","Federated":"` + samlARN + `"},"Action":"sts:AssumeRoleWithSAML"}`
+	assert.Equal(t, fact(FactSAMLTrust, 1), samlFacts(t, samlRoleARN, "Staff", mixed, []string{samlARN}), "the statement also names the provider")
+	assert.Equal(t, fact(FactSAMLTrust, 0.5), samlFacts(t, samlRoleARN, "Staff", mixed, nil), "named, but providers were not collected")
+	assert.Empty(t, samlFacts(t, samlRoleARN, "Staff", `{"Effect":"Allow","Principal":"*","Action":"sts:*"}`, nil), "no provider is known")
 
 	both := `{"Effect":"Allow","Principal":{"Federated":["` + samlARN + `","` + otherSAMLARN + `"]},"Action":"sts:AssumeRoleWithSAML"}`
 	assert.Len(t, samlFacts(t, samlRoleARN, "Staff", both+","+both, []string{samlARN, otherSAMLARN}), 2, "one fact per provider")

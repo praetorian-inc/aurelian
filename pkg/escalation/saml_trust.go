@@ -27,7 +27,7 @@ func CollectSAMLTrust(gaad *types.AuthorizationAccountDetails, providers []strin
 		if strings.HasPrefix(role.RoleName, "AWSReservedSSO_") {
 			return true
 		}
-		for _, provider := range samlProviders(role) {
+		for _, provider := range samlProviders(role, providers) {
 			confidence := samlTrust(role, provider)
 			if confidence == trustNever {
 				continue
@@ -45,19 +45,24 @@ func CollectSAMLTrust(gaad *types.AuthorizationAccountDetails, providers []strin
 	return facts
 }
 
-// samlProviders lists the SAML providers that a role's trust policy names. AWS
-// requires them to be in the role's own account.
-func samlProviders(role types.RoleDetail) []arn.ARN {
+// samlProviders lists the SAML providers that a role's trust policy names, and
+// all listed ones if it names everyone. AWS requires them to be in the role's own
+// account.
+func samlProviders(role types.RoleDetail, listed []string) []arn.ARN {
 	roleARN, err := arn.Parse(role.Arn)
 	if err != nil || role.AssumeRolePolicyDocument.Statement == nil {
 		return nil
 	}
 	var providers []arn.ARN
 	for _, statement := range *role.AssumeRolePolicyDocument.Statement {
-		if statement.Principal == nil || statement.Principal.Federated == nil {
-			continue
+		var names []string
+		if statement.Principal != nil && statement.Principal.Federated != nil {
+			names = *statement.Principal.Federated
 		}
-		for _, name := range *statement.Principal.Federated {
+		if namesEveryone(statement) {
+			names = slices.Concat(names, listed)
+		}
+		for _, name := range names {
 			provider, err := arn.Parse(name)
 			if err == nil && strings.HasPrefix(provider.Resource, "saml-provider/") &&
 				provider.AccountID == roleARN.AccountID && !slices.Contains(providers, provider) {
@@ -77,7 +82,12 @@ func samlTrust(role types.RoleDetail, provider arn.ARN) float64 {
 			continue
 		}
 		if strings.EqualFold(statement.Effect, "Allow") {
-			best = max(best, samlConditions(statement, provider, trustAlways))
+			allowed := samlConditions(statement, provider, trustAlways)
+			if !namesProvider(statement, provider.String()) {
+				// The statement names everyone. AWS does not say whether this includes SAML callers.
+				allowed = min(allowed, trustUnconfirmed)
+			}
+			best = max(best, allowed)
 			continue
 		}
 		// A Deny on a value in the assertion can be avoided, unless it conflicts
@@ -107,13 +117,19 @@ func coversSAML(statement types.PolicyStatement, provider string) bool {
 	if statement.Principal == nil {
 		return statement.NotPrincipal != nil && strings.EqualFold(statement.Effect, "Deny")
 	}
-	named := statement.Principal.Federated
-	if named != nil && (slices.Contains(*named, provider) || slices.Contains(*named, "*")) {
-		return true
-	}
-	// "AWS": "*" means everyone, like a plain "*".
-	aws := statement.Principal.AWS
-	return aws != nil && slices.Contains(*aws, "*") && strings.EqualFold(statement.Effect, "Deny")
+	return namesEveryone(statement) || namesProvider(statement, provider)
+}
+
+// namesEveryone reports whether the principal is "*", the equivalent
+// {"AWS": "*"}, or {"Federated": "*"}.
+func namesEveryone(statement types.PolicyStatement) bool {
+	principal := statement.Principal
+	return principal != nil && ((principal.AWS != nil && slices.Contains(*principal.AWS, "*")) || namesProvider(statement, "*"))
+}
+
+func namesProvider(statement types.PolicyStatement, provider string) bool {
+	principal := statement.Principal
+	return principal != nil && principal.Federated != nil && slices.Contains(*principal.Federated, provider)
 }
 
 func matchesAnyAction(patterns []string, action string) bool {
@@ -137,6 +153,8 @@ func samlCondition(operator, key string, values []string, provider arn.ARN, chos
 		switch operator {
 		case "stringequals":
 			holds = slices.Contains(values, doc)
+		case "stringequalsignorecase":
+			holds = slices.ContainsFunc(values, func(value string) bool { return strings.EqualFold(value, doc) })
 		case "stringnotequals":
 			holds = !slices.Contains(values, doc)
 		case "stringlike":
