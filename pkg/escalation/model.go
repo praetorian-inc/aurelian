@@ -223,6 +223,8 @@ const (
 	FactServiceTrust           StructuralFactType = "service_trust"
 	FactCodeBuildServiceRole   StructuralFactType = "codebuild_service_role"
 	FactECSTaskRole            StructuralFactType = "ecs_task_role"
+	// Running task that accepts ecs:ExecuteCommand to its task role.
+	FactECSExecTaskRole StructuralFactType = "ecs_exec_task_role"
 	FactAthenaWorkgroupRole    StructuralFactType = "athena_workgroup_role"
 	FactSageMakerSpaceRole     StructuralFactType = "sagemaker_space_role"
 	FactGlueEndpointRole       StructuralFactType = "glue_endpoint_role"

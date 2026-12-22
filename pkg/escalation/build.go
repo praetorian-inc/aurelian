@@ -436,6 +436,9 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 			if roleARN, ok := extractProperty(r, "ServiceRole"); ok {
 				facts = appendRuntimeRoleFact(facts, gaad, FactCodeBuildServiceRole, r.ARN, roleARN, "codebuild.amazonaws.com")
 			}
+		case "AWS::ECS::Task":
+			roleARN, _ := extractProperty(r, "TaskRoleArn")
+			facts = appendRuntimeRoleFact(facts, gaad, FactECSExecTaskRole, r.ARN, roleARN, "ecs-tasks.amazonaws.com")
 		case "AWS::EC2::Instance":
 			if profileRef, ok := extractProperty(r, "IamInstanceProfile"); ok {
 				// Resolve instance profile → role(s) via the GAAD index.
