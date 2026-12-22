@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
+	"github.com/praetorian-inc/aurelian/pkg/aws/iam"
 	"github.com/praetorian-inc/aurelian/pkg/aws/iam/orgpolicies"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/store"
@@ -161,7 +162,8 @@ func addTrustPolicyGrants(grants map[string][]PolicyStatement, gaad *types.Autho
 		denied := make(map[string]bool)
 		allowed := make(map[string][]PolicyStatement)
 		for _, stmt := range *role.AssumeRolePolicyDocument.Statement {
-			if stmt.Principal == nil || stmt.Principal.AWS == nil || !actionMatchesPattern(stmt.Action, "sts:AssumeRole") {
+			if stmt.Principal == nil || stmt.Principal.AWS == nil || stmt.Action == nil ||
+				!slices.ContainsFunc(*stmt.Action, func(a string) bool { return iam.MatchesPattern(a, "sts:AssumeRole") }) {
 				continue
 			}
 			for _, principal := range *stmt.Principal.AWS {

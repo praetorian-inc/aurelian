@@ -550,6 +550,8 @@ func TestCollectPolicySummary_TrustPolicyGrants(t *testing.T) {
 	}{
 		{"names the user", user, types.PolicyStatementList{allow}, true, nil},
 		{"names a role", caller, types.PolicyStatementList{statement("Allow", "sts:*", caller, nil)}, true, nil},
+		{"action pattern", user, types.PolicyStatementList{statement("Allow", "sts:Assume*", user, nil)}, true, nil},
+		{"denied by an action pattern", user, types.PolicyStatementList{allow, statement("Deny", "sts:Assume*", user, nil)}, false, nil},
 		{"condition is kept", user, types.PolicyStatementList{statement("Allow", "sts:AssumeRole", user, mfa)}, true,
 			[]Condition{{Key: "aws:MultiFactorAuthPresent", Operator: "Bool", Values: []string{"true"}}}},
 		{"names another user", user, types.PolicyStatementList{statement("Allow", "sts:AssumeRole", account+"user/other", nil)}, false, nil},
