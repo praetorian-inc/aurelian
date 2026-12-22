@@ -29,6 +29,9 @@ func initCommands() {
 	runtime.GC()
 	rootCmd.AddCommand(listModulesCmd)
 	rootCmd.AddCommand(serveCmd)
+	escalationCmd.AddCommand(mergeCmd)
+	escalationCmd.AddCommand(assembleSnapshotCmd)
+	rootCmd.AddCommand(escalationCmd)
 	generateCommands(rootCmd)
 }
 

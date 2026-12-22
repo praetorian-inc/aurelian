@@ -1,7 +1,9 @@
 package escalation
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"testing"
 
 	"github.com/praetorian-inc/aurelian/pkg/aws/iam/orgpolicies"
@@ -159,6 +161,26 @@ func TestConvertConditions(t *testing.T) {
 	assert.Equal(t, "aws:RequestedRegion", byOp["StringEquals"].Key)
 	assert.Equal(t, []string{"us-east-1", "us-west-2"}, byOp["StringEquals"].Values)
 	assert.Equal(t, "aws:SourceIp", byOp["IpAddress"].Key)
+}
+
+func TestConvertConditions_DeterministicOperatorKeyOrder(t *testing.T) {
+	cond := &types.Condition{
+		"StringEquals": types.ConditionStatement{
+			"aws:SourceVpc":       types.DynaString{"vpc-2"},
+			"aws:RequestedRegion": types.DynaString{"us-east-1"},
+		},
+		"IpAddress": types.ConditionStatement{
+			"aws:SourceIp": types.DynaString{"10.0.0.0/8"},
+		},
+	}
+	want := []string{"IpAddress/aws:SourceIp", "StringEquals/aws:RequestedRegion", "StringEquals/aws:SourceVpc"}
+	for i := 0; i < 50; i++ {
+		var got []string
+		for _, condition := range convertConditions(cond) {
+			got = append(got, condition.Operator+"/"+condition.Key)
+		}
+		assert.Equal(t, want, got)
+	}
 }
 
 func TestConvertConditions_Nil(t *testing.T) {
@@ -407,9 +429,100 @@ func TestCollectPolicySummary_SCPIntegration(t *testing.T) {
 	require.Len(t, entries, 1)
 	found := false
 	for _, s := range entries[0].EffectiveStatements {
-		if s.Effect == "Deny" && s.Action == "s3:DeleteBucket" && s.Source == "scp" {
+		if s.Effect == "Deny" && s.Action == "s3:DeleteBucket" && s.Source == "scp:111111111111" {
 			found = true
 		}
 	}
-	assert.True(t, found, "should include SCP deny statement with scp source")
+	assert.True(t, found, "should include SCP deny statement with its level as source")
+}
+
+// AWS requires an Allow at every level of the organization, so each level keeps
+// its own source.
+func TestCollectPolicySummary_SCPLevels(t *testing.T) {
+	const account, roleARN = "111111111111", "arn:aws:iam::111111111111:role/R"
+	policy := func(name string, targets []string, statements ...types.PolicyStatement) orgpolicies.PolicyData {
+		policyARN := "arn:aws:organizations::222222222222:policy/" + name
+		list := types.PolicyStatementList(statements)
+		data := orgpolicies.PolicyData{
+			PolicySummary: orgpolicies.PolicySummaryRef{Arn: &policyARN},
+			PolicyContent: types.Policy{Statement: &list},
+		}
+		for _, id := range targets {
+			data.Targets = append(data.Targets, orgpolicies.PolicyTarget{TargetID: id})
+		}
+		return data
+	}
+	statement := func(effect, action string) types.PolicyStatement {
+		return types.PolicyStatement{Effect: effect, Action: &types.DynaString{action}, Resource: &types.DynaString{"*"}}
+	}
+	hierarchy := &orgpolicies.OrgUnit{ID: "r-root", Children: []orgpolicies.OrgUnit{
+		{ID: "ou-none", Children: []orgpolicies.OrgUnit{
+			{ID: "ou-s3", Accounts: []orgpolicies.Account{{ID: account}}},
+			{ID: "ou-other"},
+		}},
+	}}
+	entries := CollectPolicySummary(PolicySummaryInput{
+		GAAD: types.NewAuthorizationAccountDetails(account, nil, nil, []types.RoleDetail{{Arn: roleARN, RoleName: "R"}}, nil),
+		OrgPolicies: orgpolicies.BuildOrgPoliciesFromHierarchy(hierarchy, []orgpolicies.PolicyData{
+			policy("full", []string{"r-root", account}, statement("Allow", "*")),
+			policy("s3", []string{"ou-s3"}, statement("Allow", "s3:*")),
+			policy("deny", []string{"ou-s3"}, statement("Deny", "s3:DeleteBucket")),
+			policy("other", []string{"ou-other"}, statement("Deny", "*")),
+		}, nil),
+		Resources: store.NewMap[output.AWSResource](),
+	})
+
+	require.Len(t, entries, 1)
+	assert.Equal(t, []PolicyStatement{
+		{Effect: "Allow", Action: "*", Resource: "*", Source: "scp:111111111111"},
+		{Effect: "Allow", Action: "*", Resource: "*", Source: "scp:r-root"},
+		{Effect: "Allow", Action: "s3:*", Resource: "*", Source: "scp:ou-s3"},
+		{Effect: "Deny", Action: "s3:DeleteBucket", Resource: "*", Source: "scp:ou-s3"},
+	}, entries[0].EffectiveStatements)
+}
+
+// A level with an SCP that could not be read keeps its Denies, but must not rule
+// anything out by a missing Allow. The solver requires an Allow in every source
+// that starts with "scp:".
+func TestAssemble_UnreadSCPLevel(t *testing.T) {
+	const account = "111111111111"
+	full, s3, unread := "arn:full", "arn:s3", "arn:unread"
+	allow := types.PolicyStatementList{{Effect: "Allow", Action: &types.DynaString{"*"}, Resource: &types.DynaString{"*"}}}
+	narrow := types.PolicyStatementList{
+		{Effect: "Allow", Action: &types.DynaString{"s3:*"}, Resource: &types.DynaString{"*"}},
+		{Effect: "Deny", Action: &types.DynaString{"s3:DeleteBucket"}, Resource: &types.DynaString{"*"}},
+	}
+	policy := func(arn *string, target string, statements *types.PolicyStatementList) orgpolicies.PolicyData {
+		return orgpolicies.PolicyData{
+			PolicySummary: orgpolicies.PolicySummaryRef{Arn: arn}, PolicyContent: types.Policy{Statement: statements},
+			Targets: []orgpolicies.PolicyTarget{{TargetID: target}}, ContentUnread: statements == nil,
+		}
+	}
+	policies := orgpolicies.BuildOrgPoliciesFromHierarchy(
+		&orgpolicies.OrgUnit{ID: "r-1", Accounts: []orgpolicies.Account{{ID: account}}},
+		[]orgpolicies.PolicyData{policy(&full, account, &allow), policy(&s3, "r-1", &narrow), policy(&unread, "r-1", nil)}, nil)
+	assemble := func() []PolicyStatement {
+		m, err := Assemble(AssembleInput{
+			GAAD:        types.NewAuthorizationAccountDetails(account, nil, nil, []types.RoleDetail{{Arn: "arn:aws:iam::111111111111:role/R", RoleName: "R"}}, nil),
+			OrgPolicies: policies, Resources: store.NewMap[output.AWSResource](),
+		})
+		require.NoError(t, err)
+		return m.PermissionSource.Entries[0].EffectiveStatements
+	}
+
+	var log bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	defer slog.SetDefault(previous)
+
+	assert.Equal(t, []PolicyStatement{
+		{Effect: "Allow", Action: "*", Resource: "*", Source: "scp:" + account},
+		{Effect: "Deny", Action: "s3:DeleteBucket", Resource: "*", Source: "unread_scp:r-1"},
+	}, assemble())
+	assert.Contains(t, log.String(), "level=r-1 unread=[arn:unread]")
+
+	policies.ManagementAccountID = account
+	log.Reset()
+	assert.Empty(t, assemble(), "SCPs never apply to the management account")
+	assert.Empty(t, log.String())
 }

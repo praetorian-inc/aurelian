@@ -1,12 +1,20 @@
 package orgpolicies
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"log/slog"
+	"reflect"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/service/organizations"
 	awstypes "github.com/aws/aws-sdk-go-v2/service/organizations/types"
+
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // mockOrganizationsClient implements the OrganizationsClient interface for testing.
@@ -16,6 +24,7 @@ type mockOrganizationsClient struct {
 	listAccountsForParentFunc            func(ctx context.Context, params *organizations.ListAccountsForParentInput, optFns ...func(*organizations.Options)) (*organizations.ListAccountsForParentOutput, error)
 	listPoliciesFunc                     func(ctx context.Context, params *organizations.ListPoliciesInput, optFns ...func(*organizations.Options)) (*organizations.ListPoliciesOutput, error)
 	describePolicyFunc                   func(ctx context.Context, params *organizations.DescribePolicyInput, optFns ...func(*organizations.Options)) (*organizations.DescribePolicyOutput, error)
+	describeOrganizationFunc             func() (*organizations.DescribeOrganizationOutput, error)
 	listTargetsForPolicyFunc             func(ctx context.Context, params *organizations.ListTargetsForPolicyInput, optFns ...func(*organizations.Options)) (*organizations.ListTargetsForPolicyOutput, error)
 }
 
@@ -52,6 +61,13 @@ func (m *mockOrganizationsClient) DescribePolicy(ctx context.Context, params *or
 		return m.describePolicyFunc(ctx, params, optFns...)
 	}
 	return &organizations.DescribePolicyOutput{}, nil
+}
+
+func (m *mockOrganizationsClient) DescribeOrganization(context.Context, *organizations.DescribeOrganizationInput, ...func(*organizations.Options)) (*organizations.DescribeOrganizationOutput, error) {
+	if m.describeOrganizationFunc != nil {
+		return m.describeOrganizationFunc()
+	}
+	return &organizations.DescribeOrganizationOutput{}, nil
 }
 
 func (m *mockOrganizationsClient) ListTargetsForPolicy(ctx context.Context, params *organizations.ListTargetsForPolicyInput, optFns ...func(*organizations.Options)) (*organizations.ListTargetsForPolicyOutput, error) {
@@ -110,6 +126,7 @@ func TestCollectOrganizationHierarchy_Success(t *testing.T) {
 	}
 	if ou == nil {
 		t.Fatal("expected non-nil OrgUnit")
+		return
 	}
 	if ou.ID != "r-root" {
 		t.Errorf("expected root ID r-root, got %s", ou.ID)
@@ -424,9 +441,9 @@ func TestCollectPolicies_DescribePolicyError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collectPolicies should not return error for individual policy failure: %v", err)
 	}
-	// Policy with describe error should be skipped
-	if len(policies) != 0 {
-		t.Errorf("expected 0 policies (skipped due to error), got %d", len(policies))
+	// The policy is kept and marked, because what it allows is unknown.
+	if len(policies) != 1 || !policies[0].ContentUnread || policies[0].TargetsUnread {
+		t.Errorf("want one policy with only ContentUnread, got %+v", policies)
 	}
 }
 
@@ -458,9 +475,9 @@ func TestCollectPolicies_InvalidJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collectPolicies should not return error for unmarshal failure: %v", err)
 	}
-	// Policy with invalid JSON should be skipped
-	if len(policies) != 0 {
-		t.Errorf("expected 0 policies (skipped due to unmarshal error), got %d", len(policies))
+	// The policy is kept and marked, because what it allows is unknown.
+	if len(policies) != 1 || !policies[0].ContentUnread || policies[0].TargetsUnread {
+		t.Errorf("want one policy with only ContentUnread, got %+v", policies)
 	}
 }
 
@@ -497,9 +514,9 @@ func TestCollectPolicies_ListTargetsError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collectPolicies should not return error for individual target list failure: %v", err)
 	}
-	// Policy with target listing error should be skipped
-	if len(policies) != 0 {
-		t.Errorf("expected 0 policies (skipped due to target list error), got %d", len(policies))
+	// The policy is kept and marked, because what it allows is unknown.
+	if len(policies) != 1 || !policies[0].TargetsUnread || policies[0].ContentUnread {
+		t.Errorf("want one policy with only TargetsUnread, got %+v", policies)
 	}
 }
 
@@ -723,6 +740,7 @@ func TestBuildOrgPoliciesFromHierarchy(t *testing.T) {
 
 	if result == nil {
 		t.Fatal("expected non-nil result")
+		return
 	}
 	if len(result.SCPs) != 2 {
 		t.Errorf("expected 2 SCPs, got %d", len(result.SCPs))
@@ -746,6 +764,7 @@ func TestBuildOrgPoliciesFromHierarchy(t *testing.T) {
 	}
 	if acctTarget == nil {
 		t.Fatal("expected to find account target")
+		return
 	}
 	if acctTarget.ID != "111111111111" {
 		t.Errorf("expected account ID 111111111111, got %s", acctTarget.ID)
@@ -765,6 +784,7 @@ func TestBuildOrgPoliciesFromHierarchy(t *testing.T) {
 	}
 	if rootTarget == nil {
 		t.Fatal("expected to find root target")
+		return
 	}
 	if len(rootTarget.SCPs.DirectPolicies) != 1 {
 		t.Errorf("expected 1 direct SCP on root, got %d", len(rootTarget.SCPs.DirectPolicies))
@@ -783,6 +803,7 @@ func TestBuildOrgPoliciesFromHierarchy(t *testing.T) {
 	}
 	if childTarget == nil {
 		t.Fatal("expected to find child OU target")
+		return
 	}
 	if len(childTarget.RCPs.DirectPolicies) != 1 {
 		t.Errorf("expected 1 direct RCP on child OU, got %d", len(childTarget.RCPs.DirectPolicies))
@@ -798,6 +819,7 @@ func TestBuildOrgPoliciesFromHierarchy_EmptyHierarchy(t *testing.T) {
 	result := BuildOrgPoliciesFromHierarchy(rootOU, []PolicyData{}, []PolicyData{})
 	if result == nil {
 		t.Fatal("expected non-nil result")
+		return
 	}
 	// Should have 1 target: the root OU
 	if len(result.Targets) != 1 {
@@ -854,6 +876,7 @@ func TestPolicyTypeToString(t *testing.T) {
 	result := policyTypeToString(pt)
 	if result == nil {
 		t.Fatal("expected non-nil result")
+		return
 	}
 	if *result != string(awstypes.PolicyTypeServiceControlPolicy) {
 		t.Errorf("expected %s, got %s", string(awstypes.PolicyTypeServiceControlPolicy), *result)
@@ -868,5 +891,170 @@ func TestBoolPtr(t *testing.T) {
 	falseVal := boolPtr(false)
 	if falseVal == nil || *falseVal {
 		t.Error("expected false pointer")
+	}
+}
+
+// Organizational units next to each other must not overwrite each other's levels.
+func TestBuildOrgPoliciesFromHierarchy_SiblingLevels(t *testing.T) {
+	ou := func(id string, children ...OrgUnit) OrgUnit {
+		return OrgUnit{ID: id, Children: children, Accounts: []Account{{ID: "account-" + id}}}
+	}
+	root := ou("root", ou("a", ou("b", ou("c1"), ou("c2"))))
+
+	result := BuildOrgPoliciesFromHierarchy(&root, nil, nil)
+
+	for _, id := range []string{"c1", "c2"} {
+		target := result.GetPolicyForTarget("account-" + id)
+		if target == nil {
+			t.Fatalf("no target for account-%s", id)
+		}
+		for kind, parents := range map[string][]ParentPolicy{"SCP": target.SCPs.ParentPolicies, "RCP": target.RCPs.ParentPolicies} {
+			var levels []string
+			for _, parent := range parents {
+				levels = append(levels, parent.ID)
+			}
+			if want := []string{"root", "a", "b", id}; !slices.Equal(levels, want) {
+				t.Errorf("%s levels of account-%s = %v, want %v", kind, id, levels, want)
+			}
+		}
+	}
+}
+
+// orgClient serves an organization with one unit and two accounts. Each policy
+// is attached to the unit. A nil content or no target means the call fails.
+func orgClient(management func() (*organizations.DescribeOrganizationOutput, error), contents map[string]*string, unattached ...string) *mockOrganizationsClient {
+	return &mockOrganizationsClient{
+		describeOrganizationFunc: management,
+		listRootsFunc: func(context.Context, *organizations.ListRootsInput, ...func(*organizations.Options)) (*organizations.ListRootsOutput, error) {
+			return &organizations.ListRootsOutput{Roots: []awstypes.Root{{Id: strPtr("r-1"), Name: strPtr("Root")}}}, nil
+		},
+		listOrganizationalUnitsForParentFunc: func(_ context.Context, in *organizations.ListOrganizationalUnitsForParentInput, _ ...func(*organizations.Options)) (*organizations.ListOrganizationalUnitsForParentOutput, error) {
+			out := &organizations.ListOrganizationalUnitsForParentOutput{}
+			if *in.ParentId == "r-1" {
+				out.OrganizationalUnits = []awstypes.OrganizationalUnit{{Id: strPtr("ou-1"), Name: strPtr("Unit")}}
+			}
+			return out, nil
+		},
+		listAccountsForParentFunc: func(_ context.Context, in *organizations.ListAccountsForParentInput, _ ...func(*organizations.Options)) (*organizations.ListAccountsForParentOutput, error) {
+			out := &organizations.ListAccountsForParentOutput{}
+			if *in.ParentId == "ou-1" {
+				for _, id := range []string{"111111111111", "222222222222"} {
+					out.Accounts = append(out.Accounts, awstypes.Account{Id: strPtr(id), Name: strPtr(id), Email: strPtr("a@example.com")})
+				}
+			}
+			return out, nil
+		},
+		listPoliciesFunc: func(context.Context, *organizations.ListPoliciesInput, ...func(*organizations.Options)) (*organizations.ListPoliciesOutput, error) {
+			out := &organizations.ListPoliciesOutput{}
+			for name := range contents {
+				out.Policies = append(out.Policies, awstypes.PolicySummary{Arn: strPtr("arn:" + name), Id: strPtr(name), Name: strPtr(name)})
+			}
+			return out, nil
+		},
+		describePolicyFunc: func(_ context.Context, in *organizations.DescribePolicyInput, _ ...func(*organizations.Options)) (*organizations.DescribePolicyOutput, error) {
+			content := contents[*in.PolicyId]
+			if content == nil {
+				return nil, fmt.Errorf("denied")
+			}
+			return &organizations.DescribePolicyOutput{Policy: &awstypes.Policy{Content: content}}, nil
+		},
+		listTargetsForPolicyFunc: func(_ context.Context, in *organizations.ListTargetsForPolicyInput, _ ...func(*organizations.Options)) (*organizations.ListTargetsForPolicyOutput, error) {
+			if slices.Contains(unattached, *in.PolicyId) {
+				return nil, fmt.Errorf("denied")
+			}
+			return &organizations.ListTargetsForPolicyOutput{Targets: []awstypes.PolicyTargetSummary{{TargetId: strPtr("ou-1"), Name: strPtr("Unit")}}}, nil
+		},
+	}
+}
+
+const allowS3 = `{"Statement":[{"Effect":"Allow","Action":"s3:*","Resource":"*"},{"Effect":"Deny","Action":"s3:DeleteBucket","Resource":"*"}]}`
+
+func TestCollectOrgPolicies_UnreadPolicies(t *testing.T) {
+	for name, tc := range map[string]struct {
+		contents   map[string]*string
+		unattached []string
+		want       map[string][]string // unread policies per level
+	}{
+		"all read":             {map[string]*string{"s3": strPtr(allowS3)}, nil, map[string][]string{}},
+		"content unread":       {map[string]*string{"s3": strPtr(allowS3), "x": nil}, nil, map[string][]string{"ou-1": {"arn:x"}}},
+		"content not a policy": {map[string]*string{"s3": strPtr(allowS3), "x": strPtr("{}")}, nil, map[string][]string{"ou-1": {"arn:x"}}},
+		"targets unread":       {map[string]*string{"s3": strPtr(allowS3), "x": strPtr(allowS3)}, []string{"x"}, map[string][]string{"111111111111": {"arn:x"}, "r-1": {"arn:x"}, "ou-1": {"arn:x"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			policies, err := collectOrgPolicies(context.Background(), orgClient(nil, tc.contents, tc.unattached...))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The marks have to survive the file that other modules read.
+			raw, err := json.Marshal(policies)
+			if err != nil {
+				t.Fatal(err)
+			}
+			loaded := &OrgPolicies{}
+			if err := json.Unmarshal(raw, loaded); err != nil {
+				t.Fatal(err)
+			}
+
+			got := map[string][]string{}
+			for _, level := range loaded.GetScpLevelsForTarget("111111111111") {
+				if len(level.Unread) > 0 {
+					got[level.ID] = level.Unread
+				}
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("unread = %v, want %v", got, tc.want)
+			}
+
+			// The other evaluators see an Allow for everything next to the Denies.
+			for kind, parents := range map[string]map[string]*types.PolicyStatementList{
+				"SCP": loaded.GetMergedParentScpsForTarget("111111111111"), "RCP": loaded.GetMergedParentRcpsForTarget("111111111111"),
+			} {
+				allowsAll, denies := false, false
+				for _, stmt := range *parents["ou-1"] {
+					allowsAll = allowsAll || stmt.Effect == "Allow" && (*stmt.Action)[0] == "*"
+					denies = denies || stmt.Effect == "Deny"
+				}
+				if want := len(tc.want) > 0; allowsAll != want || !denies {
+					t.Errorf("%s: allows everything = %v, want %v; keeps Deny = %v", kind, allowsAll, want, denies)
+				}
+			}
+		})
+	}
+}
+
+func TestCollectOrgPolicies_ManagementAccount(t *testing.T) {
+	contents := map[string]*string{"s3": strPtr(allowS3)}
+	for name, tc := range map[string]struct {
+		describe func() (*organizations.DescribeOrganizationOutput, error)
+		exempt   bool
+	}{
+		"known": {func() (*organizations.DescribeOrganizationOutput, error) {
+			return &organizations.DescribeOrganizationOutput{Organization: &awstypes.Organization{MasterAccountId: strPtr("111111111111")}}, nil
+		}, true},
+		"call denied":  {func() (*organizations.DescribeOrganizationOutput, error) { return nil, fmt.Errorf("denied") }, false},
+		"not in reply": {nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var log bytes.Buffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{Level: slog.LevelWarn})))
+			defer slog.SetDefault(previous)
+
+			policies, err := collectOrgPolicies(context.Background(), orgClient(tc.describe, contents))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for kind, all := range map[string]func(string) *types.PolicyStatementList{"SCP": policies.GetAllScpPoliciesForTarget, "RCP": policies.GetAllRcpPoliciesForTarget} {
+				if got := all("111111111111") == nil; got != tc.exempt {
+					t.Errorf("management account exempt from %ss = %v, want %v", kind, got, tc.exempt)
+				}
+				if all("222222222222") == nil {
+					t.Errorf("member account is exempt from %ss", kind)
+				}
+			}
+			if warned := strings.Contains(log.String(), "management account"); warned == tc.exempt {
+				t.Errorf("warned = %v, log: %s", warned, log.String())
+			}
+		})
 	}
 }

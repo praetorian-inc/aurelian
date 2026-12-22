@@ -29,7 +29,7 @@ func TestAssemble_ProducesValidModel(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	assert.Equal(t, "1.0", m.Version)
+	assert.Equal(t, ModelVersion, m.Version)
 	assert.NotEmpty(t, m.Principals)
 	assert.NotEmpty(t, m.Resources)
 	assert.NotEmpty(t, m.StructuralFacts)
@@ -37,7 +37,8 @@ func TestAssemble_ProducesValidModel(t *testing.T) {
 	assert.Equal(t, PermSourcePolicySummary, m.PermissionSource.Type)
 	assert.NotEmpty(t, m.PermissionSource.Entries)
 	assert.NotNil(t, m.CollectionCoverage)
-	assert.True(t, m.CollectionCoverage.IAMGAAD)
+	assert.NotNil(t, m.CollectionCoverage["111111111111"])
+	assert.True(t, m.CollectionCoverage["111111111111"].IAMGAAD)
 	assert.Equal(t, GoalReachAdmin, m.Goal.Type)
 	assert.Equal(t, "*", m.Goal.Attacker)
 
@@ -69,7 +70,7 @@ func TestAssemble_JSONSchemaCompliance(t *testing.T) {
 	require.NoError(t, json.Unmarshal(data, &raw))
 
 	// Required fields
-	assert.Equal(t, "1.0", raw["version"])
+	assert.Equal(t, ModelVersion, raw["version"])
 	assert.NotNil(t, raw["principals"])
 	assert.NotNil(t, raw["permission_source"])
 	assert.NotNil(t, raw["goal"])
@@ -180,15 +181,88 @@ func TestAssemble_EmptyGAAD_ReturnsError(t *testing.T) {
 	assert.Contains(t, err.Error(), "no IAM principals")
 }
 
+func TestAssemble_AppendsSerializedAndLiveCollectionErrors(t *testing.T) {
+	coverage := NewCoverageTracker()
+	coverage.RecordError("live", "failed")
+	m, err := Assemble(AssembleInput{
+		GAAD:             newTestGAAD(),
+		Resources:        store.NewMap[output.AWSResource](),
+		Coverage:         coverage,
+		CollectionErrors: []CollectionError{{Source: "snapshot", Error: "failed"}},
+	})
+	require.NoError(t, err)
+	require.Len(t, m.CollectionErrors, 2)
+	assert.Equal(t, "snapshot", m.CollectionErrors[0].Source)
+	assert.Equal(t, "live", m.CollectionErrors[1].Source)
+}
+
+func TestAssemble_PreservesRootTrust(t *testing.T) {
+	trustStmt := types.PolicyStatementList{
+		{
+			Effect: "Allow",
+			Principal: &types.Principal{
+				AWS: &types.DynaString{"arn:aws:iam::111111111111:root"},
+			},
+			Action:   &types.DynaString{"sts:AssumeRole"},
+			Resource: &types.DynaString{"arn:aws:iam::111111111111:role/Admin"},
+		},
+	}
+	trustPolicy := types.Policy{Statement: &trustStmt}
+
+	adminStmt := types.PolicyStatementList{
+		{Effect: "Allow", Action: &types.DynaString{"*"}, Resource: &types.DynaString{"*"}},
+	}
+
+	gaad := types.NewAuthorizationAccountDetails("111111111111",
+		[]types.UserDetail{
+			{Arn: "arn:aws:iam::111111111111:user/Dev", UserName: "Dev"},
+		}, nil,
+		[]types.RoleDetail{
+			{
+				Arn:                      "arn:aws:iam::111111111111:role/Admin",
+				RoleName:                 "Admin",
+				AssumeRolePolicyDocument: trustPolicy,
+				RolePolicyList: []types.InlinePolicy{
+					{PolicyName: "AdminAccess", PolicyDocument: types.Policy{Statement: &adminStmt}},
+				},
+			},
+		}, nil)
+	resources := store.NewMap[output.AWSResource]()
+
+	m, err := Assemble(AssembleInput{GAAD: gaad, Resources: resources})
+	require.NoError(t, err)
+
+	// Root trust should be preserved as-is (the solver handles matching)
+	found := false
+	for _, f := range m.StructuralFacts {
+		if f.Type == FactTrustRelationship &&
+			f.From == "arn:aws:iam::111111111111:role/Admin" &&
+			f.To == "arn:aws:iam::111111111111:root" {
+			found = true
+		}
+	}
+	assert.True(t, found, "Assemble should preserve root trust facts for the solver to interpret")
+}
+
 func TestAssemble_SpecificAttacker(t *testing.T) {
 	gaad := newTestGAAD()
 	resources := newTestResources()
 
 	m, err := Assemble(AssembleInput{
-		GAAD:     gaad,
+		GAAD:      gaad,
 		Resources: resources,
-		Attacker: "arn:aws:iam::111111111111:user/Dev",
+		Attacker:  "arn:aws:iam::111111111111:user/Dev",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "arn:aws:iam::111111111111:user/Dev", m.Goal.Attacker)
+}
+
+func TestAssemble_RejectsLiveAndSerializedCoverageTogether(t *testing.T) {
+	_, err := Assemble(AssembleInput{
+		GAAD:               newTestGAAD(),
+		Resources:          store.NewMap[output.AWSResource](),
+		Coverage:           NewCoverageTracker(),
+		CollectionCoverage: map[string]*CollectionCoverage{"111111111111": {IAMGAAD: true}},
+	})
+	require.ErrorContains(t, err, "mutually exclusive")
 }

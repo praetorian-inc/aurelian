@@ -1,9 +1,11 @@
 package escalation
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
+	"github.com/praetorian-inc/aurelian/pkg/aws/iam"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/store"
 	"github.com/praetorian-inc/aurelian/pkg/types"
@@ -20,6 +22,95 @@ func BuildGroupsByName(gaad *types.AuthorizationAccountDetails) map[string]types
 		return true
 	})
 	return groups
+}
+
+// unconfirmedServiceTrust marks trust that depends on something that cannot be
+// evaluated here: a condition such as aws:SourceAccount, or a role that was not
+// collected. Dropping it would hide real paths.
+const unconfirmedServiceTrust = 0.5
+
+// serviceTrustConfidence tells how surely a role lets an AWS service assume it:
+// 1 without conditions, unconfirmedServiceTrust when an Allow or Deny has a
+// condition, and 0 when nothing allows it or an unconditional Deny blocks it.
+func serviceTrustConfidence(role types.RoleDetail, service string) float64 {
+	if role.AssumeRolePolicyDocument.Statement == nil {
+		return unconfirmedServiceTrust
+	}
+	confidence, conditionallyDenied := 0.0, false
+	for _, statement := range *role.AssumeRolePolicyDocument.Statement {
+		if !slices.ContainsFunc(assumingServices(statement), func(s string) bool { return s == "*" || s == service }) {
+			continue
+		}
+		deny := strings.EqualFold(statement.Effect, "Deny")
+		switch {
+		case deny && statement.Condition == nil:
+			return 0
+		case deny:
+			conditionallyDenied = true
+		case statement.Condition == nil:
+			confidence = 1
+		default:
+			confidence = max(confidence, unconfirmedServiceTrust)
+		}
+	}
+	if conditionallyDenied {
+		return min(confidence, unconfirmedServiceTrust)
+	}
+	return confidence
+}
+
+// assumingServices lists the services whose sts:AssumeRole a trust policy
+// statement allows or denies. Names are in lower case, without the suffix that
+// some have in the China partition (ec2.amazonaws.com.cn).
+func assumingServices(statement types.PolicyStatement) []string {
+	if statement.Principal == nil || statement.Principal.Service == nil || statement.Action == nil ||
+		!slices.ContainsFunc(*statement.Action, func(a string) bool { return iam.MatchesPattern(a, "sts:AssumeRole") }) {
+		return nil
+	}
+	var services []string
+	for _, service := range *statement.Principal.Service {
+		services = append(services, strings.TrimSuffix(strings.ToLower(service), ".cn"))
+	}
+	return services
+}
+
+// serviceTrustFacts reports the AWS services that may assume a role. Services
+// that an unconditional Deny blocks are omitted.
+func serviceTrustFacts(role types.RoleDetail) []StructuralFact {
+	if role.AssumeRolePolicyDocument.Statement == nil {
+		return nil
+	}
+	var facts []StructuralFact
+	seen := make(map[string]bool)
+	for _, statement := range *role.AssumeRolePolicyDocument.Statement {
+		for _, service := range assumingServices(statement) {
+			if seen[service] {
+				continue
+			}
+			seen[service] = true
+			if confidence := serviceTrustConfidence(role, service); confidence > 0 {
+				facts = append(facts, StructuralFact{Type: FactServiceTrust, From: role.Arn, To: service, Confidence: confidence})
+			}
+		}
+	}
+	return facts
+}
+
+// appendRuntimeRoleFact links a resource to the role that service runs it with,
+// as far as the role trusts that service. The role in a resource's configuration
+// is only a reference: AWS gives out no credentials for a role that does not.
+func appendRuntimeRoleFact(facts []StructuralFact, gaad *types.AuthorizationAccountDetails, factType StructuralFactType, resourceARN, roleARN, service string) []StructuralFact {
+	if roleARN == "" {
+		return facts
+	}
+	confidence := unconfirmedServiceTrust
+	if role, ok := gaad.Roles.Get(roleARN); ok {
+		confidence = serviceTrustConfidence(role, service)
+	}
+	if confidence == 0 {
+		return facts
+	}
+	return append(facts, StructuralFact{Type: factType, From: resourceARN, To: roleARN, Confidence: confidence})
 }
 
 // awsResourceTypeToSolver maps Aurelian CloudControl resource types to the
@@ -251,6 +342,20 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 		return true
 	})
 
+	// Login profile state: CreateLoginProfile fails for a user that already has a
+	// profile. An unknown state gets no fact, so it stays apart from both answers.
+	gaad.Users.Range(func(_ string, u types.UserDetail) bool {
+		if u.HasLoginProfile == nil {
+			return true
+		}
+		state := FactUserWithoutLoginProfile
+		if *u.HasLoginProfile {
+			state = FactUserWithLoginProfile
+		}
+		facts = append(facts, StructuralFact{Type: state, From: u.Arn, To: u.Arn, Confidence: 1.0})
+		return true
+	})
+
 	// Policy attachments: customer-managed policy ARN → principal ARN.
 	// AWS-managed policies cannot be rewritten via CreatePolicyVersion.
 	gaad.Users.Range(func(_ string, u types.UserDetail) bool {
@@ -268,6 +373,7 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 
 	// Trust relationships: from role being assumed → to principal trusted to assume it
 	gaad.Roles.Range(func(_ string, r types.RoleDetail) bool {
+		facts = append(facts, serviceTrustFacts(r)...)
 		if r.AssumeRolePolicyDocument.Statement == nil {
 			return true
 		}
@@ -275,10 +381,18 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 			if !strings.EqualFold(stmt.Effect, "Allow") {
 				continue
 			}
+			// Per-statement scope: dedup within a statement only (ExtractPrincipals
+			// returns "*" 4 times). Cross-statement duplicates are kept because each
+			// statement has its own Effect/Condition context.
+			seen := make(map[string]bool)
 			for _, p := range stmt.ExtractPrincipals() {
-				if p == "" || !arn.IsARN(p) {
+				if p == "" || seen[p] {
 					continue
 				}
+				if p != "*" && !arn.IsARN(p) {
+					continue
+				}
+				seen[p] = true
 				facts = append(facts, StructuralFact{
 					Type:       FactTrustRelationship,
 					From:       r.Arn,
@@ -294,6 +408,7 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	// resolve EC2 instances through to their roles. Per spec section 3.5,
 	// from = EC2 instance ARN, to = IAM role ARN.
 	ipToRoles := make(map[string][]string)
+	ipNameToARN := make(map[string]string)
 	gaad.Roles.Range(func(_ string, r types.RoleDetail) bool {
 		for _, ip := range r.InstanceProfileList {
 			for _, ipr := range ip.Roles {
@@ -301,10 +416,13 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 			}
 			// Also index by instance profile name for CloudControl lookups
 			// where the property may be a name or ID rather than a full ARN.
-			ipToRoles[ip.InstanceProfileName] = ipToRoles[ip.Arn]
+			ipNameToARN[ip.InstanceProfileName] = ip.Arn
 		}
 		return true
 	})
+	for name, profileARN := range ipNameToARN {
+		ipToRoles[name] = append([]string(nil), ipToRoles[profileARN]...)
+	}
 
 	// Lambda execution roles, CodeBuild service roles, EC2 instance profiles,
 	// ECS task roles: from resource properties.
@@ -312,44 +430,24 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 		switch r.ResourceType {
 		case "AWS::Lambda::Function":
 			if roleARN, ok := extractProperty(r, "Role"); ok {
-				facts = append(facts, StructuralFact{
-					Type:       FactLambdaExecutionRole,
-					From:       r.ARN,
-					To:         roleARN,
-					Confidence: 1.0,
-				})
+				facts = appendRuntimeRoleFact(facts, gaad, FactLambdaExecutionRole, r.ARN, roleARN, "lambda.amazonaws.com")
 			}
 		case "AWS::CodeBuild::Project":
 			if roleARN, ok := extractProperty(r, "ServiceRole"); ok {
-				facts = append(facts, StructuralFact{
-					Type:       FactCodeBuildServiceRole,
-					From:       r.ARN,
-					To:         roleARN,
-					Confidence: 1.0,
-				})
+				facts = appendRuntimeRoleFact(facts, gaad, FactCodeBuildServiceRole, r.ARN, roleARN, "codebuild.amazonaws.com")
 			}
 		case "AWS::EC2::Instance":
 			if profileRef, ok := extractProperty(r, "IamInstanceProfile"); ok {
 				// Resolve instance profile → role(s) via the GAAD index.
 				if roles, found := ipToRoles[profileRef]; found {
 					for _, roleARN := range roles {
-						facts = append(facts, StructuralFact{
-							Type:       FactInstanceProfile,
-							From:       r.ARN,
-							To:         roleARN,
-							Confidence: 1.0,
-						})
+						facts = appendRuntimeRoleFact(facts, gaad, FactInstanceProfile, r.ARN, roleARN, "ec2.amazonaws.com")
 					}
 				}
 			}
 		case "AWS::ECS::TaskDefinition":
 			if roleARN, ok := extractProperty(r, "TaskRoleArn"); ok {
-				facts = append(facts, StructuralFact{
-					Type:       FactECSTaskRole,
-					From:       r.ARN,
-					To:         roleARN,
-					Confidence: 1.0,
-				})
+				facts = appendRuntimeRoleFact(facts, gaad, FactECSTaskRole, r.ARN, roleARN, "ecs-tasks.amazonaws.com")
 			}
 		case "AWS::Athena::WorkGroup":
 			if roleARN, ok := extractProperty(r, "ExecutionRole"); ok && roleARN != "" {
