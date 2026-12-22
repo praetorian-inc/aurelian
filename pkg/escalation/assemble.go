@@ -29,15 +29,15 @@ type AssembleInput struct {
 	// principals. A specific ARN pins the solver to one starting principal.
 	Attacker string
 
+	// OIDCProviders are the account's IAM OIDC providers. nil means that they
+	// were not collected.
+	OIDCProviders []types.OIDCProvider
+
 	// CollectionCoverage and CollectionErrors are the serialized collector
 	// results used by offline snapshot replay. Live collection uses Coverage
 	// instead; setting both is an error.
 	CollectionCoverage map[string]*CollectionCoverage
 	CollectionErrors   []CollectionError
-
-	// OIDCProviders are the account's IAM OIDC providers. nil means that they
-	// were not collected.
-	OIDCProviders []types.OIDCProvider
 }
 
 // Assemble builds a complete model-v1 Model from collected data.
