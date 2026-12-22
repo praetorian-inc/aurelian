@@ -3,6 +3,7 @@ package enumeration
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/autoscaling"
@@ -137,8 +138,17 @@ const (
 // templateVersion is a launch template, by ID or name, and a version of it.
 type templateVersion struct{ template, version string }
 
+// canLaunch reports whether a group can launch instances without a change to the
+// group itself. A desired size of 0 does not matter, because the group can scale out.
+func canLaunch(group autoscalingtypes.AutoScalingGroup) bool {
+	return (group.MaxSize == nil || *group.MaxSize > 0) &&
+		!slices.ContainsFunc(group.SuspendedProcesses, func(p autoscalingtypes.SuspendedProcess) bool {
+			return aws.ToString(p.ProcessName) == "Launch"
+		})
+}
+
 // groupTemplateVersions returns the launch template versions that the Auto
-// Scaling groups of a region launch, also in a mixed instances policy. It
+// Scaling groups of a region can launch, also in a mixed instances policy. It
 // returns the operation that AWS denied, if any.
 func groupTemplateVersions(client *autoscaling.Client, region string) (map[templateVersion]bool, *SkippedOp, error) {
 	versions := map[templateVersion]bool{}
@@ -168,6 +178,9 @@ func groupTemplateVersions(client *autoscaling.Client, region string) (map[templ
 			return nil, nil, fmt.Errorf("describe Auto Scaling groups in %s: %w", region, err)
 		}
 		for _, group := range page.AutoScalingGroups {
+			if !canLaunch(group) {
+				continue
+			}
 			add(group.LaunchTemplate)
 			if group.MixedInstancesPolicy == nil || group.MixedInstancesPolicy.LaunchTemplate == nil {
 				continue

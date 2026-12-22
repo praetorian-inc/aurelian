@@ -46,12 +46,15 @@ func TestEC2LaunchTemplateEnumeratorGroups(t *testing.T) {
 			"lt-base":     {"lt-base/$Latest", nil},
 			"lt-override": {"lt-override/$Latest", "lt-override/$Default"},
 			"lt-unused":   {nil, nil},
+			"lt-idle":     {"lt-idle/$Latest", nil}, // can still scale out
+			"lt-empty":    {nil, nil},
+			"lt-stopped":  {nil, nil},
 		}},
 		"denied":    {listGroups: true, denied: true, want: map[string][2]any{}, skipped: 1},
 		"not asked": {want: map[string][2]any{}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			ids := []string{"lt-latest", "lt-default", "lt-omitted", "lt-fixed", "lt-base", "lt-override", "lt-unused"}
+			ids := []string{"lt-latest", "lt-default", "lt-omitted", "lt-fixed", "lt-base", "lt-override", "lt-unused", "lt-idle", "lt-empty", "lt-stopped"}
 			fake := newFakeAWS(t)
 			var templates string
 			for _, id := range ids {
@@ -82,6 +85,9 @@ func TestEC2LaunchTemplateEnumeratorGroups(t *testing.T) {
 				return groups("",
 					mixed(spec("LaunchTemplateSpecification", "lt-base", "$Latest"), spec("LaunchTemplateSpecification", "lt-override", "$Latest")),
 					spec("LaunchTemplate", "lt-override", "$Default"),
+					spec("LaunchTemplate", "lt-idle", "$Latest")+"<DesiredCapacity>0</DesiredCapacity><MaxSize>2</MaxSize><SuspendedProcesses><member><ProcessName>Terminate</ProcessName></member></SuspendedProcesses>",
+					spec("LaunchTemplate", "lt-empty", "$Latest")+"<MaxSize>0</MaxSize>",
+					spec("LaunchTemplate", "lt-stopped", "$Latest")+"<MaxSize>2</MaxSize><SuspendedProcesses><member><ProcessName>Terminate</ProcessName></member><member><ProcessName>Launch</ProcessName></member></SuspendedProcesses>",
 					"<LaunchConfigurationName>old</LaunchConfigurationName>")
 			})
 			skipReport := NewSkipReport()
