@@ -277,14 +277,15 @@ func appendTerraformInlinePolicy(snapshot *CollectionSnapshot, resource terrafor
 }
 
 // resolveTerraformReference returns the planned value of field, or the ARN of
-// the resource it references. An expression that can yield more than one ARN,
-// such as a conditional, stays unresolved.
+// the resource it references. An expression with any other reference, such as a
+// conditional, stays unresolved.
 func resolveTerraformReference(resource terraformResource, config terraformConfigResource, field string, arns map[string]string) (string, bool) {
 	if value := stringValue(resource.Values, field); value != "" {
 		return value, true
 	}
-	resolved := ""
-	for _, reference := range config.Expressions[field].References {
+	resolved, source := "", ""
+	references := config.Expressions[field].References
+	for _, reference := range references {
 		address := config.ModulePath + strings.TrimSuffix(reference, ".arn")
 		arn, ok := arns[address]
 		if !ok {
@@ -293,7 +294,14 @@ func resolveTerraformReference(resource terraformResource, config terraformConfi
 		if resolved != "" && resolved != arn {
 			return "", false
 		}
-		resolved = arn
+		resolved, source = arn, reference
+	}
+	// Terraform also lists the parts that a reference goes through, such as
+	// aws_iam_role.a for aws_iam_role.a[0].arn. Anything else may be the value.
+	for _, reference := range references {
+		if _, ok := arns[config.ModulePath+strings.TrimSuffix(reference, ".arn")]; !ok && !strings.HasPrefix(source, reference+".") && !strings.HasPrefix(source, reference+"[") {
+			return "", false
+		}
 	}
 	return resolved, resolved != ""
 }

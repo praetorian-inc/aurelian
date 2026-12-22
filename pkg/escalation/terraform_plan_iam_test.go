@@ -105,6 +105,8 @@ func TestTerraformPlanRecordsUnresolvedIAMState(t *testing.T) {
 			values: map[string]any{"user": "attacker", "policy_arn": "arn:aws:iam::aws:policy/AdministratorAccess"}}},
 		{"conditional reference has two results", "policy_arn", planResource{address: "aws_iam_user_policy_attachment.a", values: map[string]any{"user": "attacker"},
 			refs: map[string][]string{"policy_arn": {"var.admin", "aws_iam_policy.one.arn", "aws_iam_policy.two.arn"}}}},
+		{"conditional reference may come from a variable", "policy_arn", planResource{address: "aws_iam_user_policy_attachment.a", values: map[string]any{"user": "attacker"},
+			refs: map[string][]string{"policy_arn": {"var.managed", "var.policy_arn", "aws_iam_policy.one.arn", "aws_iam_policy.one"}}}},
 		{"attachment user is not in the plan", "user", planResource{address: "aws_iam_user_policy_attachment.a",
 			values: map[string]any{"user": "other", "policy_arn": planAccount + "policy/one"}}},
 		{"boundary is unknown", "permissions_boundary", planResource{address: "aws_iam_user.bounded", values: map[string]any{"name": "bounded"},
