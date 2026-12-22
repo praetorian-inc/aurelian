@@ -140,10 +140,14 @@ func TestTerraformPlanAddsGroupMembers(t *testing.T) {
 }
 
 func TestTerraformPlanLoginProfileState(t *testing.T) {
-	model, err := snapshotFromPlan(t, nil, planUser("attacker"), planUser("console"),
-		planResource{address: "aws_iam_user_login_profile.p", values: map[string]any{"user": "console"}}).Assemble()
-	require.NoError(t, err)
-	require.Equal(t, []StructuralFact{{Type: FactUserWithoutLoginProfile, From: planAttacker, To: planAttacker, Confidence: 1}}, model.StructuralFacts)
+	snapshot := snapshotFromPlan(t, nil, planUser("attacker"), planUser("console"),
+		planResource{address: "aws_iam_user_login_profile.p", values: map[string]any{"user": "console"}})
+	require.Empty(t, snapshot.Unknowns)
+	for name, want := range map[string]bool{"attacker": false, "console": true} {
+		user, _ := snapshot.GAAD.Users.Get(planAccount + "user/" + name)
+		require.NotNil(t, user.HasLoginProfile, name)
+		require.Equal(t, want, *user.HasLoginProfile, name)
+	}
 }
 
 func TestTerraformPlanPermissionsBoundary(t *testing.T) {
@@ -230,22 +234,16 @@ func TestTerraformPlanToleratesNestedExpressions(t *testing.T) {
 	require.Len(t, snapshot.Resources, 1)
 }
 
-func TestCollectStructuralFactsLoginProfileAndPolicyVersions(t *testing.T) {
-	has, none := true, false
+func TestCollectStructuralFactsInactiveAdminPolicyVersion(t *testing.T) {
 	var admin types.Policy
 	require.NoError(t, json.Unmarshal([]byte(planAdminDoc), &admin))
 	versions := []types.PolicyVersion{{VersionId: "v1", IsDefaultVersion: true}, {VersionId: "v2", Document: admin}}
-	gaad := types.NewAuthorizationAccountDetails("111111111111", []types.UserDetail{
-		{Arn: planAccount + "user/none", HasLoginProfile: &none},
-		{Arn: planAccount + "user/has", HasLoginProfile: &has},
-		{Arn: planAccount + "user/not-collected"},
-	}, nil, nil, []types.ManagedPolicyDetail{
+	gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, []types.ManagedPolicyDetail{
 		{Arn: planAccount + "policy/shared", PolicyVersionList: versions},
 		{Arn: "arn:aws:iam::aws:policy/AWSOwned", PolicyVersionList: versions},
 		{Arn: planAccount + "policy/active", PolicyVersionList: []types.PolicyVersion{{VersionId: "v1", IsDefaultVersion: true, Document: admin}}},
 	})
-	require.ElementsMatch(t, []StructuralFact{
-		{Type: FactUserWithoutLoginProfile, From: planAccount + "user/none", To: planAccount + "user/none", Confidence: 1},
+	require.Equal(t, []StructuralFact{
 		{Type: FactPolicyHasAdminVersion, From: planAccount + "policy/shared", To: planAccount + "policy/shared", Confidence: 1},
 	}, CollectStructuralFacts(gaad, store.NewMap[output.AWSResource]()))
 }

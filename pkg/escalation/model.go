@@ -230,8 +230,7 @@ const (
 	FactGroupMembership        StructuralFactType = "group_membership"
 	FactPolicyAttachment       StructuralFactType = "policy_attachment"
 
-	FactPolicyHasAdminVersion   StructuralFactType = "policy_has_admin_version"
-	FactUserWithoutLoginProfile StructuralFactType = "user_without_login_profile"
+	FactPolicyHasAdminVersion StructuralFactType = "policy_has_admin_version"
 )
 
 // StructuralFact is a non-permission relationship between entities.
