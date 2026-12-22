@@ -428,6 +428,10 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	// ECS task roles: from resource properties.
 	resources.Range(func(_ string, r output.AWSResource) bool {
 		switch r.ResourceType {
+		case "AWS::CodeDeploy::DeploymentGroup":
+			for _, instanceARN := range extractStrings(r, "TargetInstances") {
+				facts = append(facts, StructuralFact{Type: FactCodeDeployTarget, From: r.ARN, To: instanceARN, Confidence: 1.0})
+			}
 		case "AWS::Lambda::Function":
 			if roleARN, ok := extractProperty(r, "Role"); ok {
 				facts = appendRuntimeRoleFact(facts, gaad, FactLambdaExecutionRole, r.ARN, roleARN, "lambda.amazonaws.com")
@@ -435,10 +439,6 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 		case "AWS::CodeBuild::Project":
 			if roleARN, ok := extractProperty(r, "ServiceRole"); ok {
 				facts = appendRuntimeRoleFact(facts, gaad, FactCodeBuildServiceRole, r.ARN, roleARN, "codebuild.amazonaws.com")
-			}
-		case "AWS::CodeDeploy::DeploymentGroup":
-			for _, instanceARN := range extractStrings(r, "TargetInstances") {
-				facts = append(facts, StructuralFact{Type: FactCodeDeployTarget, From: r.ARN, To: instanceARN, Confidence: 1.0})
 			}
 		case "AWS::EC2::Instance":
 			if profileRef, ok := extractProperty(r, "IamInstanceProfile"); ok {
