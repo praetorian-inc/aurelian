@@ -221,6 +221,8 @@ const (
 	FactInstanceProfile        StructuralFactType = "instance_profile"
 	FactTrustRelationship      StructuralFactType = "trust_relationship"
 	FactServiceTrust           StructuralFactType = "service_trust"
+	// Stack that can be updated to its service role.
+	FactCloudFormationStackRole StructuralFactType = "cloudformation_stack_role"
 	FactCodeBuildServiceRole   StructuralFactType = "codebuild_service_role"
 	FactECSTaskRole            StructuralFactType = "ecs_task_role"
 	FactAthenaWorkgroupRole    StructuralFactType = "athena_workgroup_role"
