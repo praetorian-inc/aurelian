@@ -230,6 +230,10 @@ const (
 	FactBedrockInterpreterRole StructuralFactType = "bedrock_interpreter_role"
 	FactGroupMembership        StructuralFactType = "group_membership"
 	FactPolicyAttachment       StructuralFactType = "policy_attachment"
+
+	// Whether an IAM user has a console password. From and To are both the user.
+	FactUserWithLoginProfile    StructuralFactType = "user_with_login_profile"
+	FactUserWithoutLoginProfile StructuralFactType = "user_without_login_profile"
 )
 
 // StructuralFact is a non-permission relationship between entities.
