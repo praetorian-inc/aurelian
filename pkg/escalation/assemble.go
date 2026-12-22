@@ -28,6 +28,12 @@ type AssembleInput struct {
 	// Attacker is the goal.attacker value. Default "*" means all non-admin
 	// principals. A specific ARN pins the solver to one starting principal.
 	Attacker string
+
+	// CollectionCoverage and CollectionErrors are the serialized collector
+	// results used by offline snapshot replay. Live collection uses Coverage
+	// instead; setting both is an error.
+	CollectionCoverage map[string]*CollectionCoverage
+	CollectionErrors   []CollectionError
 }
 
 // Assemble builds a complete model-v1 Model from collected data.
@@ -54,6 +60,16 @@ func Assemble(in AssembleInput) (*Model, error) {
 		},
 	}
 
+	if len(in.CollectionCoverage) > 0 {
+		if in.Coverage != nil {
+			return nil, fmt.Errorf("Assemble: Coverage and CollectionCoverage are mutually exclusive")
+		}
+		m.CollectionCoverage = in.CollectionCoverage
+	}
+	if len(in.CollectionErrors) > 0 {
+		m.CollectionErrors = append(m.CollectionErrors, in.CollectionErrors...)
+	}
+
 	if in.Coverage != nil {
 		if cov := in.Coverage.Build(); cov != nil {
 			acctID := in.GAAD.AccountID
@@ -63,7 +79,7 @@ func Assemble(in AssembleInput) (*Model, error) {
 			m.CollectionCoverage = map[string]*CollectionCoverage{acctID: cov}
 		}
 		if errs := in.Coverage.Errors(); len(errs) > 0 {
-			m.CollectionErrors = errs
+			m.CollectionErrors = append(m.CollectionErrors, errs...)
 		}
 	}
 
