@@ -75,8 +75,8 @@ var terraformRoleResources = []roleResourceMapping{
 
 // CollectionSnapshotFromTerraformPlan converts Terraform's machine-readable
 // planned values into the same collector-shaped snapshot consumed by Assemble.
-// The first version intentionally supports a narrow, explicit resource set and
-// records unsupported resources instead of silently inventing AWS state.
+// It supports a narrow, explicit resource set, ignores other resource types, and
+// records values it cannot resolve instead of inventing AWS state.
 func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions) (*CollectionSnapshot, error) {
 	if opts.AccountID == "" || opts.Region == "" {
 		return nil, fmt.Errorf("terraform plan snapshot requires account ID and region")
@@ -125,11 +125,11 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			arn := terraformIAMARN(opts.Partition, opts.AccountID, "role", path, name)
 			arnsByAddress[resource.Address] = arn
 			role := types.RoleDetail{Arn: arn, RoleName: name, Path: path}
-			if raw := stringValue(resource.Values, "assume_role_policy"); raw != "" {
-				if err := json.Unmarshal([]byte(raw), &role.AssumeRolePolicyDocument); err != nil {
-					return nil, fmt.Errorf("%s.assume_role_policy: %w", resource.Address, err)
-				}
+			trust, err := knownTerraformPolicy(snapshot, resource, "assume_role_policy")
+			if err != nil {
+				return nil, err
 			}
+			role.AssumeRolePolicyDocument = trust
 			gaad.Roles.Set(arn, role)
 		case "aws_iam_group":
 			name, ok := knownTerraformIAMName(snapshot, resource)
@@ -148,11 +148,9 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			path := normalizedIAMPath(stringValue(resource.Values, "path"))
 			arn := terraformIAMARN(opts.Partition, opts.AccountID, "policy", path, name)
 			arnsByAddress[resource.Address] = arn
-			var policy types.Policy
-			if raw := stringValue(resource.Values, "policy"); raw != "" {
-				if err := json.Unmarshal([]byte(raw), &policy); err != nil {
-					return nil, fmt.Errorf("%s.policy: %w", resource.Address, err)
-				}
+			policy, err := knownTerraformPolicy(snapshot, resource, "policy")
+			if err != nil {
+				return nil, err
 			}
 			gaad.Policies.Set(arn, types.ManagedPolicyDetail{
 				PolicyName: name, Arn: arn, DefaultVersionId: "v1", IsAttachable: true,
@@ -231,9 +229,9 @@ func appendTerraformInlinePolicy(snapshot *CollectionSnapshot, resource terrafor
 	gaad := snapshot.GAAD
 	name := stringValue(resource.Values, "name")
 	principalName := stringValue(resource.Values, principalType)
-	var policy types.Policy
-	if err := json.Unmarshal([]byte(stringValue(resource.Values, "policy")), &policy); err != nil {
-		return fmt.Errorf("%s.policy: %w", resource.Address, err)
+	policy, err := knownTerraformPolicy(snapshot, resource, "policy")
+	if err != nil {
+		return err
 	}
 	inline := types.InlinePolicy{PolicyName: name, PolicyDocument: policy}
 	switch principalType {
@@ -331,6 +329,25 @@ func knownTerraformIAMName(snapshot *CollectionSnapshot, resource terraformResou
 		return "", false
 	}
 	return name, true
+}
+
+// knownTerraformPolicy decodes a required policy document. Terraform leaves the
+// whole document unknown when any part of it is computed, so an absent value is
+// recorded as unknown rather than read as an empty policy.
+func knownTerraformPolicy(snapshot *CollectionSnapshot, resource terraformResource, field string) (types.Policy, error) {
+	var policy types.Policy
+	raw := stringValue(resource.Values, field)
+	if raw == "" {
+		snapshot.Unknowns = append(snapshot.Unknowns, CollectionUnknown{
+			Address: resource.Address, Field: field,
+			Reason: "policy document is unknown after plan", SecurityCritical: true,
+		})
+		return policy, nil
+	}
+	if err := json.Unmarshal([]byte(raw), &policy); err != nil {
+		return policy, fmt.Errorf("%s.%s: %w", resource.Address, field, err)
+	}
+	return policy, nil
 }
 
 func terraformIAMARN(partition, account, kind, path, name string) string {

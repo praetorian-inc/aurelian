@@ -91,7 +91,7 @@ func TestTerraformPlanToCollectionSnapshotResolvesReferencesInsideChildModule(t 
 	plan := []byte(`{
   "format_version": "1.2",
   "planned_values": {"root_module": {"child_modules": [{"resources": [
-    {"address":"module.workload.aws_iam_role.admin","type":"aws_iam_role","values":{"name":"admin","path":"/"}},
+    {"address":"module.workload.aws_iam_role.admin","type":"aws_iam_role","values":{"name":"admin","path":"/","assume_role_policy":"{\"Version\":\"2012-10-17\",\"Statement\":[]}"}},
     {"address":"module.workload.aws_lambda_function.processor","type":"aws_lambda_function","values":{"function_name":"processor","role":null}}
   ]}]}},
   "configuration": {"root_module": {"module_calls": {"workload": {"module": {"resources": [
@@ -170,4 +170,28 @@ func TestTerraformPlanToCollectionSnapshotConvertsIAMInlinePolicies(t *testing.T
 	require.True(t, ok)
 	require.Len(t, user.UserPolicyList, 1)
 	require.Equal(t, "lambda-update", user.UserPolicyList[0].PolicyName)
+}
+
+func TestTerraformPlanToCollectionSnapshotMarksUnknownPolicyDocumentsCritical(t *testing.T) {
+	const trust = `"assume_role_policy":"{\"Version\":\"2012-10-17\",\"Statement\":[]}"`
+	tests := []struct {
+		name, resources, field string
+	}{
+		{"role trust", `{"address":"aws_iam_role.r","type":"aws_iam_role","values":{"name":"r"}}`, "assume_role_policy"},
+		{"managed policy", `{"address":"aws_iam_policy.p","type":"aws_iam_policy","values":{"name":"p","policy":null}}`, "policy"},
+		{"inline policy", `{"address":"aws_iam_role.r","type":"aws_iam_role","values":{"name":"r",` + trust + `}},
+			{"address":"aws_iam_role_policy.p","type":"aws_iam_role_policy","values":{"name":"p","role":"r"}}`, "policy"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			plan := []byte(`{"format_version":"1.2","planned_values":{"root_module":{"resources":[` + tt.resources + `]}},"configuration":{"root_module":{}}}`)
+			snapshot, err := CollectionSnapshotFromTerraformPlan(plan, TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"})
+			require.NoError(t, err)
+			require.Len(t, snapshot.Unknowns, 1)
+			require.Equal(t, tt.field, snapshot.Unknowns[0].Field)
+			require.True(t, snapshot.Unknowns[0].SecurityCritical)
+			_, err = snapshot.Assemble()
+			require.ErrorContains(t, err, "policy document is unknown after plan")
+		})
+	}
 }
