@@ -81,6 +81,7 @@ func runAssembleSnapshot(cmd *cobra.Command, _ []string) error {
 	if err := os.WriteFile(outputPath, modelData, 0600); err != nil {
 		return fmt.Errorf("writing model %q: %w", outputPath, err)
 	}
+	// WriteFile keeps the mode of a file that already exists.
 	if err := os.Chmod(outputPath, 0600); err != nil {
 		return fmt.Errorf("setting model permissions %q: %w", outputPath, err)
 	}

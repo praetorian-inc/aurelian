@@ -29,8 +29,8 @@ type AssembleInput struct {
 	Attacker string
 
 	// CollectionCoverage and CollectionErrors are the serialized collector
-	// results used by offline snapshot replay. Live collection normally uses
-	// Coverage instead.
+	// results used by offline snapshot replay. Live collection uses Coverage
+	// instead; setting both is an error.
 	CollectionCoverage map[string]*CollectionCoverage
 	CollectionErrors   []CollectionError
 }
@@ -58,6 +58,9 @@ func Assemble(in AssembleInput) (*Model, error) {
 	}
 
 	if len(in.CollectionCoverage) > 0 {
+		if in.Coverage != nil {
+			return nil, fmt.Errorf("Assemble: Coverage and CollectionCoverage are mutually exclusive")
+		}
 		m.CollectionCoverage = in.CollectionCoverage
 	}
 	if len(in.CollectionErrors) > 0 {
@@ -70,10 +73,7 @@ func Assemble(in AssembleInput) (*Model, error) {
 			if acctID == "" {
 				return nil, fmt.Errorf("Assemble: cannot key collection_coverage without an account ID (GAAD.AccountID is empty)")
 			}
-			if m.CollectionCoverage == nil {
-				m.CollectionCoverage = make(map[string]*CollectionCoverage)
-			}
-			m.CollectionCoverage[acctID] = cov
+			m.CollectionCoverage = map[string]*CollectionCoverage{acctID: cov}
 		}
 		if errs := in.Coverage.Errors(); len(errs) > 0 {
 			m.CollectionErrors = append(m.CollectionErrors, errs...)

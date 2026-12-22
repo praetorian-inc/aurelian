@@ -66,6 +66,8 @@ type roleResourceMapping struct {
 	Coverage        func(*CollectionCoverage)
 }
 
+// Glue endpoints and SageMaker notebooks have no coverage flag, so their
+// Coverage functions do nothing.
 var terraformRoleResources = []roleResourceMapping{
 	{"aws_lambda_function", "AWS::Lambda::Function", "function_name", "role", "Role", "function:", func(c *CollectionCoverage) { c.LambdaExecutionRoles = true }},
 	{"aws_codebuild_project", "AWS::CodeBuild::Project", "name", "service_role", "ServiceRole", "project/", func(c *CollectionCoverage) { c.CodeBuildServiceRoles = true }},
