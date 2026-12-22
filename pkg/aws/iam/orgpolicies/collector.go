@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/service/organizations"
@@ -17,6 +18,7 @@ import (
 // OrganizationsClient defines the narrow interface needed for AWS Organizations operations.
 // This interface enables testing with mocks instead of requiring real AWS credentials.
 type OrganizationsClient interface {
+	DescribeOrganization(ctx context.Context, params *organizations.DescribeOrganizationInput, optFns ...func(*organizations.Options)) (*organizations.DescribeOrganizationOutput, error)
 	ListRoots(ctx context.Context, params *organizations.ListRootsInput, optFns ...func(*organizations.Options)) (*organizations.ListRootsOutput, error)
 	ListOrganizationalUnitsForParent(ctx context.Context, params *organizations.ListOrganizationalUnitsForParentInput, optFns ...func(*organizations.Options)) (*organizations.ListOrganizationalUnitsForParentOutput, error)
 	ListAccountsForParent(ctx context.Context, params *organizations.ListAccountsForParentInput, optFns ...func(*organizations.Options)) (*organizations.ListAccountsForParentOutput, error)
@@ -46,8 +48,10 @@ func CollectOrgPolicies(ctx context.Context, opts CollectorOptions) (*OrgPolicie
 		return nil, fmt.Errorf("failed to create AWS config: %w", err)
 	}
 
-	client := organizations.NewFromConfig(cfg)
+	return collectOrgPolicies(ctx, organizations.NewFromConfig(cfg))
+}
 
+func collectOrgPolicies(ctx context.Context, client OrganizationsClient) (*OrgPolicies, error) {
 	orgHierarchy, err := collectOrganizationHierarchy(ctx, client)
 	if err != nil {
 		slog.Error("Error collecting organization hierarchy", "error", err)
@@ -71,7 +75,22 @@ func CollectOrgPolicies(ctx context.Context, opts CollectorOptions) (*OrgPolicie
 	}
 
 	orgPolicies := BuildOrgPoliciesFromHierarchy(orgHierarchy, scps, rcps)
+	orgPolicies.ManagementAccountID, err = managementAccountID(ctx, client)
+	if err != nil {
+		slog.Warn("Could not read which account is the management account. SCPs and RCPs never apply to it, but its paths may now be hidden by them", "error", err)
+	}
 	return orgPolicies, nil
+}
+
+func managementAccountID(ctx context.Context, client OrganizationsClient) (string, error) {
+	output, err := client.DescribeOrganization(ctx, &organizations.DescribeOrganizationInput{})
+	if err != nil {
+		return "", err
+	}
+	if output.Organization == nil || output.Organization.MasterAccountId == nil {
+		return "", fmt.Errorf("the response names no management account")
+	}
+	return *output.Organization.MasterAccountId, nil
 }
 
 // CollectOrgHierarchy collects and returns the AWS Organizations hierarchy tree.
@@ -224,26 +243,6 @@ func collectPolicies(ctx context.Context, client OrganizationsClient, policyType
 			defer wg.Done()
 			slog.Debug("Processing policy", "policy", *policy.Name)
 
-			rawContent, err := getPolicyContent(ctx, client, *policy.Id)
-			if err != nil {
-				slog.Warn("Failed to get policy content", "policy", *policy.Name, "error", err)
-				return
-			}
-			slog.Debug("Raw policy content", "policy", *policy.Name, "content", rawContent)
-
-			var policyContent types.Policy
-			if err := json.Unmarshal([]byte(rawContent), &policyContent); err != nil {
-				slog.Warn("Failed to unmarshal policy content", "policy", *policy.Name, "rawContent", rawContent, "error", err)
-				return
-			}
-			slog.Debug("Successfully unmarshalled policy", "policy", *policy.Name, "content", policyContent)
-
-			targets, err := listPolicyTargets(ctx, client, *policy.Id)
-			if err != nil {
-				slog.Warn("Failed to list policy targets", "policy", *policy.Name, "error", err)
-				return
-			}
-
 			// Convert awstypes.PolicySummary to PolicySummaryRef at collection boundary
 			policyData := PolicyData{
 				PolicySummary: PolicySummaryRef{
@@ -254,8 +253,20 @@ func collectPolicies(ctx context.Context, client OrganizationsClient, policyType
 					Name:        policy.Name,
 					Type:        policyTypeToString(policy.Type),
 				},
-				PolicyContent: policyContent,
-				Targets:       targets,
+			}
+
+			content, err := readPolicyContent(ctx, client, *policy.Id)
+			if err != nil {
+				slog.Warn("Could not read an organization policy. Levels that it is attached to only count with the Denies of their other policies", "policy", *policy.Name, "error", err)
+				policyData.ContentUnread = true
+			} else {
+				policyData.PolicyContent = *content
+			}
+
+			policyData.Targets, err = listPolicyTargets(ctx, client, *policy.Id)
+			if err != nil {
+				slog.Warn("Could not read where an organization policy is attached. Every level only counts with the Denies of its other policies", "policy", *policy.Name, "error", err)
+				policyData.TargetsUnread = true
 			}
 
 			mu.Lock()
@@ -267,6 +278,22 @@ func collectPolicies(ctx context.Context, client OrganizationsClient, policyType
 
 	slog.Info("Collected policies", "policies", len(policyDataList))
 	return policyDataList, nil
+}
+
+// readPolicyContent retrieves and parses the content of a single policy.
+func readPolicyContent(ctx context.Context, client OrganizationsClient, policyID string) (*types.Policy, error) {
+	raw, err := getPolicyContent(ctx, client, policyID)
+	if err != nil {
+		return nil, err
+	}
+	var content types.Policy
+	if err := json.Unmarshal([]byte(raw), &content); err != nil {
+		return nil, fmt.Errorf("failed to parse policy: %w", err)
+	}
+	if content.Statement == nil {
+		return nil, fmt.Errorf("policy has no statements")
+	}
+	return &content, nil
 }
 
 // listPolicies retrieves all policies of a given type with pagination.
@@ -378,13 +405,14 @@ func BuildOrgPoliciesFromHierarchy(ou *OrgUnit, scps []PolicyData, rcps []Policy
 			},
 		})
 
-		parentSCPsForChildren := append(parentSCPs, ParentPolicy{
+		// Clip, so that sibling units do not append into the same array.
+		parentSCPsForChildren := append(slices.Clip(parentSCPs), ParentPolicy{
 			Name:     unit.Name,
 			ID:       unit.ID,
 			Policies: targetToSCPs[unit.ID],
 		})
 
-		parentRCPsForChildren := append(parentRCPs, ParentPolicy{
+		parentRCPsForChildren := append(slices.Clip(parentRCPs), ParentPolicy{
 			Name:     unit.Name,
 			ID:       unit.ID,
 			Policies: targetToRCPs[unit.ID],
