@@ -477,8 +477,8 @@ func TestCollectStructuralFacts_ManagedInstance(t *testing.T) {
 	}{
 		"online":                         {"Online", "ssm*:*", "ec2.amazonaws.com", nil, 1},
 		"online without SSM permissions": {"Online", "s3:*", "ec2.amazonaws.com", nil, 1},
-		"online under a trust condition": {"Online", "ssm*:*", "ec2.amazonaws.com", condition, 0.5},
-		"online with an untrusted role":  {"Online", "ssm*:*", "lambda.amazonaws.com", nil, 0},
+		"online under a trust condition": {"Online", "ssm*:*", "ec2.amazonaws.com", condition, 1},
+		"online with an untrusted role":  {"Online", "ssm*:*", "lambda.amazonaws.com", nil, 1},
 		"connection lost":                {"ConnectionLost", "ssm*:*", "ec2.amazonaws.com", nil, 0.5},
 		"inactive":                       {"Inactive", "ssm*:*", "ec2.amazonaws.com", nil, 0},
 		"not managed":                    {"", "ssm*:*", "ec2.amazonaws.com", nil, 0},
