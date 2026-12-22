@@ -233,6 +233,10 @@ const (
 
 	FactSSMManagedInstance    StructuralFactType = "ssm_managed_instance"
 	FactPolicyHasAdminVersion StructuralFactType = "policy_has_admin_version"
+
+	// Whether an IAM user has a console password. From and To are both the user.
+	FactUserWithLoginProfile    StructuralFactType = "user_with_login_profile"
+	FactUserWithoutLoginProfile StructuralFactType = "user_without_login_profile"
 )
 
 // StructuralFact is a non-permission relationship between entities.
