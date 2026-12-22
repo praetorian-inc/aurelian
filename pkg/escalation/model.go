@@ -97,9 +97,9 @@ const (
 	ResourceTypeGlueJob          ResourceType = "glue_job"
 
 	ResourceTypeAppRunnerService          ResourceType = "apprunner_service"
-	ResourceTypeBedrockInterpreter        ResourceType = "bedrock_interpreter"
+	ResourceTypeCodeInterpreter           ResourceType = "bedrock_agentcore_code_interpreter_custom"
 	ResourceTypeEC2LaunchTemplate         ResourceType = "ec2_launch_template"
-	ResourceTypeGlueEndpoint              ResourceType = "glue_endpoint"
+	ResourceTypeGlueDevEndpoint           ResourceType = "glue_devendpoint"
 	ResourceTypeSageMakerNotebookInstance ResourceType = "sagemaker_notebook_instance"
 )
 

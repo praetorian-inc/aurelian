@@ -144,9 +144,9 @@ var awsResourceTypeToSolver = map[string]ResourceType{
 	"AWS::SageMaker::Space":                  ResourceTypeSageMakerSpace,
 	"AWS::Glue::Job":                         ResourceTypeGlueJob,
 	"AWS::AppRunner::Service":                ResourceTypeAppRunnerService,
-	"AWS::BedrockAgentCore::CodeInterpreter": ResourceTypeBedrockInterpreter,
+	"AWS::BedrockAgentCore::CodeInterpreter": ResourceTypeCodeInterpreter,
 	"AWS::EC2::LaunchTemplate":               ResourceTypeEC2LaunchTemplate,
-	"AWS::Glue::DevEndpoint":                 ResourceTypeGlueEndpoint,
+	"AWS::Glue::DevEndpoint":                 ResourceTypeGlueDevEndpoint,
 	"AWS::SageMaker::NotebookInstance":       ResourceTypeSageMakerNotebookInstance,
 }
 
