@@ -232,6 +232,7 @@ const (
 	FactGlueJobRole            StructuralFactType = "glue_job_role"
 	FactSageMakerNotebookRole  StructuralFactType = "sagemaker_notebook_role"
 	FactBedrockInterpreterRole StructuralFactType = "bedrock_interpreter_role"
+	FactStepFunctionsStateMachineRole StructuralFactType = "stepfunctions_state_machine_role"
 	FactGroupMembership        StructuralFactType = "group_membership"
 	FactPolicyAttachment       StructuralFactType = "policy_attachment"
 
