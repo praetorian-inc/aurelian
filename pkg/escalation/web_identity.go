@@ -169,7 +169,7 @@ func coversWebIdentity(statement types.PolicyStatement, providerARN string) bool
 	if statement.Principal == nil || statement.Principal.Federated == nil || statement.Action == nil {
 		return false
 	}
-	return anyPattern(*statement.Action, webIdentityAction) &&
+	return matchesAnyAction(*statement.Action, webIdentityAction) &&
 		(slices.Contains(*statement.Principal.Federated, providerARN) || slices.Contains(*statement.Principal.Federated, "*"))
 }
 
