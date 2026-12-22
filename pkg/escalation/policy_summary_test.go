@@ -65,19 +65,35 @@ func TestCollectPolicySummary_RoleWithInlineAdmin(t *testing.T) {
 	assert.True(t, found, "admin role should have Allow *:*")
 }
 
+// The entries of a NotAction belong together: separate statements would each
+// cover the actions that another entry excludes.
 func TestFlattenStatements_NotAction(t *testing.T) {
-	stmts := types.PolicyStatementList{
-		{
-			Effect:    "Deny",
-			NotAction: &types.DynaString{"iam:*"},
-			Resource:  &types.DynaString{"*"},
-		},
+	for _, effect := range []string{"Allow", "Deny"} {
+		result := flattenStatements(&types.PolicyStatementList{{
+			Effect:    effect,
+			NotAction: &types.DynaString{"iam:*", "organizations:*"},
+			Resource:  &types.DynaString{"a", "b"},
+		}}, "test")
+		assert.Equal(t, []PolicyStatement{
+			{Effect: effect, Action: "*", NotActions: []string{"iam:*", "organizations:*"}, Resource: "a", Source: "test"},
+			{Effect: effect, Action: "*", NotActions: []string{"iam:*", "organizations:*"}, Resource: "b", Source: "test"},
+		}, result)
 	}
+}
 
-	result := flattenStatements(&stmts, "test")
-	require.Len(t, result, 1)
-	assert.Equal(t, "NotAction:iam:*", result[0].Action)
-	assert.Equal(t, "Deny", result[0].Effect)
+func TestIndexResourcePolicyGrants_NotAction(t *testing.T) {
+	const user = "arn:aws:iam::111111111111:user/dev"
+	resources := store.NewMap[output.AWSResource]()
+	resources.Set("queue", output.AWSResource{ARN: "queue", ResourcePolicy: &types.Policy{Statement: &types.PolicyStatementList{{
+		Effect:    "Allow",
+		Principal: &types.Principal{AWS: &types.DynaString{user}},
+		NotAction: &types.DynaString{"sqs:DeleteQueue", "sqs:SetQueueAttributes"},
+		Resource:  &types.DynaString{"queue"},
+	}}}})
+	assert.Equal(t, map[string][]PolicyStatement{user: {{
+		Effect: "Allow", Action: "*", NotActions: []string{"sqs:DeleteQueue", "sqs:SetQueueAttributes"},
+		Resource: "queue", Source: "resource_policy:queue",
+	}}}, indexResourcePolicyGrants(resources))
 }
 
 func TestFlattenStatements_NotResource_DenyDropped(t *testing.T) {

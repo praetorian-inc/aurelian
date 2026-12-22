@@ -192,6 +192,8 @@ type PolicySummaryEntry struct {
 type PolicyStatement struct {
 	Effect     string      `json:"effect"`
 	Action     string      `json:"action"`
+	// NotActions excludes the actions that match any of its patterns from Action.
+	NotActions []string    `json:"not_actions,omitempty"`
 	Resource   string      `json:"resource"`
 	Source     string      `json:"source,omitempty"`
 	Conditions []Condition `json:"conditions,omitempty"`
