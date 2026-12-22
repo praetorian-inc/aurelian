@@ -427,13 +427,12 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	// Lambda execution roles, CodeBuild service roles, EC2 instance profiles,
 	// ECS task roles: from resource properties.
 	resources.Range(func(_ string, r output.AWSResource) bool {
+		facts = appendGlueJobTriggerFact(facts, r)
 		switch r.ResourceType {
 		case "AWS::CodeDeploy::DeploymentGroup":
 			for _, instanceARN := range extractStrings(r, "TargetInstances") {
 				facts = append(facts, StructuralFact{Type: FactCodeDeployTarget, From: r.ARN, To: instanceARN, Confidence: 1.0})
 			}
-		case "AWS::Glue::Trigger":
-			facts = appendGlueJobTriggerFacts(facts, r)
 		case "AWS::Lambda::Function":
 			if roleARN, ok := extractProperty(r, "Role"); ok {
 				facts = appendRuntimeRoleFact(facts, gaad, FactLambdaExecutionRole, r.ARN, roleARN, "lambda.amazonaws.com")
@@ -559,30 +558,18 @@ func extractProperty(r output.AWSResource, key string) (string, bool) {
 	return s, ok
 }
 
-// appendGlueJobTriggerFacts emits a glue_job_trigger fact for every job that an
-// activated scheduled or conditional trigger starts.
-func appendGlueJobTriggerFacts(facts []StructuralFact, trigger output.AWSResource) []StructuralFact {
-	if state, _ := extractProperty(trigger, "State"); state != "ACTIVATED" {
+// appendGlueJobTriggerFact states whether an activated trigger surely starts a
+// Glue job, or surely does not. Otherwise the job gets no fact.
+func appendGlueJobTriggerFact(facts []StructuralFact, r output.AWSResource) []StructuralFact {
+	active, known := r.Properties["HasActiveTrigger"].(bool)
+	if r.ResourceType != "AWS::Glue::Job" || !known {
 		return facts
 	}
-	confidence := 1.0
-	switch triggerType, _ := extractProperty(trigger, "Type"); triggerType {
-	case "SCHEDULED":
-	case "CONDITIONAL":
-		// It fires only if the job it watches was itself started by a trigger.
-		confidence = 0.5
-	default:
-		return facts
+	factType := FactGlueJobWithoutActiveTrigger
+	if active {
+		factType = FactGlueJobWithActiveTrigger
 	}
-	jobARN, err := arn.Parse(trigger.ARN)
-	if err != nil {
-		return facts
-	}
-	for _, job := range extractStrings(trigger, "JobNames") {
-		jobARN.Resource = "job/" + job
-		facts = append(facts, StructuralFact{Type: FactGlueJobTrigger, From: trigger.ARN, To: jobARN.String(), Confidence: confidence})
-	}
-	return facts
+	return append(facts, StructuralFact{Type: factType, From: r.ARN, To: r.ARN, Confidence: 1.0})
 }
 
 // extractStrings reads a list property. It is []any after a JSON round trip.
