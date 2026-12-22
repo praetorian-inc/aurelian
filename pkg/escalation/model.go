@@ -70,6 +70,9 @@ const (
 	PrincipalTypeRole  PrincipalType = "role"
 	PrincipalTypeUser  PrincipalType = "user"
 	PrincipalTypeGroup PrincipalType = "group"
+
+	// PrincipalTypeWebIdentity is the holder of an OIDC token, who has no IAM identity.
+	PrincipalTypeWebIdentity PrincipalType = "web_identity"
 )
 
 // Principal is an IAM principal in the model.
@@ -230,9 +233,11 @@ const (
 	FactBedrockInterpreterRole StructuralFactType = "bedrock_interpreter_role"
 	FactGroupMembership        StructuralFactType = "group_membership"
 	FactPolicyAttachment       StructuralFactType = "policy_attachment"
+	FactWebIdentityTrust       StructuralFactType = "web_identity_trust"
 
 	FactSSMManagedInstance    StructuralFactType = "ssm_managed_instance"
 	FactPolicyHasAdminVersion StructuralFactType = "policy_has_admin_version"
+
 	// Whether an IAM user has a console password. From and To are both the user.
 	FactUserWithLoginProfile    StructuralFactType = "user_with_login_profile"
 	FactUserWithoutLoginProfile StructuralFactType = "user_without_login_profile"
