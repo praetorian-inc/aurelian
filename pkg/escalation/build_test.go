@@ -1028,3 +1028,18 @@ func TestCollectStructuralFacts_WildcardTrustPrincipal(t *testing.T) {
 	}
 	assert.Equal(t, 1, count, "wildcard trust principal '*' should produce exactly 1 trust_relationship fact, not duplicates")
 }
+
+func TestCollectStructuralFacts_LoginProfileState(t *testing.T) {
+	const prefix = "arn:aws:iam::111111111111:user/"
+	yes, no := true, false
+	gaad := types.NewAuthorizationAccountDetails("111111111111", []types.UserDetail{
+		{Arn: prefix + "with", UserName: "with", HasLoginProfile: &yes},
+		{Arn: prefix + "without", UserName: "without", HasLoginProfile: &no},
+		{Arn: prefix + "unknown", UserName: "unknown"}, // the lookup failed
+	}, nil, nil, nil)
+
+	assert.ElementsMatch(t, []StructuralFact{
+		{Type: FactUserWithLoginProfile, From: prefix + "with", To: prefix + "with", Confidence: 1.0},
+		{Type: FactUserWithoutLoginProfile, From: prefix + "without", To: prefix + "without", Confidence: 1.0},
+	}, CollectStructuralFacts(gaad, store.NewMap[output.AWSResource]()))
+}

@@ -251,6 +251,20 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 		return true
 	})
 
+	// Login profile state: CreateLoginProfile fails for a user that already has a
+	// profile. An unknown state gets no fact, so it stays apart from both answers.
+	gaad.Users.Range(func(_ string, u types.UserDetail) bool {
+		if u.HasLoginProfile == nil {
+			return true
+		}
+		state := FactUserWithoutLoginProfile
+		if *u.HasLoginProfile {
+			state = FactUserWithLoginProfile
+		}
+		facts = append(facts, StructuralFact{Type: state, From: u.Arn, To: u.Arn, Confidence: 1.0})
+		return true
+	})
+
 	// Policy attachments: customer-managed policy ARN → principal ARN.
 	// AWS-managed policies cannot be rewritten via CreatePolicyVersion.
 	gaad.Users.Range(func(_ string, u types.UserDetail) bool {
