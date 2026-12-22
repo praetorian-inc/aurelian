@@ -479,6 +479,7 @@ func TestCollectResources_ExistingComputeTypes(t *testing.T) {
 		"AWS::SageMaker::Space":                  "sagemaker_space",
 		"AWS::Glue::Job":                         "glue_job",
 		"AWS::AppRunner::Service":                "apprunner_service",
+		"AWS::Batch::JobQueue":                   "batch_job_queue",
 		"AWS::BedrockAgentCore::CodeInterpreter": "bedrock_agentcore_code_interpreter_custom",
 		"AWS::EC2::LaunchTemplate":               "ec2_launch_template",
 		"AWS::Glue::DevEndpoint":                 "glue_devendpoint",
