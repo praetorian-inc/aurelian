@@ -233,17 +233,22 @@ func TestTerraformPlanManagedNode(t *testing.T) {
 	tests := []struct {
 		name, statements, boundary string
 		managed                    bool
+		trust                      string
+		confidence                 float64
 	}{
-		{"agent permissions", allow(agent), "", true},
-		{"administrator", allow(`"*"`), "", true},
-		{"one permission is missing", allow(`"ssm:UpdateInstanceInformation","ssmmessages:Create*"`), "", false},
-		{"one permission is denied", allow(agent) + `,{"Effect":"Deny","Action":"ssmmessages:*","Resource":"*"}`, "", false},
-		{"permissions are conditional", `{"Effect":"Allow","Action":"*","Resource":"*","Condition":{"Bool":{"aws:SecureTransport":"true"}}}`, "", false},
-		{"boundary leaves them out", allow(agent), planReadDoc, false},
+		{"agent permissions", allow(agent), "", true, planEC2Trust, 1},
+		{"role does not trust EC2", allow(agent), "", false, strings.Replace(planEC2Trust, "ec2.", "lambda.", 1), 0},
+		{"trust names every service", allow(agent), "", true, strings.Replace(planEC2Trust, "ec2.amazonaws.com", "*", 1), 1},
+		{"trust is conditional", allow(agent), "", true, strings.Replace(planEC2Trust, `"Effect"`, `"Condition":{"StringEquals":{"aws:SourceAccount":"111111111111"}},"Effect"`, 1), 0.5},
+		{"administrator", allow(`"*"`), "", true, planEC2Trust, 1},
+		{"one permission is missing", allow(`"ssm:UpdateInstanceInformation","ssmmessages:Create*"`), "", false, planEC2Trust, 1},
+		{"one permission is denied", allow(agent) + `,{"Effect":"Deny","Action":"ssmmessages:*","Resource":"*"}`, "", false, planEC2Trust, 1},
+		{"permissions are conditional", `{"Effect":"Allow","Action":"*","Resource":"*","Condition":{"Bool":{"aws:SecureTransport":"true"}}}`, "", false, planEC2Trust, 1},
+		{"boundary leaves them out", allow(agent), planReadDoc, false, planEC2Trust, 1},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			role := planResource{address: "aws_iam_role.node", values: map[string]any{"name": "node", "assume_role_policy": planEC2Trust}}
+			role := planResource{address: "aws_iam_role.node", values: map[string]any{"name": "node", "assume_role_policy": tt.trust}}
 			resources := []planResource{
 				planResource{address: "aws_iam_role_policy.p", values: map[string]any{"name": "p", "role": "node", "policy": `{"Statement":[` + tt.statements + `]}`}},
 				planResource{address: "aws_iam_instance_profile.node", values: map[string]any{"name": "node-profile", "role": "node"}},
@@ -256,8 +261,15 @@ func TestTerraformPlanManagedNode(t *testing.T) {
 			model, err := snapshotFromPlan(t, nil, append(resources, role)...).Assemble()
 			require.NoError(t, err)
 			instance, roleARN := "arn:aws:ec2:us-east-1:111111111111:instance/i-0123456789abcdef0", planAccount+"role/node"
-			require.Contains(t, model.StructuralFacts, StructuralFact{Type: FactInstanceProfile, From: instance, To: roleARN, Confidence: 1})
-			managed := StructuralFact{Type: FactSSMManagedInstance, From: instance, To: roleARN, Confidence: 1}
+			profile := StructuralFact{Type: FactInstanceProfile, From: instance, To: roleARN, Confidence: tt.confidence}
+			if tt.confidence > 0 {
+				require.Contains(t, model.StructuralFacts, profile)
+			} else {
+				for _, fact := range model.StructuralFacts {
+					require.NotEqual(t, FactInstanceProfile, fact.Type)
+				}
+			}
+			managed := StructuralFact{Type: FactSSMManagedInstance, From: instance, To: roleARN, Confidence: tt.confidence}
 			if tt.managed {
 				require.Contains(t, model.StructuralFacts, managed)
 			} else {

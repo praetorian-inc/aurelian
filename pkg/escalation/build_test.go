@@ -38,6 +38,11 @@ func newTestGAAD() *types.AuthorizationAccountDetails {
 			Action:   &types.DynaString{"sts:AssumeRole"},
 			Resource: &types.DynaString{"arn:aws:iam::111111111111:role/Admin"},
 		},
+		{
+			Effect:    "Allow",
+			Principal: &types.Principal{Service: &types.DynaString{"ec2.amazonaws.com"}},
+			Action:    &types.DynaString{"sts:AssumeRole"},
+		},
 	}
 	trustPolicy := types.Policy{Statement: &trustStmt}
 	lambdaTrustStmt := types.PolicyStatementList{{
