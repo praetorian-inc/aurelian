@@ -102,6 +102,21 @@ func serviceTrustFacts(role types.RoleDetail) []StructuralFact {
 	return facts
 }
 
+// serviceTrustConfidence is the confidence that role trusts service: 0 if its
+// trust policy rules that out, and 1 if the trust policy was not collected.
+func serviceTrustConfidence(role types.RoleDetail, service string) float64 {
+	if role.AssumeRolePolicyDocument.Statement == nil {
+		return 1.0
+	}
+	confidence := 0.0
+	for _, fact := range serviceTrustFacts(role) {
+		if fact.To == service || fact.To == "*" {
+			confidence = max(confidence, fact.Confidence)
+		}
+	}
+	return confidence
+}
+
 func principalIncludesService(principal *types.Principal, service string) bool {
 	if principal == nil {
 		return false
@@ -470,14 +485,19 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 				// Resolve instance profile → role(s) via the GAAD index.
 				if roles, found := ipToRoles[profileRef]; found {
 					for _, roleARN := range roles {
+						role, _ := gaad.Roles.Get(roleARN)
+						confidence := serviceTrustConfidence(role, "ec2.amazonaws.com")
+						if confidence == 0 {
+							continue
+						}
 						facts = append(facts, StructuralFact{
 							Type:       FactInstanceProfile,
 							From:       r.ARN,
 							To:         roleARN,
-							Confidence: 1.0,
+							Confidence: confidence,
 						})
-						if role, ok := gaad.Roles.Get(roleARN); ok && canRegisterWithSSM(role, gaad) {
-							facts = append(facts, StructuralFact{Type: FactSSMManagedInstance, From: r.ARN, To: roleARN, Confidence: 1.0})
+						if canRegisterWithSSM(role, gaad) {
+							facts = append(facts, StructuralFact{Type: FactSSMManagedInstance, From: r.ARN, To: roleARN, Confidence: confidence})
 						}
 					}
 				}

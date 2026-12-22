@@ -10,18 +10,15 @@ import (
 )
 
 func TestCollectionSnapshotAssembleUsesProductionAssembly(t *testing.T) {
+	lambdaTrust := types.Policy{Statement: &types.PolicyStatementList{{
+		Effect: "Allow", Action: &types.DynaString{"sts:AssumeRole"},
+		Principal: &types.Principal{Service: &types.DynaString{"lambda.amazonaws.com"}},
+	}}}
 	gaad := types.NewAuthorizationAccountDetails(
 		"111111111111",
 		[]types.UserDetail{{Arn: "arn:aws:iam::111111111111:user/developer", UserName: "developer"}},
 		nil,
-		[]types.RoleDetail{{
-			Arn: "arn:aws:iam::111111111111:role/admin", RoleName: "admin",
-			AssumeRolePolicyDocument: types.Policy{Statement: &types.PolicyStatementList{{
-				Effect:    "Allow",
-				Principal: &types.Principal{Service: &types.DynaString{"lambda.amazonaws.com"}},
-				Action:    &types.DynaString{"sts:AssumeRole"},
-			}}},
-		}},
+		[]types.RoleDetail{{Arn: "arn:aws:iam::111111111111:role/admin", RoleName: "admin", AssumeRolePolicyDocument: lambdaTrust}},
 		nil,
 	)
 	snapshot := CollectionSnapshot{
