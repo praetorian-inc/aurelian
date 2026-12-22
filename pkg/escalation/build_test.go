@@ -620,6 +620,7 @@ func TestCollectStructuralFacts_RuntimeRoleFollowsServiceTrust(t *testing.T) {
 	}{
 		{"AWS::Lambda::Function", "Role", roleARN, "lambda.amazonaws.com", FactLambdaExecutionRole},
 		{"AWS::CodeBuild::Project", "ServiceRole", roleARN, "codebuild.amazonaws.com", FactCodeBuildServiceRole},
+		{"AWS::AppRunner::Service", "InstanceRoleArn", roleARN, "tasks.apprunner.amazonaws.com", "apprunner_service_role"},
 		{"AWS::EC2::Instance", "IamInstanceProfile", profileARN, "ec2.amazonaws.com", FactInstanceProfile},
 		{"AWS::ECS::TaskDefinition", "TaskRoleArn", roleARN, "ecs-tasks.amazonaws.com", FactECSTaskRole},
 	} {

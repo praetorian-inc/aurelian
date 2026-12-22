@@ -449,6 +449,9 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 			if roleARN, ok := extractProperty(r, "TaskRoleArn"); ok {
 				facts = appendRuntimeRoleFact(facts, gaad, FactECSTaskRole, r.ARN, roleARN, "ecs-tasks.amazonaws.com")
 			}
+		case "AWS::AppRunner::Service":
+			roleARN, _ := extractProperty(r, "InstanceRoleArn")
+			facts = appendRuntimeRoleFact(facts, gaad, FactAppRunnerServiceRole, r.ARN, roleARN, "tasks.apprunner.amazonaws.com")
 		case "AWS::Athena::WorkGroup":
 			if roleARN, ok := extractProperty(r, "ExecutionRole"); ok && roleARN != "" {
 				facts = append(facts, StructuralFact{
