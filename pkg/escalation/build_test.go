@@ -1265,3 +1265,32 @@ func TestCollectStructuralFacts_CodeDeployTargets(t *testing.T) {
 		}, CollectStructuralFacts(gaad, resources))
 	}
 }
+
+func TestCollectStructuralFacts_GlueJobTriggers(t *testing.T) {
+	const prefix = "arn:aws:glue:us-east-1:111111111111:"
+	resources := store.NewMap[output.AWSResource]()
+	add := func(name, triggerType, state string, jobs any) {
+		resources.Set(name, output.AWSResource{
+			ResourceType: "AWS::Glue::Trigger",
+			ARN:          prefix + "trigger/" + name,
+			Properties:   map[string]any{"Type": triggerType, "State": state, "JobNames": jobs},
+		})
+	}
+	add("scheduled", "SCHEDULED", "ACTIVATED", []string{"load", "report"})
+	add("replayed", "SCHEDULED", "ACTIVATED", []any{"load"})
+	add("chained", "CONDITIONAL", "ACTIVATED", []string{"report"})
+	add("paused", "SCHEDULED", "DEACTIVATED", []string{"load"})
+	add("manual", "ON_DEMAND", "CREATED", []string{"load"})
+	add("event", "EVENT", "ACTIVATED", []string{"load"})
+
+	fact := func(trigger, job string, confidence float64) StructuralFact {
+		return StructuralFact{Type: "glue_job_trigger", From: prefix + "trigger/" + trigger, To: prefix + "job/" + job, Confidence: confidence}
+	}
+	assert.ElementsMatch(t, []StructuralFact{
+		fact("scheduled", "load", 1.0),
+		fact("scheduled", "report", 1.0),
+		fact("replayed", "load", 1.0),
+		// It fires only if a trigger started the job it watches.
+		fact("chained", "report", 0.5),
+	}, CollectStructuralFacts(types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil), resources))
+}

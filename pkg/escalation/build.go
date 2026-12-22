@@ -432,6 +432,8 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 			for _, instanceARN := range extractStrings(r, "TargetInstances") {
 				facts = append(facts, StructuralFact{Type: FactCodeDeployTarget, From: r.ARN, To: instanceARN, Confidence: 1.0})
 			}
+		case "AWS::Glue::Trigger":
+			facts = appendGlueJobTriggerFacts(facts, r)
 		case "AWS::Lambda::Function":
 			if roleARN, ok := extractProperty(r, "Role"); ok {
 				facts = appendRuntimeRoleFact(facts, gaad, FactLambdaExecutionRole, r.ARN, roleARN, "lambda.amazonaws.com")
@@ -555,6 +557,31 @@ func extractProperty(r output.AWSResource, key string) (string, bool) {
 	}
 	s, ok := v.(string)
 	return s, ok
+}
+
+// appendGlueJobTriggerFacts emits a glue_job_trigger fact for every job that an
+// activated scheduled or conditional trigger starts.
+func appendGlueJobTriggerFacts(facts []StructuralFact, trigger output.AWSResource) []StructuralFact {
+	if state, _ := extractProperty(trigger, "State"); state != "ACTIVATED" {
+		return facts
+	}
+	confidence := 1.0
+	switch triggerType, _ := extractProperty(trigger, "Type"); triggerType {
+	case "SCHEDULED":
+	case "CONDITIONAL":
+		// It fires only if the job it watches was itself started by a trigger.
+		confidence = 0.5
+	default:
+		return facts
+	}
+	arnPrefix, _, ok := strings.Cut(trigger.ARN, ":trigger/")
+	if !ok {
+		return facts
+	}
+	for _, job := range extractStrings(trigger, "JobNames") {
+		facts = append(facts, StructuralFact{Type: FactGlueJobTrigger, From: trigger.ARN, To: arnPrefix + ":job/" + job, Confidence: confidence})
+	}
+	return facts
 }
 
 // extractStrings reads a list property. It is []any after a JSON round trip.

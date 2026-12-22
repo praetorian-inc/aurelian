@@ -48,6 +48,7 @@ type AWSGraphModule struct {
 	codeBuildProjects     store.Map[output.AWSResource]
 	deploymentGroups      store.Map[output.AWSResource]
 	glueJobs              store.Map[output.AWSResource]
+	glueTriggers          store.Map[output.AWSResource]
 	glueDevEndpoints      store.Map[output.AWSResource]
 	appRunnerServices     store.Map[output.AWSResource]
 	ecsTaskDefinitions    store.Map[output.AWSResource]
@@ -140,6 +141,9 @@ func (m *AWSGraphModule) collectInputs() error {
 		m.collectDeploymentGroups(&eg, m.GraphConfig, provider, skipReport)
 	}
 	m.collectGlueJobs(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectGlueTriggers(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectGlueDevEndpoints(&eg, m.GraphConfig, provider, skipReport)
 	m.collectAppRunnerServices(&eg, m.GraphConfig, provider, skipReport)
 	m.collectECSTaskDefinitions(&eg, m.GraphConfig, provider, skipReport)
@@ -209,6 +213,7 @@ func (m *AWSGraphModule) collectInputs() error {
 		m.codeBuildProjects,
 		m.deploymentGroups,
 		m.glueJobs,
+		m.glueTriggers,
 		m.glueDevEndpoints,
 		m.appRunnerServices,
 		m.ecsTaskDefinitions,
@@ -430,6 +435,12 @@ func (m *AWSGraphModule) collectGlueJobs(eg *errgroup.Group, c GraphConfig, prov
 	m.collectResources(eg, c, "Glue jobs", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewGlueJobEnumerator(o, p, s)
 	}, &m.glueJobs)
+}
+
+func (m *AWSGraphModule) collectGlueTriggers(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "Glue triggers", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewGlueTriggerEnumerator(o, p, s)
+	}, &m.glueTriggers)
 }
 
 func (m *AWSGraphModule) collectGlueDevEndpoints(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
