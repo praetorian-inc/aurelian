@@ -2,6 +2,7 @@ package escalation
 
 import (
 	"fmt"
+	"log/slog"
 
 	"github.com/praetorian-inc/aurelian/pkg/aws/iam/orgpolicies"
 	"github.com/praetorian-inc/aurelian/pkg/output"
@@ -37,6 +38,8 @@ func Assemble(in AssembleInput) (*Model, error) {
 	if len(principals) == 0 {
 		return nil, fmt.Errorf("no IAM principals found in GAAD (account: %s); cannot produce a valid model (schema requires at least one principal)", in.GAAD.AccountID)
 	}
+
+	warnUnreadScps(in.GAAD.AccountID, in.OrgPolicies)
 
 	m := &Model{
 		Version:          ModelVersion,
@@ -82,6 +85,19 @@ func Assemble(in AssembleInput) (*Model, error) {
 	}
 
 	return m, nil
+}
+
+// warnUnreadScps names the organization levels of the account whose SCPs were
+// not all read. Paths that those SCPs block may be reported.
+func warnUnreadScps(accountID string, orgPolicies *orgpolicies.OrgPolicies) {
+	if orgPolicies == nil {
+		return
+	}
+	for _, level := range orgPolicies.GetScpLevelsForTarget(accountID) {
+		if len(level.Unread) > 0 {
+			slog.Warn("Not all SCPs of an organization level could be read, so paths that they block may be reported", "account", accountID, "level", level.ID, "unread", level.Unread)
+		}
+	}
 }
 
 // collectAccounts extracts the unique account ID from GAAD.

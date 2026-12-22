@@ -72,8 +72,14 @@ func collectGroupEffectiveStatements(group types.GroupDetail, gaad *types.Author
 	})
 }
 
-// scpStatements extracts SCP statements for the principal's account and returns
-// them as solver-format PolicyStatements. Returns nil if no SCPs apply.
+// scpStatements returns the SCP statements that apply to the principal's
+// account. Each organization level (the account, its organizational units and
+// the root) has its own source, "scp:<ID>", because AWS requires an Allow at
+// every level.
+//
+// A level with unread policies must not rule anything out by a missing Allow, so
+// it only gives its Denies. They have the source "unread_scp:<ID>", because the
+// solver requires an Allow in every "scp:" source.
 func scpStatements(principalArn string, orgPolicies *orgpolicies.OrgPolicies) []PolicyStatement {
 	if orgPolicies == nil {
 		return nil
@@ -82,11 +88,19 @@ func scpStatements(principalArn string, orgPolicies *orgpolicies.OrgPolicies) []
 	if err != nil {
 		return nil
 	}
-	scps := orgPolicies.GetAllScpPoliciesForTarget(parsed.AccountID)
-	if scps == nil || len(*scps) == 0 {
-		return nil
+	var stmts []PolicyStatement
+	for _, level := range orgPolicies.GetScpLevelsForTarget(parsed.AccountID) {
+		if len(level.Unread) == 0 {
+			stmts = append(stmts, flattenStatements(&level.Statements, "scp:"+level.ID)...)
+			continue
+		}
+		for _, stmt := range flattenStatements(&level.Statements, "unread_scp:"+level.ID) {
+			if stmt.Effect == "Deny" {
+				stmts = append(stmts, stmt)
+			}
+		}
 	}
-	return flattenStatements(scps, "scp")
+	return stmts
 }
 
 // indexResourcePolicyGrants scans all resource policies and builds a map of
