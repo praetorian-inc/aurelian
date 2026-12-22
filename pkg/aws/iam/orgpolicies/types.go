@@ -1,6 +1,8 @@
 package orgpolicies
 
 import (
+	"slices"
+
 	"github.com/praetorian-inc/aurelian/pkg/model"
 	"github.com/praetorian-inc/aurelian/pkg/types"
 )
@@ -34,6 +36,11 @@ type PolicyData struct {
 	PolicySummary PolicySummaryRef `json:"policySummary"`
 	PolicyContent types.Policy     `json:"policyContent"`
 	Targets       []PolicyTarget   `json:"targets"`
+
+	// ContentUnread and TargetsUnread mark a policy that AWS lists but whose
+	// content or targets could not be read.
+	ContentUnread bool `json:"contentUnread,omitempty"`
+	TargetsUnread bool `json:"targetsUnread,omitempty"`
 }
 
 type PolicyTarget struct {
@@ -44,7 +51,11 @@ type PolicyTarget struct {
 
 type OrgPolicies struct {
 	model.BaseAurelianModel
-	SCPs []PolicyData `json:"scps"`
+	// ManagementAccountID is the account that SCPs and RCPs never apply to. It is
+	// empty if it could not be read.
+	ManagementAccountID string `json:"managementAccountId,omitempty"`
+
+	SCPs    []PolicyData      `json:"scps"`
 	RCPs    []PolicyData      `json:"rcps"`
 	Targets []OrgPolicyTarget `json:"targets"`
 }
@@ -67,131 +78,142 @@ func (o *OrgPolicies) GetPolicyForTarget(accountID string) *OrgPolicyTarget {
 	return nil
 }
 
+// GetPolicyContent returns the content of a policy, or nil if it is unknown.
 func (o *OrgPolicies) GetPolicyContent(policyArn, policyType string) *types.Policy {
-	switch policyType {
-	case "scps":
-		for _, policy := range o.SCPs {
-			if *policy.PolicySummary.Arn == policyArn {
-				return &policy.PolicyContent
-			}
-		}
-	case "rcps":
-		for _, policy := range o.RCPs {
-			if *policy.PolicySummary.Arn == policyArn {
-				return &policy.PolicyContent
-			}
+	policies := o.policies(policyType)
+	for i := range policies {
+		if *policies[i].PolicySummary.Arn == policyArn && !policies[i].ContentUnread {
+			return &policies[i].PolicyContent
 		}
 	}
 	return nil
 }
 
-func (o *OrgPolicies) GetDirectScpStatementsForTarget(accountID string) *types.PolicyStatementList {
-	orgPolicyTarget := o.GetPolicyForTarget(accountID)
-	if orgPolicyTarget == nil {
+func (o *OrgPolicies) policies(policyType string) []PolicyData {
+	switch policyType {
+	case "scps":
+		return o.SCPs
+	case "rcps":
+		return o.RCPs
+	}
+	return nil
+}
+
+// PolicyLevel holds the statements of the policies attached to one level of the
+// organization: the root, an organizational unit or an account.
+type PolicyLevel struct {
+	ID         string
+	Statements types.PolicyStatementList
+
+	// Unread lists the policies that may be attached here but could not be read.
+	// What they allow is unknown, so a missing Allow at this level means nothing.
+	Unread []string
+}
+
+// limits returns the statements to evaluate a request against. A level with
+// unread policies gets an Allow for everything, so that only its Denies count.
+func (l PolicyLevel) limits() types.PolicyStatementList {
+	if len(l.Unread) == 0 {
+		return l.Statements
+	}
+	return append(slices.Clip(l.Statements), types.PolicyStatement{
+		Effect: "Allow", Action: types.NewDynaString([]string{"*"}), Resource: types.NewDynaString([]string{"*"}),
+	})
+}
+
+// GetScpLevelsForTarget returns the SCP levels that apply to an account: first
+// its own, then those above it from the root down. There are none for an unknown
+// account or the management account.
+func (o *OrgPolicies) GetScpLevelsForTarget(accountID string) []PolicyLevel {
+	return o.levels(accountID, "scps")
+}
+
+func (o *OrgPolicies) levels(accountID, policyType string) []PolicyLevel {
+	target := o.GetPolicyForTarget(accountID)
+	if target == nil || accountID == o.ManagementAccountID {
 		return nil
 	}
+	attached := target.SCPs
+	if policyType == "rcps" {
+		attached = target.RCPs
+	}
+	levels := []PolicyLevel{o.level(accountID, attached.DirectPolicies, policyType)}
+	for _, parent := range attached.ParentPolicies {
+		levels = append(levels, o.level(parent.ID, parent.Policies, policyType))
+	}
+	return levels
+}
 
-	var psl types.PolicyStatementList
-	for _, policy := range orgPolicyTarget.SCPs.DirectPolicies {
-		if content := o.GetPolicyContent(policy, "scps"); content != nil {
+func (o *OrgPolicies) level(id string, policyArns []string, policyType string) PolicyLevel {
+	level := PolicyLevel{ID: id}
+	for _, policy := range o.policies(policyType) {
+		policyArn := *policy.PolicySummary.Arn
+		if policy.TargetsUnread || policy.ContentUnread && slices.Contains(policyArns, policyArn) {
+			level.Unread = append(level.Unread, policyArn)
+		}
+	}
+	for _, policyArn := range policyArns {
+		if content := o.GetPolicyContent(policyArn, policyType); content != nil {
 			for _, stmt := range *content.Statement {
-				stmt.OriginArn = policy
-				psl = append(psl, stmt)
+				stmt.OriginArn = policyArn
+				level.Statements = append(level.Statements, stmt)
 			}
 		}
 	}
+	return level
+}
 
+// joinLevels returns the statements of all levels together, or nil if levels is nil.
+func joinLevels(levels []PolicyLevel) *types.PolicyStatementList {
+	if levels == nil {
+		return nil
+	}
+	var psl types.PolicyStatementList
+	for _, level := range levels {
+		psl = append(psl, level.limits()...)
+	}
 	return &psl
+}
+
+func directLevel(levels []PolicyLevel) *types.PolicyStatementList {
+	return joinLevels(levels[:min(1, len(levels))])
+}
+
+func parentLevels(levels []PolicyLevel) *types.PolicyStatementList {
+	return joinLevels(levels[min(1, len(levels)):])
+}
+
+func parentLevelsByID(levels []PolicyLevel) map[string]*types.PolicyStatementList {
+	if levels == nil {
+		return nil
+	}
+	merged := make(map[string]*types.PolicyStatementList)
+	for _, level := range levels[1:] {
+		if limits := level.limits(); len(limits) > 0 {
+			merged[level.ID] = &limits
+		}
+	}
+	return merged
+}
+
+func (o *OrgPolicies) GetDirectScpStatementsForTarget(accountID string) *types.PolicyStatementList {
+	return directLevel(o.levels(accountID, "scps"))
 }
 
 func (o *OrgPolicies) GetParentScpStatementsForTarget(accountID string) *types.PolicyStatementList {
-	orgPolicyTarget := o.GetPolicyForTarget(accountID)
-	if orgPolicyTarget == nil {
-		return nil
-	}
-
-	var psl types.PolicyStatementList
-	for _, parent := range orgPolicyTarget.SCPs.ParentPolicies {
-		for _, policy := range parent.Policies {
-			if content := o.GetPolicyContent(policy, "scps"); content != nil {
-				for _, stmt := range *content.Statement {
-					stmt.OriginArn = policy
-					psl = append(psl, stmt)
-				}
-			}
-		}
-	}
-
-	return &psl
+	return parentLevels(o.levels(accountID, "scps"))
 }
 
 func (o *OrgPolicies) GetMergedParentScpsForTarget(accountID string) map[string]*types.PolicyStatementList {
-	orgPolicyTarget := o.GetPolicyForTarget(accountID)
-	if orgPolicyTarget == nil {
-		return nil
-	}
-
-	mergedPolicies := make(map[string]*types.PolicyStatementList)
-
-	for _, parent := range orgPolicyTarget.SCPs.ParentPolicies {
-		var psl types.PolicyStatementList
-		for _, policy := range parent.Policies {
-			if content := o.GetPolicyContent(policy, "scps"); content != nil {
-				for _, stmt := range *content.Statement {
-					stmt.OriginArn = policy
-					psl = append(psl, stmt)
-				}
-			}
-		}
-		if len(psl) > 0 {
-			mergedPolicies[parent.ID] = &psl
-		}
-	}
-
-	return mergedPolicies
+	return parentLevelsByID(o.levels(accountID, "scps"))
 }
 
 func (o *OrgPolicies) GetMergedParentRcpsForTarget(accountID string) map[string]*types.PolicyStatementList {
-	orgPolicyTarget := o.GetPolicyForTarget(accountID)
-	if orgPolicyTarget == nil {
-		return nil
-	}
-
-	mergedPolicies := make(map[string]*types.PolicyStatementList)
-
-	for _, parent := range orgPolicyTarget.RCPs.ParentPolicies {
-		var psl types.PolicyStatementList
-		for _, policy := range parent.Policies {
-			if content := o.GetPolicyContent(policy, "rcps"); content != nil {
-				for _, stmt := range *content.Statement {
-					stmt.OriginArn = policy
-					psl = append(psl, stmt)
-				}
-			}
-		}
-		if len(psl) > 0 {
-			mergedPolicies[parent.ID] = &psl
-		}
-	}
-
-	return mergedPolicies
+	return parentLevelsByID(o.levels(accountID, "rcps"))
 }
 
 func (o *OrgPolicies) GetAllScpPoliciesForTarget(accountID string) *types.PolicyStatementList {
-	orgPolicyTarget := o.GetPolicyForTarget(accountID)
-	if orgPolicyTarget == nil {
-		return nil
-	}
-
-	var psl types.PolicyStatementList
-	if direct := o.GetDirectScpStatementsForTarget(accountID); direct != nil {
-		psl = append(psl, *direct...)
-	}
-	if parent := o.GetParentScpStatementsForTarget(accountID); parent != nil {
-		psl = append(psl, *parent...)
-	}
-
-	return &psl
+	return joinLevels(o.levels(accountID, "scps"))
 }
 
 type OrgPolicyTarget struct {
@@ -215,54 +237,15 @@ type ParentPolicy struct {
 }
 
 func (o *OrgPolicies) GetAllRcpPoliciesForTarget(accountID string) *types.PolicyStatementList {
-	orgPolicyTarget := o.GetPolicyForTarget(accountID)
-	if orgPolicyTarget == nil {
-		return nil
-	}
-	var psl types.PolicyStatementList
-	if direct := o.GetDirectRcpStatementsForTarget(accountID); direct != nil {
-		psl = append(psl, *direct...)
-	}
-	if parent := o.GetParentRcpStatementsForTarget(accountID); parent != nil {
-		psl = append(psl, *parent...)
-	}
-	return &psl
+	return joinLevels(o.levels(accountID, "rcps"))
 }
 
 func (o *OrgPolicies) GetDirectRcpStatementsForTarget(accountID string) *types.PolicyStatementList {
-	orgPolicyTarget := o.GetPolicyForTarget(accountID)
-	if orgPolicyTarget == nil {
-		return nil
-	}
-	var psl types.PolicyStatementList
-	for _, policy := range orgPolicyTarget.RCPs.DirectPolicies {
-		if content := o.GetPolicyContent(policy, "rcps"); content != nil {
-			for _, stmt := range *content.Statement {
-				stmt.OriginArn = policy
-				psl = append(psl, stmt)
-			}
-		}
-	}
-	return &psl
+	return directLevel(o.levels(accountID, "rcps"))
 }
 
 func (o *OrgPolicies) GetParentRcpStatementsForTarget(accountID string) *types.PolicyStatementList {
-	orgPolicyTarget := o.GetPolicyForTarget(accountID)
-	if orgPolicyTarget == nil {
-		return nil
-	}
-	var psl types.PolicyStatementList
-	for _, parent := range orgPolicyTarget.RCPs.ParentPolicies {
-		for _, policy := range parent.Policies {
-			if content := o.GetPolicyContent(policy, "rcps"); content != nil {
-				for _, stmt := range *content.Statement {
-					stmt.OriginArn = policy
-					psl = append(psl, stmt)
-				}
-			}
-		}
-	}
-	return &psl
+	return parentLevels(o.levels(accountID, "rcps"))
 }
 
 func (o *OrgPolicies) TargetHasParentAllowed(targetID string) bool {
