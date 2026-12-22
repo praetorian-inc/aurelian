@@ -27,6 +27,10 @@ type AssembleInput struct {
 	// Attacker is the goal.attacker value. Default "*" means all non-admin
 	// principals. A specific ARN pins the solver to one starting principal.
 	Attacker string
+
+	// OIDCProviders are the account's IAM OIDC providers. nil means that they
+	// were not collected.
+	OIDCProviders []types.OIDCProvider
 }
 
 // Assemble builds a complete model-v1 Model from collected data.
@@ -38,11 +42,13 @@ func Assemble(in AssembleInput) (*Model, error) {
 		return nil, fmt.Errorf("no IAM principals found in GAAD (account: %s); cannot produce a valid model (schema requires at least one principal)", in.GAAD.AccountID)
 	}
 
+	outsiders, webIdentityTrust := CollectWebIdentityTrust(in.GAAD, in.OIDCProviders)
+
 	m := &Model{
 		Version:          ModelVersion,
-		Principals:       principals,
+		Principals:       append(principals, outsiders...),
 		Resources:        CollectResources(in.Resources),
-		StructuralFacts:  CollectStructuralFacts(in.GAAD, in.Resources),
+		StructuralFacts:  append(CollectStructuralFacts(in.GAAD, in.Resources), webIdentityTrust...),
 		ResourcePolicies: CollectResourcePolicies(in.Resources),
 		Accounts:         collectAccounts(in.GAAD),
 		Goal: Goal{

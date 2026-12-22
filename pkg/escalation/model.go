@@ -70,6 +70,9 @@ const (
 	PrincipalTypeRole  PrincipalType = "role"
 	PrincipalTypeUser  PrincipalType = "user"
 	PrincipalTypeGroup PrincipalType = "group"
+
+	// PrincipalTypeWebIdentity is the holder of an OIDC token, who has no IAM identity.
+	PrincipalTypeWebIdentity PrincipalType = "web_identity"
 )
 
 // Principal is an IAM principal in the model.
@@ -229,6 +232,7 @@ const (
 	FactBedrockInterpreterRole StructuralFactType = "bedrock_interpreter_role"
 	FactGroupMembership        StructuralFactType = "group_membership"
 	FactPolicyAttachment       StructuralFactType = "policy_attachment"
+	FactWebIdentityTrust       StructuralFactType = "web_identity_trust"
 )
 
 // StructuralFact is a non-permission relationship between entities.
