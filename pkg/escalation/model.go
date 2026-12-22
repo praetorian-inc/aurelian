@@ -52,6 +52,7 @@ type CollectionCoverage struct {
 
 // CollectionError records a failure during data collection.
 type CollectionError struct {
+	Account string `json:"account,omitempty"` // account whose collection failed
 	Source  string `json:"source"`  // data source key (matches collection_coverage keys)
 	Error   string `json:"error"`   // error message
 	Regions []string `json:"regions,omitempty"` // affected regions, if regional

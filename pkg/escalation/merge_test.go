@@ -252,20 +252,20 @@ func TestMergeModels_MergesCollectionErrors(t *testing.T) {
 		{ARN: "arn:aws:iam::111111111111:role/R", Account: "111111111111", Type: PrincipalTypeRole},
 	}, nil, nil)
 	modelA.CollectionErrors = []CollectionError{
-		{Source: "ec2", Error: "AccessDenied"},
+		{Account: "111111111111", Source: "ec2", Error: "AccessDenied"},
 	}
 
 	modelB := accountModel("222222222222", []Principal{
 		{ARN: "arn:aws:iam::222222222222:role/R", Account: "222222222222", Type: PrincipalTypeRole},
 	}, nil, nil)
 	modelB.CollectionErrors = []CollectionError{
-		{Source: "lambda", Error: "Throttled"},
+		{Account: "222222222222", Source: "ec2", Error: "AccessDenied"},
 	}
 
 	merged, err := MergeModels([]*Model{modelA, modelB})
 	require.NoError(t, err)
 
-	assert.Len(t, merged.CollectionErrors, 2)
+	assert.Equal(t, append(modelA.CollectionErrors, modelB.CollectionErrors...), merged.CollectionErrors)
 }
 
 func TestMergeModels_EvaluatedTriplesFormat(t *testing.T) {

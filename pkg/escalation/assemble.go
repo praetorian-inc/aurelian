@@ -83,6 +83,12 @@ func Assemble(in AssembleInput) (*Model, error) {
 		}
 	}
 
+	// All input is from one account. Name it, so that errors stay
+	// distinguishable after MergeModels.
+	for i := range m.CollectionErrors {
+		m.CollectionErrors[i].Account = in.GAAD.AccountID
+	}
+
 	switch in.PermissionFormat {
 	case "evaluated_triples":
 		m.PermissionSource = PermissionSource{

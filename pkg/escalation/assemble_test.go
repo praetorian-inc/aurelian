@@ -194,6 +194,9 @@ func TestAssemble_AppendsSerializedAndLiveCollectionErrors(t *testing.T) {
 	require.Len(t, m.CollectionErrors, 2)
 	assert.Equal(t, "snapshot", m.CollectionErrors[0].Source)
 	assert.Equal(t, "live", m.CollectionErrors[1].Source)
+	for _, collectionError := range m.CollectionErrors {
+		assert.Equal(t, newTestGAAD().AccountID, collectionError.Account, collectionError.Source)
+	}
 }
 
 func TestAssemble_PreservesRootTrust(t *testing.T) {
