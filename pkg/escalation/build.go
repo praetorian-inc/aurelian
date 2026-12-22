@@ -243,15 +243,6 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	var facts []StructuralFact
 	groupsByName := BuildGroupsByName(gaad)
 
-	// CreateLoginProfile needs a user without a console profile. An unknown
-	// state (nil) emits nothing.
-	gaad.Users.Range(func(_ string, u types.UserDetail) bool {
-		if u.HasLoginProfile != nil && !*u.HasLoginProfile {
-			facts = append(facts, StructuralFact{Type: FactUserWithoutLoginProfile, From: u.Arn, To: u.Arn, Confidence: 1.0})
-		}
-		return true
-	})
-
 	// SetDefaultPolicyVersion can activate an administrative version that is
 	// not in force today.
 	gaad.Policies.Range(func(_ string, p types.ManagedPolicyDetail) bool {
