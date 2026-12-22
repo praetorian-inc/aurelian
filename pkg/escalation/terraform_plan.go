@@ -79,12 +79,13 @@ type roleResourceMapping struct {
 	Coverage        func(*CollectionCoverage)
 }
 
-// Glue endpoints and SageMaker notebooks have no coverage flag, so their
-// Coverage functions do nothing.
+// Glue endpoints, Glue jobs and SageMaker notebooks have no coverage flag, so
+// their Coverage functions do nothing.
 var terraformRoleResources = []roleResourceMapping{
 	{"aws_lambda_function", "AWS::Lambda::Function", "function_name", "role", "Role", "function:", func(c *CollectionCoverage) { c.LambdaExecutionRoles = true }},
 	{"aws_codebuild_project", "AWS::CodeBuild::Project", "name", "service_role", "ServiceRole", "project/", func(c *CollectionCoverage) { c.CodeBuildServiceRoles = true }},
 	{"aws_glue_dev_endpoint", "AWS::Glue::DevEndpoint", "name", "role_arn", "RoleArn", "devEndpoint/", func(c *CollectionCoverage) {}},
+	{"aws_glue_job", "AWS::Glue::Job", "name", "role_arn", "Role", "job/", func(c *CollectionCoverage) {}},
 	{"aws_sagemaker_notebook_instance", "AWS::SageMaker::NotebookInstance", "name", "role_arn", "RoleArn", "notebook-instance/", func(c *CollectionCoverage) {}},
 }
 
@@ -228,8 +229,13 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 				continue
 			}
 			properties := map[string]any{mapping.RoleProperty: roleARN}
-			if resource.Type == "aws_sagemaker_notebook_instance" {
+			switch resource.Type {
+			case "aws_sagemaker_notebook_instance":
 				addNotebookLifecycleConfig(snapshot, resource, configured[resource.Address], properties)
+			case "aws_glue_job":
+				if active, known := glueJobHasActiveTrigger(planned, name); known {
+					properties["HasActiveTrigger"] = active
+				}
 			}
 			snapshot.Resources = append(snapshot.Resources, output.AWSResource{ResourceType: mapping.AWSResourceType, ResourceID: name, ARN: resourceARN, AccountRef: opts.AccountID, Region: opts.Region, Properties: properties})
 			mapping.Coverage(snapshot.CollectionCoverage[opts.AccountID])
@@ -255,6 +261,49 @@ func addNotebookLifecycleConfig(snapshot *CollectionSnapshot, resource terraform
 	if _, configured := config.Expressions[field]; configured && !planned {
 		appendTerraformUnknown(snapshot, resource.Address, field, "lifecycle configuration is unknown after plan")
 	}
+}
+
+// glueJobHasActiveTrigger reports whether an activated schedule starts the job.
+// The answer is unknown if a trigger that depends on other jobs starts it, or if
+// a trigger may start it but the plan does not say. A plan leaves out a value
+// that is unknown until apply.
+func glueJobHasActiveTrigger(planned []terraformResource, job string) (active, known bool) {
+	known = true
+	for _, trigger := range planned {
+		if trigger.Type != "aws_glue_trigger" {
+			continue
+		}
+		kind, kindKnown := trigger.Values["type"].(string)
+		enabled, enabledKnown := trigger.Values["enabled"].(bool)
+		// This activates the trigger even if enabled is false.
+		start, startKnown := trigger.Values["start_on_creation"]
+		started := start == true
+		if (enabledKnown && startKnown && !enabled && !started) || kind == "ON_DEMAND" || kind == "EVENT" {
+			continue
+		}
+		starts, startsKnown := glueTriggerStartsJob(trigger, job)
+		if startsKnown && !starts {
+			continue
+		}
+		if startsKnown && kindKnown && kind == "SCHEDULED" && (enabled || started) {
+			return true, true
+		}
+		known = false
+	}
+	return false, known
+}
+
+func glueTriggerStartsJob(trigger terraformResource, job string) (starts, known bool) {
+	actions, known := trigger.Values["actions"].([]any)
+	for _, item := range actions {
+		action, _ := item.(map[string]any)
+		name, planned := action["job_name"]
+		if name == job {
+			return true, true
+		}
+		known = known && planned
+	}
+	return false, known
 }
 
 // terraformInstanceIDTag names the instance ID to assume in a plan, because EC2
