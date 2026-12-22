@@ -76,6 +76,10 @@ func collectGroupEffectiveStatements(group types.GroupDetail, gaad *types.Author
 // account. Each organization level (the account, its organizational units and
 // the root) has its own source, "scp:<ID>", because AWS requires an Allow at
 // every level.
+//
+// A level with unread policies must not rule anything out by a missing Allow, so
+// it only gives its Denies. They have the source "unread_scp:<ID>", because the
+// solver requires an Allow in every "scp:" source.
 func scpStatements(principalArn string, orgPolicies *orgpolicies.OrgPolicies) []PolicyStatement {
 	if orgPolicies == nil {
 		return nil
@@ -84,15 +88,17 @@ func scpStatements(principalArn string, orgPolicies *orgpolicies.OrgPolicies) []
 	if err != nil {
 		return nil
 	}
-	account := parsed.AccountID
-	target := orgPolicies.GetPolicyForTarget(account)
-	if target == nil {
-		return nil
-	}
-	stmts := flattenStatements(orgPolicies.GetDirectScpStatementsForTarget(account), "scp:"+account)
-	parents := orgPolicies.GetMergedParentScpsForTarget(account)
-	for _, level := range target.SCPs.ParentPolicies {
-		stmts = append(stmts, flattenStatements(parents[level.ID], "scp:"+level.ID)...)
+	var stmts []PolicyStatement
+	for _, level := range orgPolicies.GetScpLevelsForTarget(parsed.AccountID) {
+		if len(level.Unread) == 0 {
+			stmts = append(stmts, flattenStatements(&level.Statements, "scp:"+level.ID)...)
+			continue
+		}
+		for _, stmt := range flattenStatements(&level.Statements, "unread_scp:"+level.ID) {
+			if stmt.Effect == "Deny" {
+				stmts = append(stmts, stmt)
+			}
+		}
 	}
 	return stmts
 }
