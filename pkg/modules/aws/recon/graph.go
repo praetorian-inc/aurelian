@@ -465,7 +465,9 @@ func (m *AWSGraphModule) collectLambdaFunctions(eg *errgroup.Group, c GraphConfi
 
 func (m *AWSGraphModule) collectLaunchTemplates(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "EC2 launch templates", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
-		return enumeration.NewEC2LaunchTemplateEnumerator(o, p, s)
+		templates := enumeration.NewEC2LaunchTemplateEnumerator(o, p, s)
+		templates.ListGroups = m.Format == "escalation-solver-v1"
+		return templates
 	}, &m.launchTemplates)
 }
 

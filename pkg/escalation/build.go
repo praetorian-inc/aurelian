@@ -474,6 +474,15 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 			}
 			roleARN, _ := extractProperty(r, "ExecutionRole")
 			facts = appendRuntimeRoleFact(facts, gaad, FactAthenaWorkgroupRole, r.ARN, roleARN, "athena.amazonaws.com")
+		case "AWS::EC2::LaunchTemplate":
+			latest, _ := extractProperty(r, "GroupLatestInstanceProfile")
+			for _, roleARN := range ipToRoles[latest] {
+				facts = appendRuntimeRoleFact(facts, gaad, FactLaunchTemplateLatestRole, r.ARN, roleARN, "ec2.amazonaws.com")
+			}
+			defaultRef, _ := extractProperty(r, "GroupDefaultInstanceProfile")
+			for _, roleARN := range ipToRoles[defaultRef] {
+				facts = appendRuntimeRoleFact(facts, gaad, FactLaunchTemplateDefaultRole, r.ARN, roleARN, "ec2.amazonaws.com")
+			}
 		case "AWS::SageMaker::Space":
 			roleARN, _ := extractProperty(r, "ExecutionRole")
 			if roleARN == "" {
