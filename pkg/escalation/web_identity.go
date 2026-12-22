@@ -2,10 +2,11 @@ package escalation
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
-	"github.com/praetorian-inc/aurelian/pkg/aws/iam"
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
@@ -69,7 +70,7 @@ func CollectWebIdentityTrust(gaad *types.AuthorizationAccountDetails, providers 
 	seen := make(map[string]bool)
 	gaad.Roles.Range(func(_ string, role types.RoleDetail) bool {
 		for _, providerARN := range webIdentityProviders(role) {
-			_, issuerName, _ := strings.Cut(providerARN, ":oidc-provider/")
+			issuerName, _ := oidcIssuer(providerARN)
 			confidence := outsiderTrust(role, providerARN, issuerName, providers)
 			if confidence == trustNever {
 				continue
@@ -98,13 +99,22 @@ func webIdentityProviders(role types.RoleDetail) []string {
 			continue
 		}
 		for _, provider := range *statement.Principal.Federated {
-			if strings.Contains(provider, ":oidc-provider/") && !seen[provider] {
+			if _, ok := oidcIssuer(provider); ok && !seen[provider] {
 				seen[provider] = true
 				providers = append(providers, provider)
 			}
 		}
 	}
 	return providers
+}
+
+// oidcIssuer returns the issuer of an IAM OIDC provider: its URL without the scheme.
+func oidcIssuer(providerARN string) (string, bool) {
+	parsed, err := arn.Parse(providerARN)
+	if err != nil {
+		return "", false
+	}
+	return strings.CutPrefix(parsed.Resource, "oidc-provider/")
 }
 
 // outsiderTrust reports how sure it is that the role lets an outsider with a
@@ -295,9 +305,12 @@ func tenantClaim(key string, issuer tokenIssuer, issuerName string) (tokenIssuer
 	return tokenIssuer{}, false
 }
 
+// anyPattern matches like StringLike, which is case-sensitive, unlike
+// iam.MatchesPattern.
 func anyPattern(patterns []string, value string) bool {
 	for _, pattern := range patterns {
-		if iam.MatchesPattern(pattern, value) {
+		expr := strings.NewReplacer(`\*`, ".*", `\?`, ".").Replace(regexp.QuoteMeta(pattern))
+		if matched, err := regexp.MatchString("^(?:"+expr+")$", value); err == nil && matched {
 			return true
 		}
 	}
