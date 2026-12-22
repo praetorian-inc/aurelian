@@ -574,12 +574,13 @@ func appendGlueJobTriggerFacts(facts []StructuralFact, trigger output.AWSResourc
 	default:
 		return facts
 	}
-	arnPrefix, _, ok := strings.Cut(trigger.ARN, ":trigger/")
-	if !ok {
+	jobARN, err := arn.Parse(trigger.ARN)
+	if err != nil {
 		return facts
 	}
 	for _, job := range extractStrings(trigger, "JobNames") {
-		facts = append(facts, StructuralFact{Type: FactGlueJobTrigger, From: trigger.ARN, To: arnPrefix + ":job/" + job, Confidence: confidence})
+		jobARN.Resource = "job/" + job
+		facts = append(facts, StructuralFact{Type: FactGlueJobTrigger, From: trigger.ARN, To: jobARN.String(), Confidence: confidence})
 	}
 	return facts
 }
