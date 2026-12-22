@@ -223,6 +223,7 @@ const (
 	FactLambdaExecutionRole    StructuralFactType = "lambda_execution_role"
 	FactInstanceProfile        StructuralFactType = "instance_profile"
 	FactTrustRelationship      StructuralFactType = "trust_relationship"
+	FactServiceTrust           StructuralFactType = "service_trust"
 	FactCodeBuildServiceRole   StructuralFactType = "codebuild_service_role"
 	FactECSTaskRole            StructuralFactType = "ecs_task_role"
 	FactAthenaWorkgroupRole    StructuralFactType = "athena_workgroup_role"
