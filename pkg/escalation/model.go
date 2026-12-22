@@ -195,6 +195,8 @@ type PolicyStatement struct {
 	// NotActions excludes the actions that match any of its patterns from Action.
 	NotActions []string    `json:"not_actions,omitempty"`
 	Resource   string      `json:"resource"`
+	// NotResources excludes the resources that match any of its patterns from Resource.
+	NotResources []string  `json:"not_resources,omitempty"`
 	Source     string      `json:"source,omitempty"`
 	Conditions []Condition `json:"conditions,omitempty"`
 }
