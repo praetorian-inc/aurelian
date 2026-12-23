@@ -38,6 +38,7 @@ func TestAssemble_ECSExecNeedsSessionManager(t *testing.T) {
 		boundary string
 		scp      string
 		unread   bool // the attached policy, boundary or SCP exists but was not read
+		noSCPs   bool // the account is in an organization that has no SCPs
 		want     float64
 	}{
 		"agent runs, role allows it": {status: "RUNNING", inline: messages, want: 1},
@@ -71,6 +72,7 @@ func TestAssemble_ECSExecNeedsSessionManager(t *testing.T) {
 		"SCP denies one":    {status: "RUNNING", inline: messages, scp: everyone + "," + denyOne + "}", want: 0},
 		"SCP leaves it out": {status: "RUNNING", inline: messages, scp: `{"Effect":"Allow","Action":"s3:*","Resource":"*"}`, want: 0},
 		"SCP denies region": {status: "RUNNING", inline: messages, scp: everyone + regionDeny("us-east-1"), want: 0},
+		"SCPs turned off":   {status: "RUNNING", inline: messages, noSCPs: true, want: 1},
 		"SCP not read":      {status: "RUNNING", inline: messages, scp: everyone, unread: true, want: 0.5},
 	}
 	for name, tc := range tests {
@@ -107,6 +109,12 @@ func TestAssemble_ECSExecNeedsSessionManager(t *testing.T) {
 						SCPs:    orgpolicies.OrgPolicyTargetPolicies{DirectPolicies: []string{scpARN}},
 					}},
 				}
+			}
+			if tc.noSCPs {
+				org = &orgpolicies.OrgPolicies{Targets: []orgpolicies.OrgPolicyTarget{{
+					Account: &orgpolicies.Account{ID: account},
+					SCPs:    orgpolicies.OrgPolicyTargetPolicies{ParentPolicies: []orgpolicies.ParentPolicy{{ID: "r-root"}}},
+				}}}
 			}
 			resources := store.NewMap[output.AWSResource]()
 			properties := map[string]any{"TaskRoleArn": roleARN}

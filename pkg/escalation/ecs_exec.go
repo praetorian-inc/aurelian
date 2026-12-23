@@ -81,6 +81,9 @@ func execAgentAllowed(in AssembleInput, roleARN, region string) float64 {
 	}
 	if parsed, err := arn.Parse(roleARN); err == nil && in.OrgPolicies != nil {
 		for _, level := range in.OrgPolicies.GetScpLevelsForTarget(parsed.AccountID) {
+			if len(level.Statements) == 0 && len(level.Unread) == 0 {
+				continue // SCPs are off: AWS requires at least one per level if they are on
+			}
 			confidence = min(confidence, agentActionsAllowed(level.Statements, len(level.Unread) > 0, region))
 		}
 	}
