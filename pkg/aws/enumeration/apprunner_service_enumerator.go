@@ -11,6 +11,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // AppRunnerServiceEnumerator enumerates App Runner services using the native App Runner
@@ -111,7 +112,7 @@ func buildAppRunnerServiceResource(service *apprunnertypes.Service, accountID, r
 	// still keys cleanly (DescribeService always returns the ARN).
 	arn := aws.ToString(service.ServiceArn)
 	if arn == "" {
-		arn = fmt.Sprintf("arn:aws:apprunner:%s:%s:service/%s/%s", region, accountID, name, id)
+		arn = fmt.Sprintf("arn:%s:apprunner:%s:%s:service/%s/%s", types.PartitionOfRegion(region), region, accountID, name, id)
 	}
 
 	var instanceRoleArn string

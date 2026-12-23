@@ -11,6 +11,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // EC2InstanceEnumerator enumerates EC2 instances using the native EC2 SDK.
@@ -104,7 +105,7 @@ func buildInstanceResource(instance ec2types.Instance, accountID, region string)
 	return output.AWSResource{
 		ResourceType: "AWS::EC2::Instance",
 		ResourceID:   instanceID,
-		ARN:          fmt.Sprintf("arn:aws:ec2:%s:%s:instance/%s", region, accountID, instanceID),
+		ARN:          fmt.Sprintf("arn:%s:ec2:%s:%s:instance/%s", types.PartitionOfRegion(region), region, accountID, instanceID),
 		AccountRef:   accountID,
 		Region:       region,
 		DisplayName:  instanceID,

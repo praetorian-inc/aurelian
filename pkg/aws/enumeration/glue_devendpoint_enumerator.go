@@ -11,6 +11,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // GlueDevEndpointEnumerator enumerates Glue development endpoints using the native
@@ -89,7 +90,7 @@ func buildGlueDevEndpointResource(endpoint gluetypes.DevEndpoint, accountID, reg
 	name := aws.ToString(endpoint.EndpointName)
 
 	// Glue dev endpoints carry no ARN field; synthesize the standard ARN so the node keys cleanly.
-	arn := fmt.Sprintf("arn:aws:glue:%s:%s:devEndpoint/%s", region, accountID, name)
+	arn := fmt.Sprintf("arn:%s:glue:%s:%s:devEndpoint/%s", types.PartitionOfRegion(region), region, accountID, name)
 
 	return output.AWSResource{
 		ResourceType: "AWS::Glue::DevEndpoint",

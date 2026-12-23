@@ -25,7 +25,7 @@ func TestConvertACLGrantsToStatements_AllUsers(t *testing.T) {
 		},
 	}
 
-	stmts := ConvertACLGrantsToStatements(grants, "my-bucket")
+	stmts := ConvertACLGrantsToStatements(grants, "arn:aws:s3:::my-bucket")
 	require.Len(t, stmts, 1)
 	assert.Equal(t, "Allow", stmts[0].Effect)
 	assert.Contains(t, ([]string)(*stmts[0].Action), "s3:GetObject")
@@ -43,7 +43,7 @@ func TestConvertACLGrantsToStatements_AuthenticatedUsers(t *testing.T) {
 		},
 	}
 
-	stmts := ConvertACLGrantsToStatements(grants, "my-bucket")
+	stmts := ConvertACLGrantsToStatements(grants, "arn:aws:s3:::my-bucket")
 	require.Len(t, stmts, 1)
 	assert.Contains(t, ([]string)(*stmts[0].Action), "s3:PutObject")
 }
@@ -59,7 +59,7 @@ func TestConvertACLGrantsToStatements_PrivateGrant(t *testing.T) {
 		},
 	}
 
-	stmts := ConvertACLGrantsToStatements(grants, "my-bucket")
+	stmts := ConvertACLGrantsToStatements(grants, "arn:aws:s3:::my-bucket")
 	assert.Empty(t, stmts)
 }
 
@@ -74,13 +74,13 @@ func TestConvertACLGrantsToStatements_FullControl(t *testing.T) {
 		},
 	}
 
-	stmts := ConvertACLGrantsToStatements(grants, "my-bucket")
+	stmts := ConvertACLGrantsToStatements(grants, "arn:aws:s3:::my-bucket")
 	require.Len(t, stmts, 1)
 	assert.Contains(t, ([]string)(*stmts[0].Action), "s3:*")
 }
 
 func TestConvertACLGrantsToStatements_Empty(t *testing.T) {
-	stmts := ConvertACLGrantsToStatements(nil, "my-bucket")
+	stmts := ConvertACLGrantsToStatements(nil, "arn:aws:s3:::my-bucket")
 	assert.Empty(t, stmts)
 }
 
@@ -105,7 +105,7 @@ func TestACLPermissionToActions(t *testing.T) {
 }
 
 func TestCreateBlockPublicAccessDenyPolicy(t *testing.T) {
-	policy := createBlockPublicAccessDenyPolicy("my-bucket")
+	policy := createBlockPublicAccessDenyPolicy("arn:aws:s3:::my-bucket")
 	require.NotNil(t, policy)
 	require.NotNil(t, policy.Statement)
 	require.Len(t, *policy.Statement, 1)
@@ -130,7 +130,7 @@ func TestMergeS3Policies_OnlyACL(t *testing.T) {
 			Permission: s3types.PermissionRead,
 		},
 	}
-	aclStmts := ConvertACLGrantsToStatements(grants, "my-bucket")
+	aclStmts := ConvertACLGrantsToStatements(grants, "arn:aws:s3:::my-bucket")
 
 	result := mergeS3Policies(nil, aclStmts, "my-bucket")
 	require.NotNil(t, result)

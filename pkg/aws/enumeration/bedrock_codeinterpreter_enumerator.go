@@ -10,6 +10,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // BedrockCodeInterpreterEnumerator enumerates Bedrock AgentCore code interpreters using
@@ -108,7 +109,7 @@ func buildCodeInterpreterResource(detail *bedrockcc.GetCodeInterpreterOutput, ac
 	// node still keys cleanly.
 	arn := aws.ToString(detail.CodeInterpreterArn)
 	if arn == "" {
-		arn = fmt.Sprintf("arn:aws:bedrock-agentcore:%s:%s:code-interpreter/%s", region, accountID, id)
+		arn = fmt.Sprintf("arn:%s:bedrock-agentcore:%s:%s:code-interpreter/%s", types.PartitionOfRegion(region), region, accountID, id)
 	}
 
 	return output.AWSResource{

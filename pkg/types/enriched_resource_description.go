@@ -20,7 +20,7 @@ type EnrichedResourceDescription struct {
 
 func (e *EnrichedResourceDescription) ToArn() arn.ARN {
 	a := arn.ARN{
-		Partition: "aws",
+		Partition: PartitionOfRegion(e.Region),
 		Service:   e.Service(),
 		Region:    e.Region,
 		AccountID: e.AccountId,
@@ -51,6 +51,7 @@ func NewEnrichedResourceDescription(identifier, typeName, region, accountId stri
 // and account. It encodes AWS-specific conventions (e.g., S3 buckets are regionless,
 // SQS identifiers are URLs, service entries get wildcard ARNs).
 func BuildResourceARN(identifier, typeName, region, accountId string) arn.ARN {
+	partition := PartitionOfRegion(region)
 	switch typeName {
 	case "AWS::SQS::Queue":
 		// first, check if SQS URL
@@ -60,7 +61,7 @@ func BuildResourceARN(identifier, typeName, region, accountId string) arn.ARN {
 		}
 
 		return arn.ARN{
-			Partition: "aws",
+			Partition: partition,
 			Service:   "sqs",
 			Region:    region,
 			AccountID: accountId,
@@ -68,7 +69,7 @@ func BuildResourceARN(identifier, typeName, region, accountId string) arn.ARN {
 		}
 	case "AWS::EC2::Instance":
 		return arn.ARN{
-			Partition: "aws",
+			Partition: partition,
 			Service:   "ec2",
 			Region:    region,
 			AccountID: accountId,
@@ -76,7 +77,7 @@ func BuildResourceARN(identifier, typeName, region, accountId string) arn.ARN {
 		}
 	case "AWS::S3::Bucket":
 		return arn.ARN{
-			Partition: "aws",
+			Partition: partition,
 			Service:   "s3",
 			Region:    "",
 			AccountID: "",
@@ -88,7 +89,7 @@ func BuildResourceARN(identifier, typeName, region, accountId string) arn.ARN {
 			return parsed
 		}
 		return arn.ARN{
-			Partition: "aws",
+			Partition: partition,
 			Service:   "lambda",
 			Region:    region,
 			AccountID: accountId,
@@ -96,7 +97,7 @@ func BuildResourceARN(identifier, typeName, region, accountId string) arn.ARN {
 		}
 	case "AWS::Service":
 		return arn.ARN{
-			Partition: "aws",
+			Partition: partition,
 			Service:   strings.Split(identifier, ".")[0],
 			Region:    "*",
 			AccountID: "*",
@@ -107,30 +108,30 @@ func BuildResourceARN(identifier, typeName, region, accountId string) arn.ARN {
 	// finding's ImpactedResourceID is well-formed; each grammar is validated
 	// against the live resource's real ARN in the package test.
 	case "AWS::EKS::Cluster":
-		return cloudControlARN(identifier, "eks", region, accountId, "cluster/")
+		return cloudControlARN(identifier, partition, "eks", region, accountId, "cluster/")
 	case "AWS::Transfer::Server":
-		return cloudControlARN(identifier, "transfer", region, accountId, "server/")
+		return cloudControlARN(identifier, partition, "transfer", region, accountId, "server/")
 	case "AWS::CloudFront::Distribution":
 		// CloudFront is a global service: ARNs carry no region.
-		return cloudControlARN(identifier, "cloudfront", "", accountId, "distribution/")
+		return cloudControlARN(identifier, partition, "cloudfront", "", accountId, "distribution/")
 	case "AWS::AppSync::GraphQLApi":
-		return cloudControlARN(identifier, "appsync", region, accountId, "apis/")
+		return cloudControlARN(identifier, partition, "appsync", region, accountId, "apis/")
 	case "AWS::ApiGateway::RestApi":
 		// API Gateway ARNs are path-style and carry no account ID.
-		return cloudControlARN(identifier, "apigateway", region, "", "/restapis/")
+		return cloudControlARN(identifier, partition, "apigateway", region, "", "/restapis/")
 	case "AWS::ApiGatewayV2::Api":
-		return cloudControlARN(identifier, "apigateway", region, "", "/apis/")
+		return cloudControlARN(identifier, partition, "apigateway", region, "", "/apis/")
 	case "AWS::Cognito::UserPool":
-		return cloudControlARN(identifier, "cognito-idp", region, accountId, "userpool/")
+		return cloudControlARN(identifier, partition, "cognito-idp", region, accountId, "userpool/")
 	case "AWS::RDS::DBInstance":
-		return cloudControlARN(identifier, "rds", region, accountId, "db:")
+		return cloudControlARN(identifier, partition, "rds", region, accountId, "db:")
 	default:
 		parsed, err := arn.Parse(identifier)
 		if err == nil {
 			return parsed
 		}
 		return arn.ARN{
-			Partition: "aws",
+			Partition: partition,
 			Service:   extractServiceFromTypeName(typeName),
 			Region:    region,
 			AccountID: accountId,
@@ -142,12 +143,12 @@ func BuildResourceARN(identifier, typeName, region, accountId string) arn.ARN {
 // cloudControlARN builds an ARN for a CloudControl resource whose identifier is a
 // bare name/ID. If the identifier is already a valid ARN it is returned as-is, so
 // callers that pass an ARN (e.g. the by-ARN enumeration path) are not double-qualified.
-func cloudControlARN(identifier, service, region, accountID, resourcePrefix string) arn.ARN {
+func cloudControlARN(identifier, partition, service, region, accountID, resourcePrefix string) arn.ARN {
 	if parsed, err := arn.Parse(identifier); err == nil {
 		return parsed
 	}
 	return arn.ARN{
-		Partition: "aws",
+		Partition: partition,
 		Service:   service,
 		Region:    region,
 		AccountID: accountID,
@@ -274,7 +275,7 @@ func SQSUrlToArn(sqsUrl string) (arn.ARN, error) {
 	queueName := pathParts[2]
 
 	a := arn.ARN{
-		Partition: "aws",
+		Partition: PartitionOfRegion(region),
 		Service:   "sqs",
 		Region:    region,
 		AccountID: accountId,

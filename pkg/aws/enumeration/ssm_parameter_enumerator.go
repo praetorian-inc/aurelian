@@ -13,6 +13,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // SSMParameterEnumerator enumerates SSM Parameter Store parameters, filtering to
@@ -107,7 +108,7 @@ func (e *SSMParameterEnumerator) EnumerateByARN(arn string, out *pipeline.P[outp
 		out.Send(output.AWSResource{
 			ResourceType: "AWS::SSM::Parameter",
 			ResourceID:   name,
-			ARN:          fmt.Sprintf("arn:aws:ssm:%s:%s:parameter/%s", parsed.Region, parsed.AccountID, strings.TrimPrefix(name, "/")),
+			ARN:          fmt.Sprintf("arn:%s:ssm:%s:%s:parameter/%s", types.PartitionOfRegion(parsed.Region), parsed.Region, parsed.AccountID, strings.TrimPrefix(name, "/")),
 			AccountRef:   parsed.AccountID,
 			Region:       parsed.Region,
 			DisplayName:  name,
@@ -154,7 +155,7 @@ func (e *SSMParameterEnumerator) listParametersInRegion(region, accountID string
 			out.Send(output.AWSResource{
 				ResourceType: "AWS::SSM::Parameter",
 				ResourceID:   name,
-				ARN:          fmt.Sprintf("arn:aws:ssm:%s:%s:parameter/%s", region, accountID, strings.TrimPrefix(name, "/")),
+				ARN:          fmt.Sprintf("arn:%s:ssm:%s:%s:parameter/%s", types.PartitionOfRegion(region), region, accountID, strings.TrimPrefix(name, "/")),
 				AccountRef:   accountID,
 				Region:       region,
 				DisplayName:  name,

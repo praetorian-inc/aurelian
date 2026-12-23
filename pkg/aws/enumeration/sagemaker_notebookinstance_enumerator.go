@@ -10,6 +10,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // SageMakerNotebookInstanceEnumerator enumerates SageMaker notebook instances using the
@@ -106,7 +107,7 @@ func buildSageMakerNotebookInstanceResource(detail *sagemaker.DescribeNotebookIn
 	// node still keys cleanly (DescribeNotebookInstance always returns the ARN).
 	arn := aws.ToString(detail.NotebookInstanceArn)
 	if arn == "" {
-		arn = fmt.Sprintf("arn:aws:sagemaker:%s:%s:notebook-instance/%s", region, accountID, name)
+		arn = fmt.Sprintf("arn:%s:sagemaker:%s:%s:notebook-instance/%s", types.PartitionOfRegion(region), region, accountID, name)
 	}
 
 	return output.AWSResource{
