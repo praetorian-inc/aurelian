@@ -19,7 +19,7 @@ var (
 // resource by its address. Terraform configures a resource with count or
 // for_each once, but plans each instance under its own address. References of an
 // instance stay within its instance of the module.
-func configurationOfPlannedResources(root terraformConfigModule, planned []terraformResource) map[string]terraformConfigResource {
+func configurationOfPlannedResources(root terraformConfigModule, planned []terraformResource, providerRegions map[string]string) map[string]terraformConfigResource {
 	configured := flattenTerraformConfigResources(root, "")
 	unknown := unknownTerraformVariables(root, "", nil, func(_ string, expression, forEach terraformExpression, unknown map[string]bool) bool {
 		return knownAtPlan(expression, forEach, unknown)
@@ -33,8 +33,11 @@ func configurationOfPlannedResources(root terraformConfigModule, planned []terra
 			module := terraformIndexes.ReplaceAllString(config.ModulePath, "")
 			config.UnknownVariables = unknown[module]
 			region, isConfigured := config.Expressions["region"]
-			_, isPlanned := resource.Values["region"]
-			config.UnknownRegion = isConfigured && (!isPlanned || !values.knownRegion(module, region, config.ForEach, unknownRegions[module]))
+			plannedRegion, isPlanned := resource.Values["region"]
+			providerRegion := providerRegions[config.ProviderKey]
+			// The provider plans its own region for an unknown one, so another is known.
+			config.UnknownRegion = isConfigured && (!isPlanned || (providerRegion == "" || plannedRegion == providerRegion) &&
+				!values.knownRegion(module, region, config.ForEach, unknownRegions[module]))
 			result[resource.Address] = config
 		}
 	}
@@ -78,6 +81,9 @@ func allKnown(expression, forEach terraformExpression, unknownVariables map[stri
 				return false
 			}
 		case "each":
+			if name == "key" {
+				continue // a plan is only possible with known keys
+			}
 			if !allKnown(forEach, terraformExpression{}, unknownVariables, isKnown) {
 				return false
 			}

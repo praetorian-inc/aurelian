@@ -1,6 +1,7 @@
 package escalation
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 )
@@ -17,6 +18,29 @@ func (o TerraformPlanOptions) inRegionOf(snapshot *CollectionSnapshot, resource 
 		o.Region = region
 	}
 	return o, true
+}
+
+// providerRegions returns the region of each provider configuration by its key, if
+// the plan shows it.
+func (p terraformPlan) providerRegions() map[string]string {
+	result := make(map[string]string)
+	for key, provider := range p.Configuration.ProviderConfig {
+		var region struct {
+			Value      string   `json:"constant_value"`
+			References []string `json:"references"`
+		}
+		if json.Unmarshal(provider.Expressions["region"], &region) != nil {
+			continue
+		}
+		// Only a provider of the root module can use the inputs of the plan.
+		if len(region.References) == 1 && !strings.HasPrefix(key, "module.") {
+			if name, isVariable := strings.CutPrefix(region.References[0], "var."); isVariable {
+				region.Value, _ = p.Variables[name].Value.(string)
+			}
+		}
+		result[key] = region.Value
+	}
+	return result
 }
 
 // plannedValues are the planned values of the instances of each resource, by

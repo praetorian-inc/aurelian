@@ -28,6 +28,7 @@ func TestTerraformPlanResourceRegion(t *testing.T) {
 		forEach    string
 		source     string // planned resource of the root module
 		call       string // region that the module gets, if the resources are in one
+		provider   string // configured region of the provider, a constant if empty
 		want       string // empty if unknown
 	}{
 		"older provider":            {want: "us-east-1"},
@@ -46,13 +47,22 @@ func TestTerraformPlanResourceRegion(t *testing.T) {
 		"module":                    {region: own, expression: `"references":["var.region"]`, call: `"constant_value":"eu-west-1"`, want: "eu-west-1"},
 		"module, region of a VPC":   {region: own, expression: `"references":["var.region"]`, call: `"references":["aws_vpc.v.region","aws_vpc.v"]`, source: vpc, want: "eu-west-1"},
 
-		"unknown":                {region: provider, expression: `"references":["terraform_data.r.output","terraform_data.r"]`, source: source},
-		"unknown, left out":      {expression: `"references":["local.region"]`},
-		"unknown by key":         {region: provider, expression: `"references":["terraform_data.r","each.key"]`, source: sources},
-		"unknown by literal key": {region: provider, expression: `"references":["terraform_data.r[\"a\"].output","terraform_data.r[\"a\"]","terraform_data.r"]`, source: sources},
-		"unknown each.value":     {region: provider, expression: `"references":["each.value.output","each.value"]`, forEach: `"references":["terraform_data.r"]`, source: sources},
-		"unknown data source":    {region: provider, expression: `"references":["data.aws_region.d.region","data.aws_region.d"]`, source: data},
-		"module, unknown":        {region: provider, expression: `"references":["var.region"]`, call: `"references":["terraform_data.r.output","terraform_data.r"]`, source: source},
+		// The value of the key is known, even if the resource is new.
+		"key of a new resource": {region: provider, expression: `"references":["each.key"]`, forEach: `"references":["terraform_data.r"]`, source: sources, want: "us-east-1"},
+		// The provider plans its own region for an unknown one, so another region is known.
+		"known part of an object":           {region: own, expression: `"references":["each.value.region","each.value"]`, forEach: `"references":["terraform_data.r.output","terraform_data.r"]`, source: source, want: "eu-west-1"},
+		"known part of a module variable":   {region: own, expression: `"references":["var.region.name","var.region"]`, call: `"references":["terraform_data.r.output","terraform_data.r"]`, source: source, want: "eu-west-1"},
+		"region of the provider in the CLI": {region: own, expression: `"references":["terraform_data.r.output","terraform_data.r"]`, source: source, provider: `"references":["var.default"]`, want: "eu-west-1"},
+
+		"unknown, provider from the CLI":         {region: provider, expression: `"references":["terraform_data.r.output","terraform_data.r"]`, source: source, provider: `"references":["var.default"]`},
+		"unknown, region of the provider hidden": {region: own, expression: `"references":["terraform_data.r.output","terraform_data.r"]`, source: source, provider: `"references":["local.default"]`},
+		"unknown":                                {region: provider, expression: `"references":["terraform_data.r.output","terraform_data.r"]`, source: source},
+		"unknown, left out":                      {expression: `"references":["local.region"]`},
+		"unknown by key":                         {region: provider, expression: `"references":["terraform_data.r","each.key"]`, source: sources},
+		"unknown by literal key":                 {region: provider, expression: `"references":["terraform_data.r[\"a\"].output","terraform_data.r[\"a\"]","terraform_data.r"]`, source: sources},
+		"unknown each.value":                     {region: provider, expression: `"references":["each.value.output","each.value"]`, forEach: `"references":["terraform_data.r"]`, source: sources},
+		"unknown data source":                    {region: provider, expression: `"references":["data.aws_region.d.region","data.aws_region.d"]`, source: data},
+		"module, unknown":                        {region: provider, expression: `"references":["var.region"]`, call: `"references":["terraform_data.r.output","terraform_data.r"]`, source: source},
 	} {
 		t.Run(name, func(t *testing.T) {
 			expressions := ""
@@ -66,18 +76,21 @@ func TestTerraformPlanResourceRegion(t *testing.T) {
 			if tc.call != "" {
 				prefix = "module.m."
 			}
+			if tc.provider == "" {
+				tc.provider = `"constant_value":"us-east-1"`
+			}
 			resources := fmt.Sprintf(`{"resources":[
 				{"address":"%[1]saws_instance.i","type":"aws_instance","values":{%[2]s"tags":{"aurelian:simulated-instance-id":"i-1"}}},
 				{"address":"%[1]saws_glue_dev_endpoint.e","type":"aws_glue_dev_endpoint","values":{%[2]s"name":"e","role_arn":"arn:aws:iam::111111111111:role/r"}}]}`, prefix, tc.region)
 			configured := fmt.Sprintf(`{"resources":[
-				{"address":"aws_instance.i","type":"aws_instance","expressions":{%[1]s},"for_each_expression":{%[2]s}},
-				{"address":"aws_glue_dev_endpoint.e","type":"aws_glue_dev_endpoint","expressions":{%[1]s},"for_each_expression":{%[2]s}}]}`, expressions, tc.forEach)
+				{"address":"aws_instance.i","type":"aws_instance","provider_config_key":"aws","expressions":{%[1]s},"for_each_expression":{%[2]s}},
+				{"address":"aws_glue_dev_endpoint.e","type":"aws_glue_dev_endpoint","provider_config_key":"aws","expressions":{%[1]s},"for_each_expression":{%[2]s}}]}`, expressions, tc.forEach)
 			if tc.call != "" {
 				configured = `{"module_calls":{"m":{"expressions":{"region":{` + tc.call + `}},"module":` + configured + `}}}`
 			}
 			snapshot, err := CollectionSnapshotFromTerraformPlan(fmt.Appendf(nil,
-				`{"format_version":"1.2","planned_values":{"root_module":{"resources":[
-					{"address":"aws_iam_user.u","type":"aws_iam_user","values":{"name":"u"}}%s],"child_modules":[%s]}},"configuration":{"root_module":%s}}`, tc.source, resources, configured),
+				`{"format_version":"1.2","variables":{"default":{"value":"us-east-1"}},"planned_values":{"root_module":{"resources":[
+					{"address":"aws_iam_user.u","type":"aws_iam_user","values":{"name":"u"}}%s],"child_modules":[%s]}},"configuration":{"provider_config":{"aws":{"expressions":{"region":{%s}}}},"root_module":%s}}`, tc.source, resources, tc.provider, configured),
 				TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"})
 			require.NoError(t, err)
 

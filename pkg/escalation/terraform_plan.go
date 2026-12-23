@@ -19,7 +19,8 @@ type TerraformPlanOptions struct {
 }
 
 type terraformPlan struct {
-	FormatVersion string `json:"format_version"`
+	FormatVersion string                       `json:"format_version"`
+	Variables     map[string]terraformVariable `json:"variables"`
 	PlannedValues struct {
 		RootModule terraformModule `json:"root_module"`
 		Outputs    map[string]struct {
@@ -27,8 +28,17 @@ type terraformPlan struct {
 		} `json:"outputs"`
 	} `json:"planned_values"`
 	Configuration struct {
-		RootModule terraformConfigModule `json:"root_module"`
+		RootModule     terraformConfigModule              `json:"root_module"`
+		ProviderConfig map[string]terraformConfigProvider `json:"provider_config"`
 	} `json:"configuration"`
+}
+
+type terraformVariable struct {
+	Value any `json:"value"`
+}
+
+type terraformConfigProvider struct {
+	Expressions map[string]json.RawMessage `json:"expressions"`
 }
 
 type terraformModule struct {
@@ -59,6 +69,7 @@ type terraformConfigResource struct {
 	// UnknownVariables are the variables of the module that depend on a resource.
 	UnknownVariables map[string]bool `json:"-"`
 	UnknownRegion    bool            `json:"-"`
+	ProviderKey      string          `json:"provider_config_key"`
 }
 
 type terraformExpression struct {
@@ -114,7 +125,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	}
 
 	planned := flattenTerraformResources(plan.PlannedValues.RootModule)
-	configured := configurationOfPlannedResources(plan.Configuration.RootModule, planned)
+	configured := configurationOfPlannedResources(plan.Configuration.RootModule, planned, plan.providerRegions())
 	gaad := types.NewAuthorizationAccountDetails(opts.AccountID, nil, nil, nil, nil)
 	snapshot := &CollectionSnapshot{
 		Version:  CollectionSnapshotVersion,
