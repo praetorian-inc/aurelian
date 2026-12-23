@@ -444,8 +444,9 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	resources.Range(func(_ string, r output.AWSResource) bool {
 		switch r.ResourceType {
 		case "AWS::CodeDeploy::DeploymentGroup":
+			confidence := codeDeployTargetConfidence(r)
 			for _, instanceARN := range extractStrings(r, "TargetInstances") {
-				facts = append(facts, StructuralFact{Type: FactCodeDeployTarget, From: r.ARN, To: instanceARN, Confidence: 1.0})
+				facts = append(facts, StructuralFact{Type: FactCodeDeployTarget, From: r.ARN, To: instanceARN, Confidence: confidence})
 			}
 		case "AWS::Lambda::Function":
 			if roleARN, ok := extractProperty(r, "Role"); ok {
