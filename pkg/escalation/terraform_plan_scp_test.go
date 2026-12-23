@@ -24,44 +24,62 @@ func TestTerraformPlanReadsServiceControlPolicies(t *testing.T) {
 	}
 	byPolicy := reference("policy_id", "aws_organizations_policy.p.id", "aws_organizations_policy.p")
 	planned := policy("aws_organizations_policy.p", deny+","+scp)
+	memberAccount := `{"address":"aws_organizations_account.m","type":"aws_organizations_account","values":{"id":"` + account + `"}}`
+	organization := func(values string) string {
+		return `{"address":"aws_organizations_organization.o","type":"aws_organizations_organization","values":{` + values + `}}`
+	}
+	managedBy := func(id string) string { return organization(`"master_account_id":"` + id + `"`) }
 
 	for name, tc := range map[string]struct {
 		resources   []string
+		prior       string // a data source that Terraform read before the plan
 		expressions string
 		levels      []string // ID, then "deny" if the Deny counts and "unread" if a policy is unknown
 	}{
-		"no organization":                     {nil, "", nil},
-		"not attached":                        {[]string{planned}, "", nil},
-		"on the account":                      {[]string{planned, to(account)}, byPolicy, []string{account + " deny"}},
-		"on the root":                         {[]string{planned, to(root)}, byPolicy, []string{account, root + " deny"}},
-		"on another account":                  {[]string{planned, to("222222222222")}, byPolicy, nil},
-		"on a unit that may hold the account": {[]string{planned, to("ou-ab12-11111111")}, byPolicy, []string{account + " unread"}},
+		"no organization": {nil, "", "", nil},
+		"not attached":    {[]string{planned}, "", "", nil},
+		"on the account":  {[]string{planned, to(account)}, "", byPolicy, []string{account + " deny"}},
+		"on the root, account may be the management account": {[]string{planned, to(root)}, "", byPolicy, []string{account + " unread"}},
+		"on the root, account of the organization":           {[]string{planned, to(root), memberAccount}, "", byPolicy, []string{account, root + " deny"}},
+		"on the root, other management account":              {[]string{planned, to(root)}, managedBy("222222222222"), byPolicy, []string{account, root + " deny"}},
+		"on the root, other management account in the plan":  {[]string{planned, to(root), managedBy("222222222222")}, "", byPolicy, []string{account, root + " deny"}},
+		"on the root, organization without a known manager":  {[]string{planned, to(root)}, organization(""), byPolicy, []string{account + " unread"}},
+		"on the root, another account of the organization": {
+			[]string{planned, to(root), strings.Replace(memberAccount, account, "333333333333", 1)}, "", byPolicy, []string{account + " unread"},
+		},
+		"on the root, management account":    {[]string{planned, to(root)}, managedBy(account), byPolicy, nil},
+		"on the account, management account": {[]string{planned, to(account)}, managedBy(account), byPolicy, nil},
+		"on the root and the account": {
+			[]string{planned, to(root), strings.Replace(to(account), ".a", ".b", 1)}, "", byPolicy + `}},{"address":"aws_organizations_policy_attachment.b","expressions":{` + byPolicy,
+			[]string{account + " deny unread"},
+		},
+		"on another account":                  {[]string{planned, to("222222222222")}, "", byPolicy, nil},
+		"on a unit that may hold the account": {[]string{planned, to("ou-ab12-11111111")}, "", byPolicy, []string{account + " unread"}},
 		"on a planned unit": {
-			[]string{planned, attachment("")},
+			[]string{planned, attachment("")}, "",
 			byPolicy + "," + reference("target_id", "aws_organizations_organizational_unit.u.id", "aws_organizations_organizational_unit.u"),
 			[]string{account + " unread"},
 		},
-		"unknown content": {[]string{policy("aws_organizations_policy.p", scp), to(account)}, byPolicy, []string{account + " unread"}},
-		"unknown type":    {[]string{policy("aws_organizations_policy.p", deny), to(account)}, byPolicy, []string{account + " unread"}},
+		"unknown content": {[]string{policy("aws_organizations_policy.p", scp), to(account)}, "", byPolicy, []string{account + " unread"}},
+		"unknown type":    {[]string{policy("aws_organizations_policy.p", deny), to(account)}, "", byPolicy, []string{account + " unread"}},
 		"another type": {
-			[]string{policy("aws_organizations_policy.p", deny+`,"type":"TAG_POLICY"`), to(account)}, byPolicy, nil,
+			[]string{policy("aws_organizations_policy.p", deny+`,"type":"TAG_POLICY"`), to(account)}, "", byPolicy, nil,
 		},
-		"a policy outside the plan": {[]string{attachment(`"policy_id":"p-12345678","target_id":"` + account + `"`)}, "", []string{account + " unread"}},
-		"an unknown policy":         {[]string{to(account)}, reference("policy_id", "var.policy"), []string{account + " unread"}},
-		"the default policy":        {[]string{attachment(`"policy_id":"p-FullAWSAccess","target_id":"` + account + `"`)}, "", []string{account}},
+		"a policy outside the plan": {[]string{attachment(`"policy_id":"p-12345678","target_id":"` + account + `"`)}, "", "", []string{account + " unread"}},
+		"an unknown policy":         {[]string{to(account)}, "", reference("policy_id", "var.policy"), []string{account + " unread"}},
+		"the default policy":        {[]string{attachment(`"policy_id":"p-FullAWSAccess","target_id":"` + account + `"`)}, "", "", []string{account}},
 		"one of several instances": {
-			[]string{policy(`aws_organizations_policy.p["x"]`, deny+","+scp), to(account)},
+			[]string{policy(`aws_organizations_policy.p["x"]`, deny+","+scp), to(account)}, "",
 			reference("policy_id", `aws_organizations_policy.p[\"x\"].id`, `aws_organizations_policy.p[\"x\"]`, "aws_organizations_policy.p"),
 			[]string{account + " deny"},
 		},
-		"in the management account": {
-			[]string{planned, to(account), `{"address":"aws_organizations_organization.o","type":"aws_organizations_organization","values":{}}`}, byPolicy, nil,
-		},
+		"in the management account": {[]string{planned, to(account), organization("")}, "", byPolicy, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			plan := []byte(`{
   "format_version": "1.2",
   "planned_values": {"root_module": {"resources": [` + strings.Join(tc.resources, ",") + `]}},
+  "prior_state": {"values": {"root_module": {"resources": [` + tc.prior + `]}}},
   "configuration": {"root_module": {"resources": [
     {"address":"aws_organizations_policy_attachment.a","expressions":{` + tc.expressions + `}}
   ]}}
@@ -100,4 +118,23 @@ func TestTerraformPlanRejectsAMalformedServiceControlPolicy(t *testing.T) {
   ]}}
 }`), TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"})
 	require.ErrorContains(t, err, "aws_organizations_policy.p")
+}
+
+func TestTerraformPlanOrdersRootsWithServiceControlPolicies(t *testing.T) {
+	var attachments []string
+	for i, root := range []string{"r-cccc", "r-aaaa", "r-dddd", "r-bbbb"} {
+		attachments = append(attachments, fmt.Sprintf(
+			`{"address":"aws_organizations_policy_attachment.a[%d]","type":"aws_organizations_policy_attachment","values":{"policy_id":"p-1","target_id":%q}}`, i, root))
+	}
+	snapshot, err := CollectionSnapshotFromTerraformPlan([]byte(`{
+  "format_version": "1.2",
+  "planned_values": {"root_module": {"resources": [
+    {"address":"aws_organizations_account.m","type":"aws_organizations_account","values":{"id":"111111111111"}},`+strings.Join(attachments, ",")+`]}}
+}`), TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"})
+	require.NoError(t, err)
+	var roots []string
+	for _, parent := range snapshot.OrgPolicies.Targets[0].SCPs.ParentPolicies {
+		roots = append(roots, parent.ID)
+	}
+	require.Equal(t, []string{"r-aaaa", "r-bbbb", "r-cccc", "r-dddd"}, roots)
 }

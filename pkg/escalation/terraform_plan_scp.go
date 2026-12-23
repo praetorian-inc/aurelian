@@ -3,6 +3,7 @@ package escalation
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -12,24 +13,27 @@ import (
 // terraformOrgPolicies returns the SCPs that the plan attaches to the account or
 // to the root above it, or nil if there are none. A plan does not show in which
 // organizational unit the account is, so an SCP on a unit has unread targets.
-func terraformOrgPolicies(planned []terraformResource, configured map[string]terraformConfigResource, accountID string) (*orgpolicies.OrgPolicies, error) {
+// So has one on the root, unless the plan shows that the account is a member:
+// such a plan usually runs in the management account, which SCPs never limit.
+func terraformOrgPolicies(planned, prior []terraformResource, configured map[string]terraformConfigResource, accountID string) (*orgpolicies.OrgPolicies, error) {
+	member, management := terraformOrgRole(planned, prior, accountID)
+	if management {
+		return nil, nil
+	}
 	// AWS attaches this policy to every target. A plan does not show that.
 	fullAccess := orgpolicies.NewDefaultOrgPolicies().SCPs[0]
 	policies := map[string]*orgpolicies.PolicyData{*fullAccess.PolicySummary.Id: &fullAccess} // by ID or address
 	addresses := make(map[string]string)
 	for _, resource := range planned {
-		switch resource.Type {
-		case "aws_organizations_organization":
-			// Its account is the management account, which SCPs never limit.
-			return nil, nil
-		case "aws_organizations_policy":
-			policy, err := terraformSCP(resource)
-			if err != nil {
-				return nil, err
-			}
-			policies[resource.Address] = policy
-			addresses[resource.Address] = resource.Address
+		if resource.Type != "aws_organizations_policy" {
+			continue
 		}
+		policy, err := terraformSCP(resource)
+		if err != nil {
+			return nil, err
+		}
+		policies[resource.Address] = policy
+		addresses[resource.Address] = resource.Address
 	}
 
 	used := []*orgpolicies.PolicyData{&fullAccess}
@@ -54,7 +58,7 @@ func terraformOrgPolicies(planned []terraformResource, configured map[string]ter
 		if !slices.Contains(used, policy) {
 			used = append(used, policy)
 		}
-		if isAccount || strings.HasPrefix(target, "r-") {
+		if isAccount || (member && strings.HasPrefix(target, "r-")) {
 			attached[target] = append(attached[target], *policy.PolicySummary.Arn)
 		} else if policy != &fullAccess {
 			policy.TargetsUnread = true
@@ -70,7 +74,7 @@ func terraformOrgPolicies(planned []terraformResource, configured map[string]ter
 		return slices.Compact(arns)
 	}
 	scps := orgpolicies.OrgPolicyTargetPolicies{DirectPolicies: level(accountID)}
-	for target := range attached {
+	for _, target := range slices.Sorted(maps.Keys(attached)) {
 		if target != accountID {
 			scps.ParentPolicies = append(scps.ParentPolicies, orgpolicies.ParentPolicy{ID: target, Policies: level(target)})
 		}
@@ -82,6 +86,25 @@ func terraformOrgPolicies(planned []terraformResource, configured map[string]ter
 		result.SCPs = append(result.SCPs, *policy)
 	}
 	return result, nil
+}
+
+// terraformOrgRole says what the plan shows about the account's place in its
+// organization. Both results are false if it shows nothing.
+func terraformOrgRole(planned, prior []terraformResource, accountID string) (member, management bool) {
+	for i, resource := range slices.Concat(planned, prior) {
+		switch resource.Type {
+		case "aws_organizations_account":
+			member = member || stringValue(resource.Values, "id") == accountID
+		case "aws_organizations_organization":
+			manager := stringValue(resource.Values, "master_account_id")
+			// Only the management account can create an organization.
+			if manager == accountID || (manager == "" && i < len(planned)) {
+				return false, true
+			}
+			member = member || manager != ""
+		}
+	}
+	return member, false
 }
 
 // terraformSCP reads a planned SCP. It returns nil for another type of policy.

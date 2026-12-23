@@ -26,6 +26,11 @@ type terraformPlan struct {
 			Value any `json:"value"`
 		} `json:"outputs"`
 	} `json:"planned_values"`
+	PriorState struct { // includes the data sources that Terraform has read
+		Values struct {
+			RootModule terraformModule `json:"root_module"`
+		} `json:"values"`
+	} `json:"prior_state"`
 	Configuration struct {
 		RootModule terraformConfigModule `json:"root_module"`
 	} `json:"configuration"`
@@ -242,7 +247,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 		}
 	}
 
-	orgPolicies, err := terraformOrgPolicies(planned, configured, opts.AccountID)
+	orgPolicies, err := terraformOrgPolicies(planned, flattenTerraformResources(plan.PriorState.Values.RootModule), configured, opts.AccountID)
 	if err != nil {
 		return nil, err
 	}
