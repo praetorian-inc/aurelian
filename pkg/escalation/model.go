@@ -92,6 +92,9 @@ const (
 	ResourceTypeSQSQueue         ResourceType = "sqs_queue"
 	ResourceTypeSNSTopic         ResourceType = "sns_topic"
 	ResourceTypeKMSKey           ResourceType = "kms_key"
+	ResourceTypeAthenaWorkgroup  ResourceType = "athena_workgroup"
+	ResourceTypeSageMakerSpace   ResourceType = "sagemaker_space"
+	ResourceTypeGlueJob          ResourceType = "glue_job"
 )
 
 // Resource is a non-IAM resource in the model.
@@ -228,6 +231,7 @@ const (
 	FactAthenaWorkgroupRole    StructuralFactType = "athena_workgroup_role"
 	FactSageMakerSpaceRole     StructuralFactType = "sagemaker_space_role"
 	FactGlueEndpointRole       StructuralFactType = "glue_endpoint_role"
+	FactGlueJobRole            StructuralFactType = "glue_job_role"
 	FactSageMakerNotebookRole  StructuralFactType = "sagemaker_notebook_role"
 	FactBedrockInterpreterRole StructuralFactType = "bedrock_interpreter_role"
 	FactGroupMembership        StructuralFactType = "group_membership"

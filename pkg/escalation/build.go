@@ -113,6 +113,22 @@ func appendRuntimeRoleFact(facts []StructuralFact, gaad *types.AuthorizationAcco
 	return append(facts, StructuralFact{Type: factType, From: resourceARN, To: roleARN, Confidence: confidence})
 }
 
+// roleARNByNameOrARN resolves a role reference that AWS accepts as a name or an
+// ARN. A name without a collected role has no known ARN and gives "".
+func roleARNByNameOrARN(gaad *types.AuthorizationAccountDetails, role string) string {
+	if role == "" || arn.IsARN(role) {
+		return role
+	}
+	roleARN := ""
+	gaad.Roles.Range(func(_ string, r types.RoleDetail) bool {
+		if r.RoleName == role {
+			roleARN = r.Arn
+		}
+		return roleARN == ""
+	})
+	return roleARN
+}
+
 // awsResourceTypeToSolver maps Aurelian CloudControl resource types to the
 // solver's resource type enum.
 var awsResourceTypeToSolver = map[string]ResourceType{
@@ -124,6 +140,9 @@ var awsResourceTypeToSolver = map[string]ResourceType{
 	"AWS::SQS::Queue":          ResourceTypeSQSQueue,
 	"AWS::SNS::Topic":          ResourceTypeSNSTopic,
 	"AWS::KMS::Key":            ResourceTypeKMSKey,
+	"AWS::Athena::WorkGroup":   ResourceTypeAthenaWorkgroup,
+	"AWS::SageMaker::Space":    ResourceTypeSageMakerSpace,
+	"AWS::Glue::Job":           ResourceTypeGlueJob,
 }
 
 // ---------------------------------------------------------------------------
@@ -439,8 +458,7 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 		ipToRoles[name] = append([]string(nil), ipToRoles[profileARN]...)
 	}
 
-	// Lambda execution roles, CodeBuild service roles, EC2 instance profiles,
-	// ECS task roles: from resource properties.
+	// Roles that resources run with: from resource properties.
 	resources.Range(func(_ string, r output.AWSResource) bool {
 		switch r.ResourceType {
 		case "AWS::CodeDeploy::DeploymentGroup":
@@ -475,54 +493,33 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 				facts = appendRuntimeRoleFact(facts, gaad, FactECSTaskRole, r.ARN, roleARN, "ecs-tasks.amazonaws.com")
 			}
 		case "AWS::Athena::WorkGroup":
-			if roleARN, ok := extractProperty(r, "ExecutionRole"); ok && roleARN != "" {
-				facts = append(facts, StructuralFact{
-					Type:       FactAthenaWorkgroupRole,
-					From:       r.ARN,
-					To:         roleARN,
-					Confidence: 1.0,
-				})
+			// Only Spark sessions run code as the role; SQL queries do not.
+			if engine, ok := extractProperty(r, "EngineVersion"); ok && engine != "" && !strings.Contains(engine, "Spark") {
+				return true
 			}
+			roleARN, _ := extractProperty(r, "ExecutionRole")
+			facts = appendRuntimeRoleFact(facts, gaad, FactAthenaWorkgroupRole, r.ARN, roleARN, "athena.amazonaws.com")
 		case "AWS::SageMaker::Space":
-			roleARN, ok := extractProperty(r, "ExecutionRole")
+			roleARN, _ := extractProperty(r, "ExecutionRole")
 			if roleARN == "" {
-				roleARN, ok = extractProperty(r, "ExecutionRoleArn")
+				roleARN, _ = extractProperty(r, "ExecutionRoleArn")
 			}
-			if ok && roleARN != "" {
-				facts = append(facts, StructuralFact{
-					Type:       FactSageMakerSpaceRole,
-					From:       r.ARN,
-					To:         roleARN,
-					Confidence: 1.0,
-				})
-			}
-		case "AWS::Glue::DevEndpoint":
-			if roleARN, ok := extractProperty(r, "RoleArn"); ok && roleARN != "" {
-				facts = append(facts, StructuralFact{
-					Type:       FactGlueEndpointRole,
-					From:       r.ARN,
-					To:         roleARN,
-					Confidence: 1.0,
-				})
+			for _, fact := range appendRuntimeRoleFact(nil, gaad, FactSageMakerSpaceRole, r.ARN, roleARN, "sagemaker.amazonaws.com") {
+				fact.Confidence = min(fact.Confidence, spaceRoleConfidence(r))
+				facts = append(facts, fact)
 			}
 		case "AWS::SageMaker::NotebookInstance":
-			if roleARN, ok := extractProperty(r, "RoleArn"); ok && roleARN != "" {
-				facts = append(facts, StructuralFact{
-					Type:       FactSageMakerNotebookRole,
-					From:       r.ARN,
-					To:         roleARN,
-					Confidence: 1.0,
-				})
-			}
+			roleARN, _ := extractProperty(r, "RoleArn")
+			facts = appendRuntimeRoleFact(facts, gaad, FactSageMakerNotebookRole, r.ARN, roleARN, "sagemaker.amazonaws.com")
+		case "AWS::Glue::DevEndpoint":
+			roleARN, _ := extractProperty(r, "RoleArn")
+			facts = appendRuntimeRoleFact(facts, gaad, FactGlueEndpointRole, r.ARN, roleARN, "glue.amazonaws.com")
+		case "AWS::Glue::Job":
+			role, _ := extractProperty(r, "Role")
+			facts = appendRuntimeRoleFact(facts, gaad, FactGlueJobRole, r.ARN, roleARNByNameOrARN(gaad, role), "glue.amazonaws.com")
 		case "AWS::BedrockAgentCore::CodeInterpreter":
-			if roleARN, ok := extractProperty(r, "ExecutionRoleArn"); ok && roleARN != "" {
-				facts = append(facts, StructuralFact{
-					Type:       FactBedrockInterpreterRole,
-					From:       r.ARN,
-					To:         roleARN,
-					Confidence: 1.0,
-				})
-			}
+			roleARN, _ := extractProperty(r, "ExecutionRoleArn")
+			facts = appendRuntimeRoleFact(facts, gaad, FactBedrockInterpreterRole, r.ARN, roleARN, "bedrock-agentcore.amazonaws.com")
 		}
 		return true
 	})
