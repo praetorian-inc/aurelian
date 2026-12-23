@@ -107,8 +107,10 @@ func (l *CodeBuildEnumerator) listInRegion(region string, out *pipeline.P[output
 			Names: batch,
 		})
 		if err != nil {
-			if err := l.skip("BatchGetProjects", region, err); err != nil {
-				return err
+			if op := ClassifySkippable(err, "codebuild", "BatchGetProjects", region); op != nil {
+				l.skipReport.Record(*op)
+			} else {
+				slog.Warn("CodeBuild call failed", "operation", "BatchGetProjects", "region", region, "error", err)
 			}
 			continue // one failed batch says nothing about the others
 		}
