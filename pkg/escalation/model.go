@@ -92,6 +92,8 @@ const (
 	ResourceTypeSQSQueue         ResourceType = "sqs_queue"
 	ResourceTypeSNSTopic         ResourceType = "sns_topic"
 	ResourceTypeKMSKey           ResourceType = "kms_key"
+
+	ResourceTypeCloudFormationStackSet ResourceType = "cloudformation_stackset"
 )
 
 // Resource is a non-IAM resource in the model.
@@ -234,6 +236,16 @@ const (
 	// Whether an IAM user has a console password. From and To are both the user.
 	FactUserWithLoginProfile    StructuralFactType = "user_with_login_profile"
 	FactUserWithoutLoginProfile StructuralFactType = "user_without_login_profile"
+
+	// Who can deploy service-managed StackSets. Accounts are named by their root
+	// ARN. The facts from an account to its management account also show which
+	// accounts share an organization; the paired facts are about one account.
+	FactOrganizationManagementAccount      StructuralFactType = "organization_management_account"
+	FactStackSetsDelegatedAdministrator    StructuralFactType = "stacksets_delegated_administrator"
+	FactStackSetsNotDelegatedAdministrator StructuralFactType = "stacksets_not_delegated_administrator"
+	FactStackSetsTrustedAccessOn           StructuralFactType = "stacksets_trusted_access_on"
+	FactStackSetsTrustedAccessOff          StructuralFactType = "stacksets_trusted_access_off"
+	FactStackSetDeployedTo                 StructuralFactType = "stackset_deployed_to"
 )
 
 // StructuralFact is a non-permission relationship between entities.

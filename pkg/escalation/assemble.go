@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/praetorian-inc/aurelian/pkg/aws/iam/orgpolicies"
+	"github.com/praetorian-inc/aurelian/pkg/aws/organization"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/store"
 	"github.com/praetorian-inc/aurelian/pkg/types"
@@ -14,8 +15,12 @@ import (
 type AssembleInput struct {
 	GAAD        *types.AuthorizationAccountDetails
 	OrgPolicies *orgpolicies.OrgPolicies
-	Resources   store.Map[output.AWSResource]
-	Coverage    *CoverageTracker
+
+	// Organization is the account's place in its organization, or nil if unknown.
+	Organization *organization.Context
+
+	Resources store.Map[output.AWSResource]
+	Coverage  *CoverageTracker
 
 	// Relationships holds the evaluated IAM permission edges from the analyzer.
 	// Required when PermissionFormat is "evaluated_triples"; ignored otherwise.
@@ -59,6 +64,9 @@ func Assemble(in AssembleInput) (*Model, error) {
 			Attacker: resolveAttacker(in.Attacker),
 		},
 	}
+
+	m.StructuralFacts = append(m.StructuralFacts,
+		CollectOrganizationFacts(in.Organization, partitionOf(principals[0].ARN), in.Resources)...)
 
 	if len(in.CollectionCoverage) > 0 {
 		if in.Coverage != nil {

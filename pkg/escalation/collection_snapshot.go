@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/praetorian-inc/aurelian/pkg/aws/iam/orgpolicies"
+	"github.com/praetorian-inc/aurelian/pkg/aws/organization"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/store"
 	"github.com/praetorian-inc/aurelian/pkg/types"
@@ -31,6 +32,7 @@ type CollectionSnapshot struct {
 	Version            string                             `json:"version"`
 	GAAD               *types.AuthorizationAccountDetails `json:"gaad"`
 	OrgPolicies        *orgpolicies.OrgPolicies           `json:"org_policies,omitempty"`
+	Organization       *organization.Context              `json:"organization,omitempty"`
 	Resources          []output.AWSResource               `json:"resources,omitempty"`
 	Relationships      []output.AWSIAMRelationship        `json:"relationships,omitempty"`
 	PermissionFormat   string                             `json:"permission_format,omitempty"`
@@ -70,6 +72,7 @@ func (s *CollectionSnapshot) Assemble() (*Model, error) {
 	return Assemble(AssembleInput{
 		GAAD:               s.GAAD,
 		OrgPolicies:        s.OrgPolicies,
+		Organization:       s.Organization,
 		Resources:          resources,
 		Relationships:      relationships,
 		PermissionFormat:   s.PermissionFormat,

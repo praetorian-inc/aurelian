@@ -124,6 +124,8 @@ var awsResourceTypeToSolver = map[string]ResourceType{
 	"AWS::SQS::Queue":          ResourceTypeSQSQueue,
 	"AWS::SNS::Topic":          ResourceTypeSNSTopic,
 	"AWS::KMS::Key":            ResourceTypeKMSKey,
+
+	"AWS::CloudFormation::StackSet": ResourceTypeCloudFormationStackSet,
 }
 
 // ---------------------------------------------------------------------------
