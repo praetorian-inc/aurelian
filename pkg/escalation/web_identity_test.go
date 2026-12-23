@@ -220,6 +220,10 @@ func TestCollectWebIdentityTrust_SharedIssuers(t *testing.T) {
 		"crafting, no condition":                {"sandboxes.cloud", "acme", `{}`, 0},
 		"crafting, audience not known":          {"sandboxes.cloud", "", `{}`, 0.5},
 		"crafting, any audience, not known":     {"sandboxes.cloud", "", `{"StringLike":{"sandboxes.cloud:aud":"*"}}`, 0.5},
+		"crafting, only a subject pattern":      {"sandboxes.cloud", "", `{"StringLike":{"sandboxes.cloud:sub":"dev*"}}`, 0.5},
+		"crafting, only one subject":            {"sandboxes.cloud", "", `{"StringEquals":{"sandboxes.cloud:sub":"dev"}}`, 0.5},
+		"crafting, subject and customer":        {"sandboxes.cloud", "", `{"StringEquals":{"sandboxes.cloud:sub":"dev","sandboxes.cloud:aud":"acme"}}`, 0},
+		"private issuer, one subject":           {"idp.corp.example", "", `{"StringEquals":{"idp.corp.example:sub":"dev"}}`, 0},
 		"crafting, the role names the customer": {"sandboxes.cloud", "", `{"StringEquals":{"sandboxes.cloud:aud":"acme"}}`, 0},
 	} {
 		t.Run(name, func(t *testing.T) {

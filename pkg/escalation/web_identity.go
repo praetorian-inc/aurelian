@@ -354,7 +354,8 @@ func subjectTrust(patterns []string, issuer tokenIssuer) float64 {
 // and how such names are built.
 func tenantClaim(key string, issuer tokenIssuer, issuerName string) (tokenIssuer, bool) {
 	if strings.EqualFold(key, issuerName+":sub") {
-		return issuer, true
+		// Without a known format, the subject of a public issuer may name no tenant.
+		return issuer, !issuer.public || issuer.namespace != ""
 	}
 	if issuer.tenantAudience && strings.EqualFold(key, issuerName+":aud") {
 		return tokenIssuer{public: issuer.public, namespace: issuer.audiencePrefix, delimiter: "/"}, true
