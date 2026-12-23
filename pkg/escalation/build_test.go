@@ -456,7 +456,7 @@ func TestCollectStructuralFacts_ProfileNameIndexDoesNotAliasARNIndex(t *testing.
 			{Arn: profileARN, InstanceProfileName: "first-name", Roles: []types.InstanceProfileRole{{Arn: roleA}}},
 			{Arn: profileARN, InstanceProfileName: "second-name", Roles: []types.InstanceProfileRole{{Arn: roleB}}},
 		},
-	}}, nil)
+	}, {Arn: roleB}}, nil)
 	resources := store.NewMap[output.AWSResource]()
 	resources.Set("instance", output.AWSResource{
 		ResourceType: "AWS::EC2::Instance",
@@ -471,6 +471,18 @@ func TestCollectStructuralFacts_ProfileNameIndexDoesNotAliasARNIndex(t *testing.
 		}
 	}
 	assert.ElementsMatch(t, []string{roleA, roleB}, targets)
+}
+
+func TestCollectResources_ExistingComputeTypes(t *testing.T) {
+	for resourceType, want := range map[string]ResourceType{
+		"AWS::Athena::WorkGroup": "athena_workgroup",
+		"AWS::SageMaker::Space":  "sagemaker_space",
+		"AWS::Glue::Job":         "glue_job",
+	} {
+		resources := store.NewMap[output.AWSResource]()
+		resources.Set("r", output.AWSResource{ResourceType: resourceType, ARN: "r", AccountRef: "111111111111"})
+		assert.Equal(t, []Resource{{ARN: "r", Type: want, Account: "111111111111"}}, CollectResources(resources), resourceType)
+	}
 }
 
 func TestCollectResources_EmptyResources(t *testing.T) {
@@ -618,10 +630,21 @@ func TestCollectStructuralFacts_RuntimeRoleFollowsServiceTrust(t *testing.T) {
 		resourceType, property, value, service string
 		fact                                   StructuralFactType
 	}{
+		{"AWS::ECS::Task", "TaskRoleArn", roleARN, "ecs-tasks.amazonaws.com", "ecs_exec_task_role"},
 		{"AWS::Lambda::Function", "Role", roleARN, "lambda.amazonaws.com", FactLambdaExecutionRole},
+		{"AWS::BedrockAgentCore::Runtime", "RoleArn", roleARN, "bedrock-agentcore.amazonaws.com", "bedrock_runtime_role"},
 		{"AWS::CodeBuild::Project", "ServiceRole", roleARN, "codebuild.amazonaws.com", FactCodeBuildServiceRole},
+		{"AWS::AppRunner::Service", "InstanceRoleArn", roleARN, "tasks.apprunner.amazonaws.com", "apprunner_service_role"},
 		{"AWS::EC2::Instance", "IamInstanceProfile", profileARN, "ec2.amazonaws.com", FactInstanceProfile},
 		{"AWS::ECS::TaskDefinition", "TaskRoleArn", roleARN, "ecs-tasks.amazonaws.com", FactECSTaskRole},
+		{"AWS::Athena::WorkGroup", "ExecutionRole", roleARN, "athena.amazonaws.com", FactAthenaWorkgroupRole},
+		{"AWS::SageMaker::Space", "ExecutionRole", roleARN, "sagemaker.amazonaws.com", FactSageMakerSpaceRole},
+		{"AWS::SageMaker::Space", "ExecutionRoleArn", roleARN, "sagemaker.amazonaws.com", FactSageMakerSpaceRole},
+		{"AWS::SageMaker::NotebookInstance", "RoleArn", roleARN, "sagemaker.amazonaws.com", FactSageMakerNotebookRole},
+		{"AWS::Glue::DevEndpoint", "RoleArn", roleARN, "glue.amazonaws.com", FactGlueEndpointRole},
+		{"AWS::Glue::Job", "Role", roleARN, "glue.amazonaws.com", FactGlueJobRole},
+		{"AWS::Glue::Job", "Role", "R", "glue.amazonaws.com", FactGlueJobRole}, // AWS accepts a role name too
+		{"AWS::BedrockAgentCore::CodeInterpreter", "ExecutionRoleArn", roleARN, "bedrock-agentcore.amazonaws.com", FactBedrockInterpreterRole},
 	} {
 		for name, tc := range map[string]struct {
 			statements types.PolicyStatementList
@@ -636,7 +659,7 @@ func TestCollectStructuralFacts_RuntimeRoleFollowsServiceTrust(t *testing.T) {
 			"denied with every service":    {types.PolicyStatementList{statement("Allow", nil, assume, runtime.service), statement("Deny", nil, assume, "*")}, 0},
 			"denied under a condition":     {types.PolicyStatementList{statement("Allow", nil, assume, runtime.service), statement("Deny", condition, assume, "*")}, 0.5},
 		} {
-			t.Run(runtime.resourceType+"/"+name, func(t *testing.T) {
+			t.Run(runtime.resourceType+"/"+runtime.property+"="+runtime.value+"/"+name, func(t *testing.T) {
 				gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{
 					Arn: roleARN, RoleName: "R", AssumeRolePolicyDocument: types.Policy{Statement: &tc.statements},
 					InstanceProfileList: []types.InstanceProfile{{
@@ -663,6 +686,16 @@ func TestCollectStructuralFacts_RuntimeRoleFollowsServiceTrust(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestCollectStructuralFacts_GlueJobRoleNameThatWasNotCollected(t *testing.T) {
+	resources := store.NewMap[output.AWSResource]()
+	resources.Set("job", output.AWSResource{
+		ResourceType: "AWS::Glue::Job", ARN: "arn:aws:glue:us-east-1:111111111111:job/j",
+		Properties: map[string]any{"Role": "Missing"},
+	})
+	assert.Empty(t, CollectStructuralFacts(types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil), resources),
+		"a bare name is not the ARN of a role")
 }
 
 func TestCollectStructuralFacts_AthenaWorkGroupRole(t *testing.T) {
@@ -896,6 +929,46 @@ func TestCollectStructuralFacts_AccountRootTrust(t *testing.T) {
 	assert.True(t, found, "should create trust_relationship fact for account root principal")
 }
 
+func TestCollectStructuralFacts_CloudFormationStackRole(t *testing.T) {
+	const roleARN = "arn:aws:iam::111111111111:role/R"
+	want := []StructuralFact{{Type: "cloudformation_stack_role", From: "stack", To: roleARN, Confidence: 1.0}}
+	for _, tc := range []struct {
+		status, role, service string
+		want                  []StructuralFact
+	}{
+		{"CREATE_COMPLETE", roleARN, "cloudformation.amazonaws.com", want},
+		{"UPDATE_ROLLBACK_COMPLETE", roleARN, "cloudformation.amazonaws.com", want},
+		// AWS lets an update resume a failed create or update.
+		{"CREATE_FAILED", roleARN, "cloudformation.amazonaws.com", want},
+		{"UPDATE_FAILED", roleARN, "cloudformation.amazonaws.com", want},
+		{"UPDATE_ROLLBACK_FAILED", roleARN, "cloudformation.amazonaws.com", nil},
+		{"ROLLBACK_COMPLETE", roleARN, "cloudformation.amazonaws.com", nil},
+		{"REVIEW_IN_PROGRESS", roleARN, "cloudformation.amazonaws.com", nil},
+		{"UPDATE_IN_PROGRESS", roleARN, "cloudformation.amazonaws.com", nil},
+		{"CREATE_COMPLETE", "", "cloudformation.amazonaws.com", nil},
+		{"CREATE_COMPLETE", roleARN, "lambda.amazonaws.com", nil},
+	} {
+		gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{
+			Arn: roleARN, RoleName: "R",
+			AssumeRolePolicyDocument: types.Policy{Statement: &types.PolicyStatementList{{
+				Effect: "Allow", Action: &types.DynaString{"sts:AssumeRole"}, Principal: &types.Principal{Service: &types.DynaString{tc.service}},
+			}}},
+		}}, nil)
+		resources := store.NewMap[output.AWSResource]()
+		resources.Set("stack", output.AWSResource{
+			ResourceType: "AWS::CloudFormation::Stack", ARN: "stack",
+			Properties: map[string]any{"RoleARN": tc.role, "StackStatus": tc.status},
+		})
+		var got []StructuralFact
+		for _, fact := range CollectStructuralFacts(gaad, resources) {
+			if fact.From == "stack" {
+				got = append(got, fact)
+			}
+		}
+		assert.Equal(t, tc.want, got, "%+v", tc)
+	}
+}
+
 func TestCollectStructuralFacts_ServicePrincipalSkipped(t *testing.T) {
 	trustStmt := types.PolicyStatementList{
 		{
@@ -1098,6 +1171,30 @@ func TestCollectStructuralFacts_BedrockInterpreterRole(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "should find bedrock_interpreter_role from interpreter ARN to role ARN")
+}
+
+// A runtime that takes JWTs refuses IAM requests, and AWS refuses all requests
+// to a runtime without MMDSv2.
+func TestCollectStructuralFacts_BedrockRuntimeMustAcceptIAMRequests(t *testing.T) {
+	for _, tc := range []struct {
+		inboundAuth string
+		mmdsv2      any
+		want        int
+	}{
+		{"IAM", true, 1},
+		{"", nil, 1}, // not collected
+		{"JWT", true, 0},
+		{"IAM", false, 0},
+	} {
+		resources := store.NewMap[output.AWSResource]()
+		resources.Set("rt", output.AWSResource{
+			ResourceType: "AWS::BedrockAgentCore::Runtime",
+			ARN:          "rt",
+			Properties:   map[string]any{"RoleArn": "arn:aws:iam::111111111111:role/R", "InboundAuth": tc.inboundAuth, "RequireMMDSV2": tc.mmdsv2},
+		})
+		gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
+		assert.Len(t, CollectStructuralFacts(gaad, resources), tc.want, "%+v", tc)
+	}
 }
 
 func TestCollectStructuralFacts_GlueNotebookBedrockWithoutRole(t *testing.T) {

@@ -1,6 +1,8 @@
 package enumeration
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -92,4 +94,27 @@ func TestCodeDeployDeploymentGroupEnumerator(t *testing.T) {
 		assert.Contains(t, fake.requests("DescribeInstances")[0], "="+state)
 	}
 	assert.Equal(t, 1, skipReport.Len(), "the denied application is reported, not fatal")
+}
+
+func TestCodeDeployWarnsIfInstancesCannotBeListed(t *testing.T) {
+	var log bytes.Buffer
+	restore := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(restore) })
+
+	fake := newFakeAWS(t)
+	fake.reply("ListApplications", `{"applications": ["app"]}`)
+	fake.reply("ListDeploymentGroups", `{"applicationName": "app", "deploymentGroups": ["group"]}`)
+	fake.reply("BatchGetDeploymentGroups", `{"deploymentGroupsInfo": [{"applicationName": "app", "deploymentGroupName": "group", "computePlatform": "Server"}]}`)
+	fake.fail("DescribeInstances", http.StatusForbidden, `<Response><Errors><Error><Code>UnauthorizedOperation</Code></Error></Errors></Response>`)
+	skipReport := NewSkipReport()
+	provider := newFakeProvider(fake, "us-east-1")
+
+	resources, err := collectFakeResources(t, func(out *pipeline.P[output.AWSResource]) error {
+		return NewCodeDeployDeploymentGroupEnumerator(provider.AWSCommonRecon, provider, skipReport).EnumerateAll(out)
+	})
+	require.NoError(t, err)
+	assert.Len(t, resources, 1)
+	assert.Equal(t, 1, skipReport.Len())
+	assert.Contains(t, log.String(), "targets of CodeDeploy deployment groups are missing")
 }
