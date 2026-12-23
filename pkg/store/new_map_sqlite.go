@@ -66,7 +66,8 @@ func NewMapMethods[T any]() MapMethods[T] {
 // StopCache deletes the database files while the scan still runs, because the
 // process is about to exit. From then on, every use of a map whose data is gone
 // waits for the exit. Otherwise the scan would continue with empty maps and write
-// a result that looks complete.
+// a result that looks complete. Nothing clears this state, so call StopCache only
+// if os.Exit follows. To keep the process running, call CloseCache instead.
 func StopCache() {
 	stopped.Store(true) // before the lock, so that no new database is created
 	cacheMu.Lock()
@@ -98,7 +99,7 @@ func deleteCache() error {
 	removeErr := os.RemoveAll(cacheDir)
 	cacheDB, cacheDir = nil, ""
 	if removeErr != nil {
-		return fmt.Errorf("store: delete cache files: %w", removeErr)
+		removeErr = fmt.Errorf("store: delete cache files: %w", removeErr)
 	}
-	return closeErr
+	return errors.Join(removeErr, closeErr)
 }
