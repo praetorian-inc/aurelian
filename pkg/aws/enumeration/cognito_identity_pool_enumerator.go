@@ -10,6 +10,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // cognitoListPageSize is the per-call ListIdentityPools page size (MaxResults is required
@@ -175,7 +176,7 @@ func buildIdentityPoolResource(poolID, poolName string, allowUnauth bool, boundR
 	return output.AWSResource{
 		ResourceType: "AWS::Cognito::IdentityPool",
 		ResourceID:   poolID,
-		ARN:          fmt.Sprintf("arn:aws:cognito-identity:%s:%s:identitypool/%s", region, accountID, poolID),
+		ARN:          fmt.Sprintf("arn:%s:cognito-identity:%s:%s:identitypool/%s", types.PartitionOfRegion(region), region, accountID, poolID),
 		AccountRef:   accountID,
 		Region:       region,
 		DisplayName:  poolName,

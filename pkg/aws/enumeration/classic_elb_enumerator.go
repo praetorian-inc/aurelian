@@ -14,6 +14,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // ClassicELBEnumerator enumerates Classic (v1) Elastic Load Balancers using the
@@ -131,7 +132,7 @@ func (e *ClassicELBEnumerator) send(region, accountID string, lb elbtypes.LoadBa
 	out.Send(output.AWSResource{
 		ResourceType: "AWS::ElasticLoadBalancing::LoadBalancer",
 		ResourceID:   name,
-		ARN:          fmt.Sprintf("arn:aws:elasticloadbalancing:%s:%s:loadbalancer/%s", region, accountID, name),
+		ARN:          fmt.Sprintf("arn:%s:elasticloadbalancing:%s:%s:loadbalancer/%s", types.PartitionOfRegion(region), region, accountID, name),
 		AccountRef:   accountID,
 		Region:       region,
 		DisplayName:  name,

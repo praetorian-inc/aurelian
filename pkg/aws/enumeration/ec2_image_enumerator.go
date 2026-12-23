@@ -15,6 +15,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // EC2ImageEnumerator enumerates EC2 AMIs owned by the account using the
@@ -188,7 +189,7 @@ func buildResource(ctx context.Context, client *ec2.Client, image ec2types.Image
 	return output.AWSResource{
 		ResourceType: "AWS::EC2::Image",
 		ResourceID:   imageID,
-		ARN:          fmt.Sprintf("arn:aws:ec2:%s:%s:image/%s", region, accountID, imageID),
+		ARN:          fmt.Sprintf("arn:%s:ec2:%s:%s:image/%s", types.PartitionOfRegion(region), region, accountID, imageID),
 		AccountRef:   accountID,
 		Region:       region,
 		DisplayName:  aws.ToString(image.Name),
@@ -213,7 +214,7 @@ func buildPartialResource(image ec2types.Image, accountID, region string) output
 	return output.AWSResource{
 		ResourceType: "AWS::EC2::Image",
 		ResourceID:   imageID,
-		ARN:          fmt.Sprintf("arn:aws:ec2:%s:%s:image/%s", region, accountID, imageID),
+		ARN:          fmt.Sprintf("arn:%s:ec2:%s:%s:image/%s", types.PartitionOfRegion(region), region, accountID, imageID),
 		AccountRef:   accountID,
 		Region:       region,
 		DisplayName:  aws.ToString(image.Name),
