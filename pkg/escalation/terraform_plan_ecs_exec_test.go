@@ -58,14 +58,14 @@ func TestTerraformPlanECSExec(t *testing.T) {
 		"ECS Exec off":           {fields(`"enable_execute_command":false`, tag, one, cluster, definition), "", nil},
 		"no tasks":               {fields(exec, tag, `"desired_count":0`, cluster, definition), "", nil},
 		"no tasks by default":    {fields(exec, tag, `"desired_count":null,"scheduling_strategy":"REPLICA"`, cluster, definition), "", nil},
-		"definition has no role": {fields(exec, tag, one, cluster, `"task_definition":"plain:1"`), "", nil},
+		"definition has no role": {fields(exec, tag, one, cluster, `"task_definition":"plain:1"`), "", facts("web")[1:]}, // only its cluster
 	} {
 		t.Run(name, func(t *testing.T) {
 			model, err := convert(t, tc.service, tc.expressions)
 			require.NoError(t, err)
 			var got []StructuralFact
 			for _, fact := range model.StructuralFacts {
-				if fact.Type == FactECSExecTaskRole || fact.Type == FactECSTaskCluster && tc.want != nil {
+				if fact.Type == FactECSExecTaskRole || fact.Type == FactECSTaskCluster {
 					assert.Positive(t, fact.Confidence)
 					fact.Confidence = 0 // how sure it is that the agent runs is tested elsewhere
 					got = append(got, fact)
