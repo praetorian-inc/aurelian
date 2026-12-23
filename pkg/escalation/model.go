@@ -227,6 +227,8 @@ const (
 	FactLambdaExecutionRole    StructuralFactType = "lambda_execution_role"
 	FactBedrockRuntimeRole     StructuralFactType = "bedrock_runtime_role"
 	FactInstanceProfile        StructuralFactType = "instance_profile"
+	// Deployment group to an instance that runs the scripts of its deployments.
+	FactCodeDeployTarget StructuralFactType = "codedeploy_deployment_target"
 	FactTrustRelationship      StructuralFactType = "trust_relationship"
 	FactAppRunnerServiceRole   StructuralFactType = "apprunner_service_role"
 	FactServiceTrust           StructuralFactType = "service_trust"
