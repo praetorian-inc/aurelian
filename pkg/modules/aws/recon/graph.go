@@ -574,11 +574,15 @@ func (m *AWSGraphModule) emitOutputs(out *pipeline.P[model.AurelianModel]) {
 // which the collector does not handle — still reach the result map), then runs
 // policy collection, which emits a policy-enriched copy when one exists. The
 // enriched copy is sent after its base by the same goroutine, so it overwrites
-// the base by key in the consumer loop.
+// the base by key in the consumer loop. The aliases and versions of a Lambda
+// function follow as resources of their own if they have a policy.
 func keepAllAndCollect(collector *resourcepolicies.ResourcePolicyCollector) func(output.AWSResource, *pipeline.P[output.AWSResource]) error {
 	return func(r output.AWSResource, out *pipeline.P[output.AWSResource]) error {
 		out.Send(r)
-		return collector.Collect(r, out)
+		if err := collector.Collect(r, out); err != nil {
+			return err
+		}
+		return collector.CollectLambdaQualifiers(r, out)
 	}
 }
 
