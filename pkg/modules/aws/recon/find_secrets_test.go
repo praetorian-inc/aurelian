@@ -49,6 +49,7 @@ func TestFindSecretsSupportedResourceTypes(t *testing.T) {
 		"AWS::SSM::Document",
 		"AWS::SSM::Parameter",
 		"AWS::StepFunctions::StateMachine",
+		"AWS::CodeBuild::Project",
 	}
 
 	assert.Equal(t, expected, types)

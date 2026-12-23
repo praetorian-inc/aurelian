@@ -30,6 +30,7 @@ func TestExtract_AllSupportedResourceTypesRegistered(t *testing.T) {
 		"AWS::SSM::Document",
 		"AWS::SSM::Parameter",
 		"AWS::StepFunctions::StateMachine",
+		"AWS::CodeBuild::Project",
 	}
 
 	for _, rt := range supportedTypes {

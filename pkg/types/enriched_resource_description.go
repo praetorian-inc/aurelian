@@ -465,6 +465,9 @@ var serviceResourcePrefixes = map[string][]resourcePrefixEntry{
 		{prefix: "key-group/", resourceType: "AWS::CloudFront::KeyGroup"},
 		{prefix: "public-key/", resourceType: "AWS::CloudFront::PublicKey"},
 	},
+	"codebuild": {
+		{prefix: "project/", resourceType: "AWS::CodeBuild::Project"},
+	},
 	"ssm": {
 		{prefix: "document/", resourceType: "AWS::SSM::Document"},
 		{prefix: "parameter/", resourceType: "AWS::SSM::Parameter"},
