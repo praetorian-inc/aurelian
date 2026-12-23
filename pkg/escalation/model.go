@@ -50,6 +50,7 @@ type CollectionCoverage struct {
 	SNSTopicPolicies       bool `json:"sns_topic_policies,omitempty"`
 	DynamoDBTablePolicies  bool `json:"dynamodb_table_policies,omitempty"`
 	SecretPolicies         bool `json:"secretsmanager_secret_policies,omitempty"`
+	AgentRuntimePolicies   bool `json:"bedrock_agentcore_runtime_policies,omitempty"`
 }
 
 // CollectionError records a failure during data collection.
@@ -101,6 +102,7 @@ const (
 	ResourceTypeAppRunnerService          ResourceType = "apprunner_service"
 	ResourceTypeBatchJobQueue             ResourceType = "batch_job_queue"
 	ResourceTypeCodeInterpreter           ResourceType = "bedrock_agentcore_code_interpreter_custom"
+	ResourceTypeAgentRuntime              ResourceType = "bedrock_agentcore_runtime"
 	ResourceTypeEC2LaunchTemplate         ResourceType = "ec2_launch_template"
 	ResourceTypeGlueDevEndpoint           ResourceType = "glue_devendpoint"
 	ResourceTypeSageMakerNotebookInstance ResourceType = "sagemaker_notebook_instance"
