@@ -64,6 +64,8 @@ type AWSGraphModule struct {
 	identityPools         store.Map[output.AWSResource]
 	relationships         store.Map[output.AWSIAMRelationship]
 	attemptedTypes        []string // resource types that were enumerated
+	oidcProviders         []types.OIDCProvider
+	oidcProvidersErr      error
 }
 
 func (m *AWSGraphModule) SkipAWSRegionDiscovery() bool { return m.Offline }
@@ -270,6 +272,15 @@ func (m *AWSGraphModule) collectAccountAuthorizationDetails(eg *errgroup.Group, 
 		m.log.Success("GAAD collected (account: %s, users: %d, roles: %d, groups: %d)",
 			gaadData.AccountID, gaadData.Users.Len(), gaadData.Roles.Len(), gaadData.Groups.Len())
 		m.gaadData = gaadData
+
+		// Only the solver format reads these. Without them, web identity trust is
+		// still reported, as unconfirmed, so a failure does not stop the scan.
+		if c.Format == "escalation-solver-v1" {
+			m.oidcProviders, m.oidcProvidersErr = g.OIDCProviders()
+			if m.oidcProvidersErr != nil {
+				m.log.Warn("OIDC providers not collected: %v", m.oidcProvidersErr)
+			}
+		}
 		return nil
 	})
 }
@@ -624,6 +635,10 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 		coverage.MarkAttempted(rt)
 	}
 
+	if m.oidcProvidersErr != nil {
+		coverage.RecordError("oidc_providers", m.oidcProvidersErr.Error())
+	}
+
 	solverModel, err := escalation.Assemble(escalation.AssembleInput{
 		GAAD:             m.gaadData,
 		OrgPolicies:      m.OrgPolicies,
@@ -632,6 +647,7 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 		Coverage:         coverage,
 		PermissionFormat: m.PermissionFormat,
 		Attacker:         m.Attacker,
+		OIDCProviders:    m.oidcProviders,
 	})
 	if err != nil {
 		return fmt.Errorf("assembling escalation model: %w", err)
