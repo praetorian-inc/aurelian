@@ -3,7 +3,8 @@ package escalation
 import (
 	"fmt"
 	"slices"
-	"strings"
+
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
 
 	"github.com/praetorian-inc/aurelian/pkg/aws/organization"
 	"github.com/praetorian-inc/aurelian/pkg/output"
@@ -72,9 +73,9 @@ func stringList(value any) []string {
 }
 
 // partitionOf returns the partition of an ARN, such as "aws-us-gov".
-func partitionOf(arn string) string {
-	if parts := strings.SplitN(arn, ":", 3); len(parts) == 3 && parts[0] == "arn" && parts[1] != "" {
-		return parts[1]
+func partitionOf(principalARN string) string {
+	if parsed, err := arn.Parse(principalARN); err == nil && parsed.Partition != "" {
+		return parsed.Partition
 	}
 	return "aws"
 }

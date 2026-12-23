@@ -246,27 +246,31 @@ func (m *AWSGraphModule) collectInputs() error {
 }
 
 // collectOrganization reads the account's place in its organization. A failure
-// only leaves a gap in the model, so it does not stop the run.
+// only leaves a gap in the model, so it does not stop the run. The stack set
+// collector reads the result, so this must finish before the collectors start.
 func (m *AWSGraphModule) collectOrganization(provider *enumeration.AWSConfigProvider) {
+	m.organization, m.organizationErrors = m.readOrganization(provider)
+	for _, err := range m.organizationErrors {
+		m.log.Warn("organization data is incomplete: %v", err)
+	}
+}
+
+func (m *AWSGraphModule) readOrganization(provider *enumeration.AWSConfigProvider) (*organization.Context, []error) {
 	if len(m.Regions) == 0 {
-		return
+		return nil, nil
 	}
 	// Organizations is global: the SDK picks its endpoint from the partition.
 	region := m.Regions[0]
 	cfg, err := provider.GetAWSConfig(region)
-	if err == nil {
-		var accountID string
-		if accountID, err = provider.GetAccountID(region); err == nil {
-			m.organization, m.organizationErrors = organization.Collect(context.Background(), accountID,
-				organizations.NewFromConfig(*cfg), cloudformation.NewFromConfig(*cfg))
-		}
-	}
 	if err != nil {
-		m.organizationErrors = []error{err}
+		return nil, []error{fmt.Errorf("load the AWS configuration: %w", err)}
 	}
-	for _, err := range m.organizationErrors {
-		m.log.Warn("organization data is incomplete: %v", err)
+	accountID, err := provider.GetAccountID(region)
+	if err != nil {
+		return nil, []error{fmt.Errorf("get the account ID: %w", err)}
 	}
+	return organization.Collect(context.Background(), accountID,
+		organizations.NewFromConfig(*cfg), cloudformation.NewFromConfig(*cfg))
 }
 
 func (m *AWSGraphModule) collectAccountAuthorizationDetails(eg *errgroup.Group, c GraphConfig) {

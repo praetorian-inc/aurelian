@@ -4,9 +4,9 @@ import (
 	"context"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awsarn "github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
 	cfntypes "github.com/aws/aws-sdk-go-v2/service/cloudformation/types"
 	"github.com/praetorian-inc/aurelian/pkg/output"
@@ -184,8 +184,8 @@ func buildStackSetResource(stackSet *cfntypes.StackSet, accountID, region string
 		arn = fmt.Sprintf("arn:aws:cloudformation:%s:%s:stackset/%s", region, accountID, name)
 	}
 	// A delegated administrator also sees stack sets of the management account.
-	if parts := strings.Split(arn, ":"); len(parts) > 4 && parts[4] != "" {
-		accountID = parts[4]
+	if parsed, err := awsarn.Parse(arn); err == nil && parsed.AccountID != "" {
+		accountID = parsed.AccountID
 	}
 
 	return output.AWSResource{
