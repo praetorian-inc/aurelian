@@ -49,6 +49,7 @@ type CollectionCoverage struct {
 	LambdaResourcePolicies bool `json:"lambda_resource_policies,omitempty"`
 	SQSQueuePolicies       bool `json:"sqs_queue_policies,omitempty"`
 	KMSKeyPolicies         bool `json:"kms_key_policies,omitempty"`
+	RoleInstanceProfiles   bool `json:"role_instance_profiles,omitempty"`
 	SNSTopicPolicies       bool `json:"sns_topic_policies,omitempty"`
 	DynamoDBTablePolicies  bool `json:"dynamodb_table_policies,omitempty"`
 	SecretPolicies         bool `json:"secretsmanager_secret_policies,omitempty"`

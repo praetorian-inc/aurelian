@@ -149,6 +149,8 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 		},
 	}
 
+	snapshot.CollectionCoverage[opts.AccountID].RoleInstanceProfiles = plan.createsEveryRole(planned)
+
 	arnsByAddress := make(map[string]string)
 	for _, resource := range planned {
 		switch resource.Type {
