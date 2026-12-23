@@ -5,34 +5,45 @@ package store
 import (
 	"database/sql"
 	"fmt"
-	"log/slog"
+	"os"
+	"path/filepath"
 	"sync"
 )
 
+// The database that all maps of this process share. It holds data of the scanned
+// account, so its folder is private to the user and CloseCache deletes it.
 var (
-	sqliteOnce sync.Once
-	sqliteDB   *sql.DB
+	cacheMu  sync.Mutex
+	cacheDB  *sql.DB
+	cacheDir string
 )
 
-func sharedDB() *sql.DB {
-	sqliteOnce.Do(func() {
-		db, err := OpenSQLiteDB("")
-		if err != nil {
-			slog.Error("cache: failed to open sqlite db", "error", err)
-			return
-		}
-		sqliteDB = db
-	})
-	return sqliteDB
+func sharedDB() (*sql.DB, error) {
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	if cacheDB != nil {
+		return cacheDB, nil
+	}
+
+	dir, err := os.MkdirTemp("", "aurelian-cache-") // mode 0700
+	if err != nil {
+		return nil, err
+	}
+	db, err := OpenSQLiteDB(filepath.Join(dir, "cache.db"))
+	if err != nil {
+		_ = os.RemoveAll(dir)
+		return nil, err
+	}
+	cacheDB, cacheDir = db, dir
+	return db, nil
 }
 
-// NewMapMethods creates a new MapMethods backend. With the cache_sqlite build tag,
-// this returns a disk-backed SQLite map. Falls back to in-memory if the database
-// cannot be opened.
+// NewMapMethods creates a new MapMethods backend. With the compute build tag,
+// this returns a disk-backed SQLite map.
 func NewMapMethods[T any]() MapMethods[T] {
-	db := sharedDB()
-	if db == nil {
-		panic("store: failed to initialize sqlite db")
+	db, err := sharedDB()
+	if err != nil {
+		panic(fmt.Sprintf("store: failed to open sqlite db: %v", err))
 	}
 
 	m, err := NewSQLiteMap[T](db)
@@ -43,9 +54,24 @@ func NewMapMethods[T any]() MapMethods[T] {
 	return m
 }
 
-// CloseCache closes the shared SQLite database. Call once at shutdown.
-func CloseCache() {
-	if sqliteDB != nil {
-		sqliteDB.Close()
+// CloseCache closes the shared database and deletes its files. Call it before the
+// process ends, also after an error. Existing maps are unusable afterwards; a new
+// map starts a new database.
+func CloseCache() error {
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	if cacheDB == nil {
+		return nil
 	}
+
+	// Delete the files first, because closing can wait for a running query. Windows
+	// cannot delete open files, so try again afterwards.
+	_ = os.RemoveAll(cacheDir)
+	closeErr := cacheDB.Close()
+	removeErr := os.RemoveAll(cacheDir)
+	cacheDB, cacheDir = nil, ""
+	if removeErr != nil {
+		return fmt.Errorf("store: delete cache files: %w", removeErr)
+	}
+	return closeErr
 }

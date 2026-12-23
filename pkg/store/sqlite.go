@@ -352,5 +352,12 @@ func OpenSQLiteDB(path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("store: open sqlite %s: %w", path, err)
 	}
 
+	// The first connection switches the file to WAL mode, which fails with
+	// SQLITE_BUSY if several connections try it at the same time.
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("store: open sqlite %s: %w", path, err)
+	}
+
 	return db, nil
 }
