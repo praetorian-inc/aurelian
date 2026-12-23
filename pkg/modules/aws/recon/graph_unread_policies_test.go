@@ -1,0 +1,48 @@
+package recon
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/praetorian-inc/aurelian/pkg/aws/resourcepolicies"
+	"github.com/praetorian-inc/aurelian/pkg/escalation"
+	"github.com/praetorian-inc/aurelian/pkg/model"
+	"github.com/praetorian-inc/aurelian/pkg/output"
+	"github.com/praetorian-inc/aurelian/pkg/pipeline"
+	"github.com/praetorian-inc/aurelian/pkg/plugin"
+	"github.com/praetorian-inc/aurelian/pkg/store"
+	"github.com/praetorian-inc/aurelian/pkg/types"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestEmitEscalationModelReportsUnreadPolicies(t *testing.T) {
+	m := &AWSGraphModule{}
+	m.log = plugin.NewLogger(nil, true, true)
+	m.gaadData = types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{Arn: "arn:aws:iam::111111111111:role/R", RoleName: "R"}}, nil)
+	m.resourcesWithPolicies = store.NewMap[output.AWSResource]()
+	m.unreadPolicies = []resourcepolicies.Failure{
+		{Resource: output.AWSResource{ResourceType: "AWS::SNS::Topic", ARN: "arn:topic", Region: "us-east-1"}, Err: errors.New("denied")},
+		{Resource: output.AWSResource{ResourceType: "AWS::EFS::FileSystem", ResourceID: "fs-1", Region: "eu-west-1"}, Err: errors.New("denied")},
+	}
+
+	out := pipeline.New[model.AurelianModel]()
+	var err error
+	go func() {
+		defer out.Close()
+		err = m.emitEscalationModel(out)
+	}()
+	var got *escalation.Model
+	for result := range out.Range() {
+		got, _ = result.(*escalation.Model)
+	}
+
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Len(t, got.CollectionErrors, 2)
+	assert.Equal(t, "sns_topic_policies", got.CollectionErrors[0].Source)
+	assert.Equal(t, "arn:topic: denied", got.CollectionErrors[0].Error)
+	assert.Equal(t, []string{"us-east-1"}, got.CollectionErrors[0].Regions)
+	assert.Equal(t, "efs_file_system_policies", got.CollectionErrors[1].Source)
+	assert.Equal(t, "fs-1: denied", got.CollectionErrors[1].Error)
+}

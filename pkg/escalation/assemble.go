@@ -29,6 +29,10 @@ type AssembleInput struct {
 	// principals. A specific ARN pins the solver to one starting principal.
 	Attacker string
 
+	// OIDCProviders are the account's IAM OIDC providers. nil means that they
+	// were not collected.
+	OIDCProviders []types.OIDCProvider
+
 	// CollectionCoverage and CollectionErrors are the serialized collector
 	// results used by offline snapshot replay. Live collection uses Coverage
 	// instead; setting both is an error.
@@ -40,18 +44,20 @@ type AssembleInput struct {
 // The returned model is ready for JSON serialization.
 // Returns an error if the model would be invalid (e.g., no principals).
 func Assemble(in AssembleInput) (*Model, error) {
+	in.GAAD = withAccountRoots(in.GAAD)
 	principals := CollectPrincipals(in.GAAD)
 	if len(principals) == 0 {
 		return nil, fmt.Errorf("no IAM principals found in GAAD (account: %s); cannot produce a valid model (schema requires at least one principal)", in.GAAD.AccountID)
 	}
 
+	outsiders, webIdentityTrust := CollectWebIdentityTrust(in.GAAD, in.OIDCProviders)
 	warnUnreadScps(in.GAAD.AccountID, in.OrgPolicies)
 
 	m := &Model{
 		Version:          ModelVersion,
-		Principals:       principals,
+		Principals:       append(principals, outsiders...),
 		Resources:        CollectResources(in.Resources),
-		StructuralFacts:  CollectStructuralFacts(in.GAAD, in.Resources),
+		StructuralFacts:  append(CollectStructuralFacts(in.GAAD, in.Resources), webIdentityTrust...),
 		ResourcePolicies: CollectResourcePolicies(in.Resources),
 		Accounts:         collectAccounts(in.GAAD),
 		Goal: Goal{
@@ -83,8 +89,17 @@ func Assemble(in AssembleInput) (*Model, error) {
 		}
 	}
 
+	// All input is from one account. Name it, so that errors stay
+	// distinguishable after MergeModels.
+	for i := range m.CollectionErrors {
+		m.CollectionErrors[i].Account = in.GAAD.AccountID
+	}
+
 	switch in.PermissionFormat {
 	case "evaluated_triples":
+		// The solver looks triples up by exact ARN. A resource that does not exist
+		// yet has none, and finding a name that the policies allow needs the policies.
+		slog.Warn("evaluated_triples does not cover resources that do not exist yet, so paths that create a resource, such as a new Lambda function, are missed. Use policy_summary to find them")
 		m.PermissionSource = PermissionSource{
 			Type:    PermSourceEvaluatedTriples,
 			Triples: collectEvaluatedTriples(in.Relationships),
