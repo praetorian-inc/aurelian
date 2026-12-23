@@ -248,6 +248,7 @@ const (
 	FactPolicyAttachment       StructuralFactType = "policy_attachment"
 	FactWebIdentityTrust       StructuralFactType = "web_identity_trust"
 
+	FactSSMManagedInstance    StructuralFactType = "ssm_managed_instance"
 	FactPolicyHasAdminVersion StructuralFactType = "policy_has_admin_version"
 
 	// Whether an IAM user has a console password. From and To are both the user.

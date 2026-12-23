@@ -502,6 +502,11 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 				if roles, found := ipToRoles[profileRef]; found {
 					for _, roleARN := range roles {
 						facts = appendRuntimeRoleFact(facts, gaad, FactInstanceProfile, r.ARN, roleARN, "ec2.amazonaws.com")
+						if role, ok := gaad.Roles.Get(roleARN); ok && canRegisterWithSSM(role, gaad) {
+							if confidence := serviceTrustConfidence(role, "ec2.amazonaws.com"); confidence > 0 {
+								facts = append(facts, StructuralFact{Type: FactSSMManagedInstance, From: r.ARN, To: roleARN, Confidence: confidence})
+							}
+						}
 					}
 				}
 			}
@@ -543,6 +548,47 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	})
 
 	return facts
+}
+
+// ssmAgentActions are the calls the SSM agent makes to register an instance and
+// to receive commands. AWS supports only "*" as their resource.
+var ssmAgentActions = []string{
+	"ssm:UpdateInstanceInformation",
+	"ssmmessages:CreateControlChannel",
+	"ssmmessages:CreateDataChannel",
+	"ssmmessages:OpenControlChannel",
+	"ssmmessages:OpenDataChannel",
+}
+
+// canRegisterWithSSM reports whether an instance that runs as role can become
+// an SSM managed node. It shows that the role allows it, not that an agent is
+// running. A permissions boundary counts like it does for any other request.
+func canRegisterWithSSM(role types.RoleDetail, gaad *types.AuthorizationAccountDetails) bool {
+	identity := collectAllRoleStatements(role, gaad)
+	boundary := gaad.ResolveManagedPolicyStatements(role.PermissionsBoundary.PolicyArn)
+	for _, action := range ssmAgentActions {
+		if !allowsOnAnyResource(identity, action) || (boundary != nil && !allowsOnAnyResource(*boundary, action)) {
+			return false
+		}
+	}
+	return true
+}
+
+// allowsOnAnyResource reports whether stmts allow action on "*" without
+// conditions. A conditional Deny counts as a Deny.
+func allowsOnAnyResource(stmts []types.PolicyStatement, action string) bool {
+	allowed := false
+	for _, stmt := range stmts {
+		if !resourceMatchesStar(stmt.Resource) || stmt.Action == nil ||
+			!slices.ContainsFunc(*stmt.Action, func(a string) bool { return iam.MatchesPattern(a, action) }) {
+			continue
+		}
+		if strings.EqualFold(stmt.Effect, "Deny") {
+			return false
+		}
+		allowed = allowed || stmt.Condition == nil
+	}
+	return allowed
 }
 
 func hasInactiveAdminVersion(policy types.ManagedPolicyDetail) bool {
