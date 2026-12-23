@@ -4,6 +4,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -19,9 +20,14 @@ var (
 	cacheDir string
 )
 
+var errStopped = errors.New("the cache was stopped")
+
 func sharedDB() (*sql.DB, error) {
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
+	if stopped.Load() {
+		return nil, errStopped
+	}
 	if cacheDB != nil {
 		return cacheDB, nil
 	}
@@ -44,6 +50,7 @@ func sharedDB() (*sql.DB, error) {
 func NewMapMethods[T any]() MapMethods[T] {
 	db, err := sharedDB()
 	if err != nil {
+		waitIfStopped()
 		panic(fmt.Sprintf("store: failed to open sqlite db: %v", err))
 	}
 
@@ -61,8 +68,9 @@ func NewMapMethods[T any]() MapMethods[T] {
 // waits for the exit. Otherwise the scan would continue with empty maps and write
 // a result that looks complete.
 func StopCache() {
-	stopped.Store(true)
-	cacheMu.Lock() // never unlocked, so that no new database is created
+	stopped.Store(true) // before the lock, so that no new database is created
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
 	if err := deleteCache(); err != nil {
 		slog.Warn("could not delete the temporary cache", "error", err)
 	}

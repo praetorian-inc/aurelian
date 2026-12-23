@@ -70,19 +70,24 @@ func TestStopCacheHoldsBackEveryUseOfAMap(t *testing.T) {
 	require.Equal(t, 1, m.Len())
 
 	StopCache()
-	t.Cleanup(func() {
-		stopped.Store(false)
-		cacheMu.Unlock()
-	})
-	left, err := os.ReadDir(temp)
-	require.NoError(t, err)
-	assert.Empty(t, left)
+	t.Cleanup(func() { stopped.Store(false) })
 
-	returned := make(chan string, 4)
+	// A program that uses this package may close the cache as usual after StopCache.
+	closed := make(chan error, 1)
+	go func() { closed <- CloseCache() }()
+	select {
+	case err := <-closed:
+		assert.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("CloseCache waits forever after StopCache")
+	}
+
+	returned := make(chan string, 5)
 	for name, use := range map[string]func(){
-		"Get":   func() { m.Get("key") },
-		"Len":   func() { m.Len() },
-		"Range": func() { m.Range(func(string, string) bool { return true }) },
+		"NewMap": func() { NewMap[string]() },
+		"Get":    func() { m.Get("key") },
+		"Len":    func() { m.Len() },
+		"Range":  func() { m.Range(func(string, string) bool { return true }) },
 		"RangeWithKeyFilter": func() {
 			m.RangeWithKeyFilter(func(string) bool { return true }, func(string, string) bool { return true })
 		},
@@ -97,4 +102,7 @@ func TestStopCacheHoldsBackEveryUseOfAMap(t *testing.T) {
 		t.Errorf("%s returned without the data", name)
 	case <-time.After(200 * time.Millisecond):
 	}
+	left, err := os.ReadDir(temp)
+	require.NoError(t, err)
+	assert.Empty(t, left)
 }
