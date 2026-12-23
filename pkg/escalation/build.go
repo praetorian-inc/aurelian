@@ -148,6 +148,7 @@ var awsResourceTypeToSolver = map[string]ResourceType{
 	"AWS::EC2::LaunchTemplate":               ResourceTypeEC2LaunchTemplate,
 	"AWS::Glue::DevEndpoint":                 ResourceTypeGlueDevEndpoint,
 	"AWS::SageMaker::NotebookInstance":       ResourceTypeSageMakerNotebookInstance,
+	"AWS::StepFunctions::StateMachine":       ResourceTypeStateMachine,
 }
 
 // ---------------------------------------------------------------------------
