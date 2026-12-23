@@ -3,7 +3,6 @@ package enumeration
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"slices"
 
 	awsarn "github.com/aws/aws-sdk-go-v2/aws/arn"
@@ -58,11 +57,7 @@ func (l *CodeBuildEnumerator) EnumerateByARN(arn string, out *pipeline.P[output.
 		Names: []string{arn},
 	})
 	if err != nil {
-		if op := ClassifySkippable(err, "codebuild", "BatchGetProjects", parsed.Region); op != nil {
-			l.skipReport.Record(*op)
-			return nil
-		}
-		return fmt.Errorf("get project %s: %w", arn, err)
+		return l.skip("BatchGetProjects", parsed.Region, err)
 	}
 	if len(resp.Projects) == 0 {
 		return fmt.Errorf("CodeBuild project not found: %s", arn)
@@ -78,7 +73,7 @@ func (l *CodeBuildEnumerator) EnumerateByARN(arn string, out *pipeline.P[output.
 func (l *CodeBuildEnumerator) listInRegion(region string, out *pipeline.P[output.AWSResource]) error {
 	cfg, err := l.provider.GetAWSConfig(region)
 	if err != nil {
-		return l.skip("ListProjects", region, err)
+		return fmt.Errorf("create CodeBuild client for %s: %w", region, err)
 	}
 	client := codebuild.NewFromConfig(*cfg)
 
@@ -109,10 +104,9 @@ func (l *CodeBuildEnumerator) listInRegion(region string, out *pipeline.P[output
 		if err != nil {
 			if op := ClassifySkippable(err, "codebuild", "BatchGetProjects", region); op != nil {
 				l.skipReport.Record(*op)
-			} else {
-				slog.Warn("CodeBuild call failed", "operation", "BatchGetProjects", "region", region, "error", err)
+				continue // one skipped batch says nothing about the others
 			}
-			continue // one failed batch says nothing about the others
+			return fmt.Errorf("codebuild BatchGetProjects in %s: %w", region, err)
 		}
 
 		for _, project := range resp.Projects {
@@ -153,13 +147,13 @@ func buildCodeBuildResource(project codebuildtypes.Project, region string) outpu
 	}
 }
 
+// skip records an error that can be skipped and returns any other one.
 func (l *CodeBuildEnumerator) skip(operation, region string, err error) error {
 	if op := ClassifySkippable(err, "codebuild", operation, region); op != nil {
 		l.skipReport.Record(*op)
 		return nil
 	}
-	slog.Warn("CodeBuild call failed", "operation", operation, "region", region, "error", err)
-	return nil
+	return fmt.Errorf("codebuild %s in %s: %w", operation, region, err)
 }
 
 func stringVal(s *string) string {

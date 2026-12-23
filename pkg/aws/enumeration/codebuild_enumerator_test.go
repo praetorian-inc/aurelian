@@ -111,3 +111,24 @@ func TestCodeBuildEnumerator_FailedBatchDoesNotDropTheNextOne(t *testing.T) {
 	assert.Len(t, resources, 1)
 	assertSkipRecorded(t, report, "codebuild", "BatchGetProjects", "us-east-1", "AccessDeniedException")
 }
+
+// find-secrets moves its checkpoint when a run succeeds, so an error that is not
+// recorded as skipped has to be returned.
+func TestCodeBuildEnumerator_OtherErrorsAreReturned(t *testing.T) {
+	for _, operation := range []string{"ListProjects", "BatchGetProjects"} {
+		t.Run(operation, func(t *testing.T) {
+			fake := newFakeAWS(t)
+			fake.reply("ListProjects", `{"projects":["build"]}`)
+			fake.reply("BatchGetProjects", testCodeBuildProject)
+			fake.fail(operation, http.StatusBadRequest, jsonError("ExpiredTokenException"))
+			enumerator, report := newTestCodeBuildEnumerator(fake)
+
+			_, err := collectFakeResources(t, func(out *pipeline.P[output.AWSResource]) error {
+				return enumerator.List("AWS::CodeBuild::Project", out)
+			})
+			assert.ErrorContains(t, err, operation)
+			assert.ErrorContains(t, err, "ExpiredTokenException")
+			assert.Zero(t, report.Len())
+		})
+	}
+}
