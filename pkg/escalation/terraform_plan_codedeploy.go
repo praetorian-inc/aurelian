@@ -1,7 +1,11 @@
 package escalation
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	codedeploytypes "github.com/aws/aws-sdk-go-v2/service/codedeploy/types"
@@ -13,7 +17,8 @@ import (
 // appendTerraformDeploymentGroup reads a planned CodeDeploy deployment group with
 // the planned instances that its tag filters select. Instances that an Auto
 // Scaling group will launch are not part of a plan.
-func appendTerraformDeploymentGroup(snapshot *CollectionSnapshot, resource terraformResource, config terraformConfigResource, planned []terraformResource, opts TerraformPlanOptions) {
+func appendTerraformDeploymentGroup(snapshot *CollectionSnapshot, resource terraformResource, configured map[string]terraformConfigResource, planned []terraformResource, opts TerraformPlanOptions) {
+	config := configured[resource.Address]
 	unknown := func(address, field string) {
 		appendTerraformUnknown(snapshot, address, field, "value is unknown after plan")
 	}
@@ -53,10 +58,15 @@ func appendTerraformDeploymentGroup(snapshot *CollectionSnapshot, resource terra
 
 	targets := []string{}
 	if len(group.Ec2TagFilters)+len(group.Ec2TagSet.Ec2TagSetList) > 0 {
+		extraTags, ok := plannedEC2Tags(planned, configured, group, unknown)
+		if !ok {
+			return
+		}
+		regionOf := func(r terraformResource) string { return cmp.Or(stringValue(r.Values, "region"), opts.Region) }
 		for _, instance := range planned {
 			tags, _ := instance.Values["tags"].(map[string]any)
 			id := stringValue(tags, terraformInstanceIDTag)
-			if instance.Type != "aws_instance" || id == "" {
+			if instance.Type != "aws_instance" || id == "" || regionOf(instance) != regionOf(resource) {
 				continue
 			}
 			// These include the default tags of the provider. The plan leaves them
@@ -66,6 +76,9 @@ func appendTerraformDeploymentGroup(snapshot *CollectionSnapshot, resource terra
 				unknown(instance.Address, "tags_all")
 				return
 			}
+			all = maps.Clone(all)
+			maps.Copy(all, extraTags[id])
+			maps.Copy(all, extraTags[stringValue(instance.Values, "id")])
 			var instanceTags []ec2types.Tag
 			for key := range all {
 				instanceTags = append(instanceTags, ec2types.Tag{Key: aws.String(key), Value: aws.String(stringValue(all, key))})
@@ -103,4 +116,58 @@ func terraformTagFilters(value any) ([]codedeploytypes.EC2TagFilter, bool) {
 		})
 	}
 	return filters, true
+}
+
+// plannedEC2Tags returns the tags that aws_ec2_tag resources add to instances, by
+// instance ID. It returns false after it reported one that may matter to the
+// group but is unknown.
+func plannedEC2Tags(planned []terraformResource, configured map[string]terraformConfigResource, group codedeploytypes.DeploymentGroupInfo, unknown func(address, field string)) (map[string]map[string]any, bool) {
+	ids := make(map[string]string) // by address
+	for _, resource := range planned {
+		tags, _ := resource.Values["tags"].(map[string]any)
+		if id := stringValue(tags, terraformInstanceIDTag); resource.Type == "aws_instance" && id != "" {
+			ids[resource.Address], ids[resource.Address+".id"] = id, id
+		}
+	}
+	filters := slices.Concat(append(group.Ec2TagSet.Ec2TagSetList, group.Ec2TagFilters)...)
+	result := make(map[string]map[string]any)
+	for _, tag := range planned {
+		if tag.Type != "aws_ec2_tag" {
+			continue
+		}
+		key := stringValue(tag.Values, "key")
+		matters := slices.ContainsFunc(filters, func(f codedeploytypes.EC2TagFilter) bool {
+			return key == "" || aws.ToString(f.Key) == "" || aws.ToString(f.Key) == key
+		})
+		references := configured[tag.Address].Expressions["resource_id"].References
+		id, known := resolveTerraformReference(tag, configured[tag.Address], "resource_id", ids)
+		if !matters || !known && tagsAnotherResource(references) {
+			continue
+		}
+		value, hasValue := tag.Values["value"]
+		switch {
+		case !known:
+			unknown(tag.Address, "resource_id")
+			return nil, false
+		case key == "":
+			unknown(tag.Address, "key")
+			return nil, false
+		case !hasValue:
+			unknown(tag.Address, "value")
+			return nil, false
+		}
+		if result[id] == nil {
+			result[id] = make(map[string]any)
+		}
+		result[id][key] = value
+	}
+	return result, true
+}
+
+// tagsAnotherResource reports whether the references of a resource ID are all to
+// planned resources that are not instances, such as a subnet.
+func tagsAnotherResource(references []string) bool {
+	return len(references) > 0 && !slices.ContainsFunc(references, func(reference string) bool {
+		return !strings.HasPrefix(reference, "aws_") || strings.HasPrefix(reference, "aws_instance.")
+	})
 }

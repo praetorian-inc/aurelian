@@ -189,7 +189,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 				return nil, err
 			}
 		case "aws_codedeploy_deployment_group":
-			appendTerraformDeploymentGroup(snapshot, resource, configured[resource.Address], planned, opts)
+			appendTerraformDeploymentGroup(snapshot, resource, configured, planned, opts)
 		case "aws_iam_role_policy":
 			if err := appendTerraformInlinePolicy(snapshot, resource, "role"); err != nil {
 				return nil, err

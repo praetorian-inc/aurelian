@@ -80,3 +80,56 @@ func TestTerraformPlanCodeDeployGroup(t *testing.T) {
 		})
 	}
 }
+
+// A group deploys only to instances of its own region, and the tags of an
+// instance can also come from an aws_ec2_tag.
+func TestTerraformPlanCodeDeployRegionAndExtraTags(t *testing.T) {
+	const ofInstance = `"references":["aws_instance.i.id","aws_instance.i"]`
+	for name, tc := range map[string]struct {
+		group, instance string // more values
+		tag, tagConfig  string // values of the aws_ec2_tag, and the expression of its resource_id
+		selected        bool
+		unknown         string
+	}{
+		"same region":                      {group: `,"region":"us-east-1"`, instance: `"tags_all":{"Role":"web"},"region":"us-east-1"`, selected: true},
+		"other region":                     {group: `,"region":"us-east-1"`, instance: `"tags_all":{"Role":"web"},"region":"eu-west-1"`},
+		"region of the options":            {instance: `"tags_all":{"Role":"web"},"region":"us-east-1"`, selected: true},
+		"tag of the instance":              {instance: `"tags_all":{}`, tag: `"key":"Role","value":"web"`, tagConfig: ofInstance, selected: true},
+		"other value for the instance":     {instance: `"tags_all":{}`, tag: `"key":"Role","value":"db"`, tagConfig: ofInstance},
+		"tag by known ID":                  {instance: `"tags_all":{},"id":"i-0aaaaaaaaaaaaaaaa"`, tag: `"key":"Role","value":"web","resource_id":"i-0aaaaaaaaaaaaaaaa"`, selected: true},
+		"tag of another resource":          {instance: `"tags_all":{}`, tag: `"key":"Role","value":"web"`, tagConfig: `"references":["aws_subnet.s.id","aws_subnet.s"]`},
+		"tag of an unknown resource":       {instance: `"tags_all":{}`, tag: `"key":"Role","value":"web"`, tagConfig: `"references":["local.id"]`, unknown: "aws_ec2_tag.t.resource_id:"},
+		"other tag of an unknown resource": {instance: `"tags_all":{}`, tag: `"key":"Name","value":"web"`, tagConfig: `"references":["local.id"]`},
+		"tag value unknown":                {instance: `"tags_all":{}`, tag: `"key":"Role"`, tagConfig: ofInstance, unknown: "aws_ec2_tag.t.value:"},
+		"tag key unknown":                  {instance: `"tags_all":{}`, tag: `"value":"web"`, tagConfig: ofInstance, unknown: "aws_ec2_tag.t.key:"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			extra := ""
+			if tc.tag != "" {
+				extra = `,{"address":"aws_ec2_tag.t","type":"aws_ec2_tag","values":{` + tc.tag + `}}`
+			}
+			snapshot, err := CollectionSnapshotFromTerraformPlan([]byte(`{"format_version":"1.2",
+				"planned_values":{"root_module":{"resources":[
+					{"address":"aws_iam_user.u","type":"aws_iam_user","values":{"name":"u"}},
+					{"address":"aws_codedeploy_deployment_group.g","type":"aws_codedeploy_deployment_group","values":{"app_name":"shop","deployment_group_name":"prod","ec2_tag_set":[],
+						"ec2_tag_filter":[{"key":"Role","type":"KEY_AND_VALUE","value":"web"}]`+tc.group+`}},
+					{"address":"aws_instance.i","type":"aws_instance","values":{"tags":{"aurelian:simulated-instance-id":"i-0123456789abcdef0"},`+tc.instance+`}}`+extra+`]}},
+				"configuration":{"root_module":{"resources":[
+					{"address":"aws_codedeploy_deployment_group.g","type":"aws_codedeploy_deployment_group"},
+					{"address":"aws_ec2_tag.t","type":"aws_ec2_tag","expressions":{"resource_id":{`+tc.tagConfig+`}}}]}}}`),
+				TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"})
+			require.NoError(t, err)
+			model, err := snapshot.Assemble()
+			if tc.unknown != "" {
+				require.ErrorContains(t, err, tc.unknown)
+				return
+			}
+			require.NoError(t, err)
+			selected := false
+			for _, fact := range model.StructuralFacts {
+				selected = selected || fact.Type == FactCodeDeployTarget
+			}
+			assert.Equal(t, tc.selected, selected)
+		})
+	}
+}
