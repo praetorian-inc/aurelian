@@ -556,6 +556,9 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 		case "AWS::BedrockAgentCore::CodeInterpreter":
 			roleARN, _ := extractProperty(r, "ExecutionRoleArn")
 			facts = appendRuntimeRoleFact(facts, gaad, FactBedrockInterpreterRole, r.ARN, roleARN, "bedrock-agentcore.amazonaws.com")
+		case "AWS::StepFunctions::StateMachine":
+			roleARN, _ := extractProperty(r, "RoleArn")
+			facts = appendRuntimeRoleFact(facts, gaad, FactStepFunctionsStateMachineRole, r.ARN, roleARN, "states.amazonaws.com")
 		}
 		return true
 	})
