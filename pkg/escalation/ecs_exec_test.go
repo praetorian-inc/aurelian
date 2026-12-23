@@ -138,16 +138,16 @@ func TestAssemble_ECSExecNeedsSessionManager(t *testing.T) {
 	}
 }
 
-// A role that was not collected cannot be checked.
+// A role of an account that was not collected cannot be checked.
 func TestAssemble_ECSExecUnknownRole(t *testing.T) {
 	const taskARN = "arn:aws:ecs:eu-west-1:111111111111:task/web/a"
 	resources := store.NewMap[output.AWSResource]()
 	resources.Set(taskARN, output.AWSResource{ResourceType: "AWS::ECS::Task", ARN: taskARN, Region: "eu-west-1", Properties: map[string]any{
-		"TaskRoleArn": "arn:aws:iam::111111111111:role/Gone", "ExecAgentStatus": "RUNNING",
+		"TaskRoleArn": "arn:aws:iam::222222222222:role/Gone", "ExecAgentStatus": "RUNNING",
 	}})
 	m, err := Assemble(AssembleInput{GAAD: newTestGAAD(), Resources: resources})
 	require.NoError(t, err)
-	assert.Contains(t, m.StructuralFacts, StructuralFact{Type: FactECSExecTaskRole, From: taskARN, To: "arn:aws:iam::111111111111:role/Gone", Confidence: 0.5})
+	assert.Contains(t, m.StructuralFacts, StructuralFact{Type: FactECSExecTaskRole, From: taskARN, To: "arn:aws:iam::222222222222:role/Gone", Confidence: 0.5})
 }
 
 // Containers on EC2 can also get the role of their instance from its metadata
