@@ -33,18 +33,29 @@ type AWSCommonRecon struct {
 	resolved   []string // the list that PostBind put into Regions
 }
 
-func (c *AWSCommonRecon) PostBind(cfg Config, _ Module) error {
+// AWSRegionDiscoveryControl lets a module opt out of the shared online region
+// lookup through a typed module contract.
+type AWSRegionDiscoveryControl interface {
+	SkipAWSRegionDiscovery() bool
+}
+
+func (c *AWSCommonRecon) PostBind(cfg Config, m Module) error {
 	if len(c.Regions) == 1 && strings.EqualFold(c.Regions[0], "all") {
-		ctx := cfg.Context
-		if ctx == nil {
-			ctx = context.Background()
+		control, skipsDiscovery := m.(AWSRegionDiscoveryControl)
+		if skipsDiscovery && control.SkipAWSRegionDiscovery() {
+			c.Regions, c.AllRegions = nil, false
+		} else {
+			ctx := cfg.Context
+			if ctx == nil {
+				ctx = context.Background()
+			}
+			resolved, source, err := helpers.EnabledRegionsWithSource(ctx, c.Profile, c.ProfileDir)
+			if err != nil {
+				return fmt.Errorf("resolving regions: %w", err)
+			}
+			c.Regions, c.AllRegions = resolved, source != output.SourceStaticFallback
+			c.resolved = resolved
 		}
-		resolved, source, err := helpers.EnabledRegionsWithSource(ctx, c.Profile, c.ProfileDir)
-		if err != nil {
-			return fmt.Errorf("resolving regions: %w", err)
-		}
-		c.Regions, c.AllRegions = resolved, source != output.SourceStaticFallback
-		c.resolved = resolved
 	} else if !isSameSlice(c.Regions, c.resolved) {
 		// A module can run again with other regions.
 		c.AllRegions = false

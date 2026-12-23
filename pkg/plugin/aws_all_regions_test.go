@@ -83,3 +83,17 @@ func TestRegionLookupEndsWithTheContext(t *testing.T) {
 	c := &AWSCommonRecon{Regions: []string{"all"}}
 	assert.ErrorIs(t, c.PostBind(Config{Context: ctx}, nil), context.Canceled)
 }
+
+type offlineModule struct {
+	Module
+	AWSCommonRecon
+}
+
+func (*offlineModule) SkipAWSRegionDiscovery() bool { return true }
+
+func TestAllRegionsIsFalseWithoutTheLookup(t *testing.T) {
+	c := &AWSCommonRecon{Regions: []string{"all"}, AllRegions: true} // true from an earlier run
+	require.NoError(t, c.PostBind(Config{}, &offlineModule{}))
+	assert.Empty(t, c.Regions)
+	assert.False(t, c.AllRegions)
+}
