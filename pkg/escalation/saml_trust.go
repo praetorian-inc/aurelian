@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
-	"github.com/praetorian-inc/aurelian/pkg/aws/iam"
 	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
@@ -121,18 +120,6 @@ func namesEveryone(statement types.PolicyStatement) bool {
 func namesProvider(statement types.PolicyStatement, provider string) bool {
 	principal := statement.Principal
 	return principal != nil && principal.Federated != nil && slices.Contains(*principal.Federated, provider)
-}
-
-// coversAction reports whether a statement applies to an action.
-func coversAction(statement types.PolicyStatement, action string) bool {
-	if statement.Action != nil {
-		return matchesAnyAction(*statement.Action, action)
-	}
-	return statement.NotAction != nil && !matchesAnyAction(*statement.NotAction, action)
-}
-
-func matchesAnyAction(patterns []string, action string) bool {
-	return slices.ContainsFunc(patterns, func(pattern string) bool { return iam.MatchesPattern(pattern, action) })
 }
 
 // samlConditions is how sure it is that every condition of a statement holds.
