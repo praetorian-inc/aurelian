@@ -122,6 +122,11 @@ func TestCollectWebIdentityTrust_Statements(t *testing.T) {
 		"deny all but one owner":        {open + "," + webStatement("Deny", githubARN, `{"StringNotLike":{"`+sub+`":"repo:acme/*"}}`), 0},
 		"deny one owner":                {open + "," + webStatement("Deny", githubARN, `{"StringLike":{"`+sub+`":"repo:acme/*"}}`), 1},
 		"deny that cannot be evaluated": {open + "," + webStatement("Deny", githubARN, `{"NotIpAddress":{"aws:SourceIp":"192.0.2.0/24"}}`), 0.5},
+		"deny all other actions":        {open + `,{"Effect":"Deny","Principal":"*","NotAction":"sts:AssumeRole"}`, 0},
+		"deny leaves out the action":    {open + `,{"Effect":"Deny","Principal":"*","NotAction":["sts:AssumeRole","sts:assumerolewithweb*"]}`, 1},
+		"deny all other actions to one": {open + `,{"Effect":"Deny","Principal":{"Federated":"` + eksARN + `"},"NotAction":"sts:AssumeRole"}`, 1},
+		"allow all other actions":       {`{"Effect":"Allow","Principal":{"Federated":"` + githubARN + `"},"NotAction":"sts:TagSession"}`, 1},
+		"allow leaves out the action":   {`{"Effect":"Allow","Principal":{"Federated":"` + githubARN + `"},"NotAction":"sts:*"}`, 0},
 		"deny for another provider":     {open + "," + webStatement("Deny", eksARN, `{}`), 1},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -160,5 +165,42 @@ func TestAssemble_WebIdentityOutsider(t *testing.T) {
 	assert.Equal(t, []Principal{{ARN: outsider, Account: "external", Type: PrincipalTypeWebIdentity}}, outsiders, "one outsider per issuer")
 	for _, name := range []string{"A", "B"} {
 		assert.Contains(t, m.StructuralFacts, StructuralFact{Type: FactWebIdentityTrust, From: outsider, To: role(name).Arn, Confidence: 1})
+	}
+}
+
+func TestCollectWebIdentityTrust_SharedIssuers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		issuer, audience, condition string // no audience: it could not be read
+		want                        float64
+	}{
+		// Every customer gets tokens for the same audience, or picks it.
+		"codefresh, audience only":  {"oidc.codefresh.io", "https://g.codefresh.io", `{"StringEquals":{"oidc.codefresh.io:aud":"https://g.codefresh.io"}}`, 1},
+		"codefresh, any account":    {"oidc.codefresh.io", "https://g.codefresh.io", `{"StringLike":{"oidc.codefresh.io:sub":"account:*:pipeline:*"}}`, 1},
+		"codefresh, one account":    {"oidc.codefresh.io", "https://g.codefresh.io", `{"StringLike":{"oidc.codefresh.io:sub":"account:5f30ebd3:pipeline:*"}}`, 0},
+		"scalr, audience only":      {"scalr.io", "deploy", `{"StringEquals":{"scalr.io:aud":"deploy"}}`, 1},
+		"scalr, one account":        {"scalr.io", "deploy", `{"StringLike":{"scalr.io:sub":"account:mycorp:environment:*"}}`, 0},
+		"scalr, audience not known": {"scalr.io", "", `{}`, 0.5},
+
+		"pulumi v2, audience only": {"api.pulumi.com/oidc/v2", "sts.amazonaws.com", `{}`, 1},
+		"pulumi v2, one customer":  {"api.pulumi.com/oidc/v2", "sts.amazonaws.com", `{"StringLike":{"api.pulumi.com/oidc/v2:sub":"pulumi:org:1234:*"}}`, 0},
+
+		// The audience names the customer, and nobody else gets a token for it.
+		"pulumi":                                {"api.pulumi.com/oidc", "aws:acme", `{}`, 0},
+		"pulumi, audience not known":            {"api.pulumi.com/oidc", "", `{}`, 0.5},
+		"pulumi, the role names the customer":   {"api.pulumi.com/oidc", "", `{"StringEquals":{"api.pulumi.com/oidc:aud":"aws:acme"}}`, 0},
+		"pulumi, the role names nobody":         {"api.pulumi.com/oidc", "", `{"StringLike":{"api.pulumi.com/oidc:aud":"aws:*"}}`, 0.5},
+		"vercel":                                {"oidc.vercel.com", "https://vercel.com/acme", `{"StringEquals":{"oidc.vercel.com:aud":"https://vercel.com/acme"}}`, 0},
+		"vercel, audience not known, any owner": {"oidc.vercel.com", "", `{"StringLike":{"oidc.vercel.com:sub":"owner:*:project:site:*"}}`, 0.5},
+		"vercel, audience not known, one owner": {"oidc.vercel.com", "", `{"StringLike":{"oidc.vercel.com:sub":"owner:acme:*"}}`, 0},
+		"vercel, issuer of one team":            {"oidc.vercel.com/acme", "https://vercel.com/acme", `{}`, 0.5},
+	} {
+		t.Run(name, func(t *testing.T) {
+			provider := types.OIDCProvider{ARN: "arn:aws:iam::111111111111:oidc-provider/" + tc.issuer}
+			if tc.audience != "" {
+				provider.ClientIDs = []string{tc.audience}
+			}
+			got := webIdentityConfidence(t, `[`+webStatement("Allow", provider.ARN, tc.condition)+`]`, []types.OIDCProvider{provider})
+			assert.Equal(t, tc.want, got)
+		})
 	}
 }

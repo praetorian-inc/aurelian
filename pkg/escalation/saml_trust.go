@@ -102,16 +102,7 @@ func samlTrust(role types.RoleDetail, provider arn.ARN) float64 {
 }
 
 func coversSAML(statement types.PolicyStatement, provider string) bool {
-	switch {
-	case statement.Action != nil:
-		if !matchesAnyAction(*statement.Action, samlAction) {
-			return false
-		}
-	case statement.NotAction != nil:
-		if matchesAnyAction(*statement.NotAction, samlAction) {
-			return false
-		}
-	default:
+	if !coversAction(statement, samlAction) {
 		return false
 	}
 	if statement.Principal == nil {
@@ -130,6 +121,14 @@ func namesEveryone(statement types.PolicyStatement) bool {
 func namesProvider(statement types.PolicyStatement, provider string) bool {
 	principal := statement.Principal
 	return principal != nil && principal.Federated != nil && slices.Contains(*principal.Federated, provider)
+}
+
+// coversAction reports whether a statement applies to an action.
+func coversAction(statement types.PolicyStatement, action string) bool {
+	if statement.Action != nil {
+		return matchesAnyAction(*statement.Action, action)
+	}
+	return statement.NotAction != nil && !matchesAnyAction(*statement.NotAction, action)
 }
 
 func matchesAnyAction(patterns []string, action string) bool {

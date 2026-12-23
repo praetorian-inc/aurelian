@@ -26,10 +26,14 @@ type tokenIssuer struct {
 	namespace, delimiter string
 	// tenantClaims are other claims that name the tenant, without a namespace.
 	tenantClaims []string
+	// tenantAudience is set if the audience names the tenant, and is the text
+	// before the name. The issuer gives nobody else a token for that audience.
+	tenantAudience string
 }
 
-// publicIssuers are shared by all their customers, so the subject is the only
-// thing that separates one customer from another. See
+// publicIssuers are shared by all their customers, so only a claim separates one
+// customer from another. AWS lists more of them, but it is not known yet what the
+// others put into their tokens, so they count as private. See
 // https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_oidc_secure-by-default.html
 var publicIssuers = map[string]tokenIssuer{
 	"token.actions.githubusercontent.com": {
@@ -39,6 +43,17 @@ var publicIssuers = map[string]tokenIssuer{
 	"gitlab.com":          {public: true, namespace: "project_path:", delimiter: "/"},
 	"app.terraform.io":    {public: true, namespace: "organization:", delimiter: ":"},
 	"agent.buildkite.com": {public: true, namespace: "organization:", delimiter: ":"},
+	// https://codefresh.io/docs/docs/integrations/oidc-pipelines/
+	"oidc.codefresh.io": {public: true, namespace: "account:", delimiter: ":"},
+	// https://docs.scalr.io/docs/aws
+	"scalr.io": {public: true, namespace: "account:", delimiter: ":"},
+	// https://www.pulumi.com/docs/esc/guides/configuring-oidc/aws/
+	"api.pulumi.com/oidc": {public: true, namespace: "pulumi:environments:org:", delimiter: ":", tenantAudience: "aws:"},
+	// Unlike the first issuer, this one gives a token for any audience.
+	// https://www.pulumi.com/docs/esc/guides/configuring-oidc/
+	"api.pulumi.com/oidc/v2": {public: true, namespace: "pulumi:org:", delimiter: ":"},
+	// https://vercel.com/docs/oidc/reference
+	"oidc.vercel.com": {public: true, namespace: "owner:", delimiter: ":", tenantAudience: "https://vercel.com/"},
 }
 
 const (
@@ -142,6 +157,8 @@ func outsiderTrust(role types.RoleDetail, providerARN, issuerName string, provid
 		limit = trustUnconfirmed
 	} else if len(audiences) == 0 {
 		return trustNever
+	} else if issuer.tenantAudience != "" {
+		return trustNever // the provider accepts only the tenants it names
 	}
 
 	for _, statement := range *role.AssumeRolePolicyDocument.Statement {
@@ -166,10 +183,10 @@ func outsiderTrust(role types.RoleDetail, providerARN, issuerName string, provid
 }
 
 func coversWebIdentity(statement types.PolicyStatement, providerARN string) bool {
-	if statement.Principal == nil || statement.Principal.Federated == nil || statement.Action == nil {
+	if statement.Principal == nil || statement.Principal.Federated == nil {
 		return false
 	}
-	return matchesAnyAction(*statement.Action, webIdentityAction) &&
+	return coversAction(statement, webIdentityAction) &&
 		(slices.Contains(*statement.Principal.Federated, providerARN) || slices.Contains(*statement.Principal.Federated, "*"))
 }
 
@@ -296,6 +313,9 @@ func subjectTrust(patterns []string, issuer tokenIssuer) float64 {
 func tenantClaim(key string, issuer tokenIssuer, issuerName string) (tokenIssuer, bool) {
 	if strings.EqualFold(key, issuerName+":sub") {
 		return issuer, true
+	}
+	if issuer.tenantAudience != "" && strings.EqualFold(key, issuerName+":aud") {
+		return tokenIssuer{public: issuer.public, namespace: issuer.tenantAudience, delimiter: "/"}, true
 	}
 	for _, claim := range issuer.tenantClaims {
 		if strings.EqualFold(key, issuerName+":"+claim) {
