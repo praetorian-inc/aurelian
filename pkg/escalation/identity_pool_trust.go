@@ -60,7 +60,7 @@ func CollectIdentityPoolTrust(gaad *types.AuthorizationAccountDetails, resources
 	var facts []StructuralFact
 	seen := map[string]bool{}
 	gaad.Roles.Range(func(_ string, role types.RoleDetail) bool {
-		if !namesCognito(role) {
+		if !namesIssuer(role, cognitoIssuer) {
 			return true
 		}
 		add := func(name string, confidence float64) {
@@ -151,29 +151,31 @@ func property(pool output.AWSResource, name string) float64 {
 	return trustNever
 }
 
-// namesCognito reports whether the role is meant for identity pools.
-func namesCognito(role types.RoleDetail) bool {
+// namesIssuer reports whether the role is meant for users of the issuer.
+func namesIssuer(role types.RoleDetail, issuer string) bool {
 	return slices.ContainsFunc(trustStatements(role), func(statement types.PolicyStatement) bool {
 		return strings.EqualFold(statement.Effect, "Allow") && statement.Principal != nil && statement.Principal.Federated != nil &&
-			slices.Contains(*statement.Principal.Federated, cognitoIssuer)
+			slices.Contains(*statement.Principal.Federated, issuer)
 	})
 }
 
 // namedPools lists the pool IDs that the conditions of the trust policy name.
 func namedPools(role types.RoleDetail) []string {
-	var ids []string
+	return slices.DeleteFunc(namedValues(role, cognitoIssuer+":aud"), func(id string) bool { return !identityPoolID.MatchString(id) })
+}
+
+// namedValues lists the values that the trust policy compares a claim with.
+func namedValues(role types.RoleDetail, claim string) []string {
+	var values []string
 	for _, statement := range trustStatements(role) {
-		if !strings.EqualFold(statement.Effect, "Allow") {
-			continue
-		}
-		forEachCondition(statement, func(_, key string, values []string) {
-			if strings.EqualFold(key, cognitoIssuer+":aud") {
-				ids = append(ids, values...)
+		forEachCondition(statement, func(_, key string, named []string) {
+			if strings.EqualFold(key, claim) {
+				values = append(values, named...)
 			}
 		})
 	}
-	slices.Sort(ids)
-	return slices.DeleteFunc(slices.Compact(ids), func(id string) bool { return !identityPoolID.MatchString(id) })
+	slices.Sort(values)
+	return slices.Compact(values)
 }
 
 func trustStatements(role types.RoleDetail) []types.PolicyStatement {
@@ -192,23 +194,31 @@ func eitherTokenTrust(role types.RoleDetail, token poolToken) float64 {
 
 // tokenTrust is how sure it is that the trust policy accepts the token.
 func tokenTrust(role types.RoleDetail, token poolToken) float64 {
+	return policyTrust(role, cognitoIssuer, func(statement types.PolicyStatement) float64 {
+		matches := conditionsHold(statement, token.meets)
+		if token.pool == "" && strings.EqualFold(statement.Effect, "Allow") {
+			matches = min(matches, unknownPoolLimit(statement, token.attackerPool))
+		}
+		return matches
+	})
+}
+
+// policyTrust is how sure it is that the trust policy accepts a token of the
+// issuer. matches tells how sure it is that the token meets a statement.
+func policyTrust(role types.RoleDetail, issuer string, matches func(types.PolicyStatement) float64) float64 {
 	best, limit := trustNever, trustAlways
 	for _, statement := range trustStatements(role) {
-		if !coversWebIdentity(statement, cognitoIssuer) {
+		if !coversWebIdentity(statement, issuer) {
 			continue
 		}
-		matches := token.matches(statement)
 		switch {
 		case strings.EqualFold(statement.Effect, "Allow"):
-			if token.pool == "" {
-				matches = min(matches, unknownPoolLimit(statement, token.attackerPool))
-			}
-			best = max(best, matches)
+			best = max(best, matches(statement))
 		case strings.EqualFold(statement.Effect, "Deny"):
-			if matches == trustAlways {
+			switch matches(statement) {
+			case trustAlways:
 				return trustNever
-			}
-			if matches == trustUnconfirmed {
+			case trustUnconfirmed:
 				limit = trustUnconfirmed
 			}
 		}
@@ -240,22 +250,50 @@ func unknownPoolLimit(statement types.PolicyStatement, attackerPool bool) float6
 	return trustNever
 }
 
-// matches is how sure it is that the token meets every condition of the statement.
-func (t poolToken) matches(statement types.PolicyStatement) float64 {
+// conditionsHold is how sure it is that a token meets every condition of the
+// statement. meets decides one condition and gets the operator and key in lower case.
+func conditionsHold(statement types.PolicyStatement, meets func(operator, key string, patterns []string) float64) float64 {
 	result := trustAlways
 	if statement.Condition == nil {
 		return result
 	}
 	for operator, conditions := range *statement.Condition {
 		for key, values := range conditions {
-			result = min(result, t.meets(strings.ToLower(operator), strings.ToLower(key), values))
+			result = min(result, meets(strings.ToLower(operator), strings.ToLower(key), values))
 		}
 	}
 	return result
 }
 
 func (t poolToken) meets(operator, key string, patterns []string) float64 {
-	operator = strings.TrimSuffix(operator, "ifexists") // the token has all three claims
+	return compareClaim(operator, func(operator string) []float64 {
+		switch key {
+		case cognitoIssuer + ":aud":
+			switch {
+			case t.pool != "":
+				return []float64{matchValue(operator, patterns, t.pool)}
+			case t.attackerPool:
+				return []float64{matchRandomID(operator, patterns, "")}
+			}
+		case cognitoIssuer + ":sub":
+			region, _, _ := strings.Cut(t.pool, ":")
+			return []float64{matchRandomID(operator, patterns, region)}
+		case cognitoIssuer + ":amr":
+			claims := []float64{matchValue(operator, patterns, t.amr)}
+			if t.amr == amrSignedIn {
+				claims = append(claims, matchLoginProvider(operator, patterns))
+			}
+			return claims
+		}
+		return []float64{trustUnconfirmed}
+	})
+}
+
+// compareClaim is how sure it is that a string condition holds for a claim that
+// the token has. match gets the operator without its negation, and returns how
+// sure it is that each value of the claim matches one of the patterns.
+func compareClaim(operator string, match func(operator string) []float64) float64 {
+	operator = strings.TrimSuffix(operator, "ifexists")
 	set, operator, hasSet := strings.Cut(operator, ":")
 	if !hasSet {
 		set, operator = "", set
@@ -264,35 +302,12 @@ func (t poolToken) meets(operator, key string, patterns []string) float64 {
 	if !slices.Contains([]string{"stringequals", "stringequalsignorecase", "stringlike"}, positive) {
 		return trustUnconfirmed
 	}
-
-	var claims []float64 // how sure it is that each value of the claim matches a pattern
-	switch key {
-	case cognitoIssuer + ":aud":
-		switch {
-		case t.pool != "":
-			claims = []float64{matchValue(positive, patterns, t.pool)}
-		case t.attackerPool:
-			claims = []float64{matchRandomID(positive, patterns, "")}
-		default:
-			claims = []float64{trustUnconfirmed}
-		}
-	case cognitoIssuer + ":sub":
-		region, _, _ := strings.Cut(t.pool, ":")
-		claims = []float64{matchRandomID(positive, patterns, region)}
-	case cognitoIssuer + ":amr":
-		claims = []float64{matchValue(positive, patterns, t.amr)}
-		if t.amr == amrSignedIn {
-			claims = append(claims, matchLoginProvider(positive, patterns))
-		}
-	default:
-		return trustUnconfirmed
-	}
+	claims := match(positive)
 	if positive != operator {
 		for i := range claims {
 			claims[i] = trustAlways - claims[i]
 		}
 	}
-
 	switch all, some := slices.Min(claims), slices.Max(claims); {
 	case set == "forallvalues":
 		return all

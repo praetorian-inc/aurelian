@@ -3,6 +3,7 @@ package escalation
 import (
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/praetorian-inc/aurelian/pkg/aws/iam/orgpolicies"
 	"github.com/praetorian-inc/aurelian/pkg/output"
@@ -54,8 +55,9 @@ func Assemble(in AssembleInput) (*Model, error) {
 
 	outsiders, webIdentityTrust := CollectWebIdentityTrust(in.GAAD, in.OIDCProviders)
 	poolOutsiders, poolTrust := CollectIdentityPoolTrust(in.GAAD, in.Resources, in.IdentityPoolsUnread)
-	outsiders = append(outsiders, poolOutsiders...)
-	webIdentityTrust = append(webIdentityTrust, poolTrust...)
+	builtinOutsiders, builtinTrust := CollectBuiltinProviderTrust(in.GAAD)
+	outsiders = slices.Concat(outsiders, poolOutsiders, builtinOutsiders)
+	webIdentityTrust = slices.Concat(webIdentityTrust, poolTrust, builtinTrust)
 	warnUnreadScps(in.GAAD.AccountID, in.OrgPolicies)
 
 	m := &Model{
