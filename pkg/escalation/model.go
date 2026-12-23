@@ -99,6 +99,13 @@ const (
 	ResourceTypeAthenaWorkgroup  ResourceType = "athena_workgroup"
 	ResourceTypeSageMakerSpace   ResourceType = "sagemaker_space"
 	ResourceTypeGlueJob          ResourceType = "glue_job"
+
+	ResourceTypeAppRunnerService          ResourceType = "apprunner_service"
+	ResourceTypeCodeInterpreter           ResourceType = "bedrock_agentcore_code_interpreter_custom"
+	ResourceTypeEC2LaunchTemplate         ResourceType = "ec2_launch_template"
+	ResourceTypeGlueDevEndpoint           ResourceType = "glue_devendpoint"
+	ResourceTypeSageMakerNotebookInstance ResourceType = "sagemaker_notebook_instance"
+	ResourceTypeStateMachine              ResourceType = "states_statemachine"
 )
 
 // Resource is a non-IAM resource in the model.
