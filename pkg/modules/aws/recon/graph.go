@@ -57,6 +57,7 @@ type AWSGraphModule struct {
 	appRunnerServices     store.Map[output.AWSResource]
 	ecsTaskDefinitions    store.Map[output.AWSResource]
 	ecsClusters           store.Map[output.AWSResource]
+	ecsExecTasks          store.Map[output.AWSResource]
 	sfnStateMachines      store.Map[output.AWSResource]
 	sageMakerNotebooks    store.Map[output.AWSResource]
 	lambdaFunctions       store.Map[output.AWSResource]
@@ -163,6 +164,9 @@ func (m *AWSGraphModule) collectInputs() error {
 	m.collectAppRunnerServices(&eg, m.GraphConfig, provider, skipReport)
 	m.collectECSTaskDefinitions(&eg, m.GraphConfig, provider, skipReport)
 	m.collectECSClusters(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectECSExecTasks(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectSFNStateMachines(&eg, m.GraphConfig, provider, skipReport)
 	m.collectSageMakerNotebookInstances(&eg, m.GraphConfig, provider, skipReport)
 	m.collectLambdaFunctions(&eg, m.GraphConfig, provider, skipReport)
@@ -231,6 +235,7 @@ func (m *AWSGraphModule) collectInputs() error {
 		m.appRunnerServices,
 		m.ecsTaskDefinitions,
 		m.ecsClusters,
+		m.ecsExecTasks,
 		m.sfnStateMachines,
 		m.sageMakerNotebooks,
 		m.launchTemplates,
@@ -569,6 +574,12 @@ func (m *AWSGraphModule) collectECSClusters(eg *errgroup.Group, c GraphConfig, p
 	m.collectResources(eg, c, "ECS clusters", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewECSClusterEnumerator(o, p, s)
 	}, &m.ecsClusters)
+}
+
+func (m *AWSGraphModule) collectECSExecTasks(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "ECS tasks with ECS Exec", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewECSExecTaskEnumerator(o, p, s)
+	}, &m.ecsExecTasks)
 }
 
 func (m *AWSGraphModule) collectSFNStateMachines(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
