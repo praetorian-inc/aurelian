@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -56,4 +57,44 @@ func TestMapsCanBeCreatedInParallel(t *testing.T) {
 		wg.Wait()
 	}
 	require.NoError(t, CloseCache())
+}
+
+// After an interrupt, a scan must not go on as if the account were empty.
+func TestStopCacheHoldsBackEveryUseOfAMap(t *testing.T) {
+	require.NoError(t, CloseCache())
+	temp := t.TempDir()
+	t.Setenv("TMPDIR", temp)
+	t.Setenv("TMP", temp) // Windows
+	m := NewMap[string]()
+	m.Set("key", "value")
+	require.Equal(t, 1, m.Len())
+
+	StopCache()
+	t.Cleanup(func() {
+		stopped.Store(false)
+		cacheMu.Unlock()
+	})
+	left, err := os.ReadDir(temp)
+	require.NoError(t, err)
+	assert.Empty(t, left)
+
+	returned := make(chan string, 4)
+	for name, use := range map[string]func(){
+		"Get":   func() { m.Get("key") },
+		"Len":   func() { m.Len() },
+		"Range": func() { m.Range(func(string, string) bool { return true }) },
+		"RangeWithKeyFilter": func() {
+			m.RangeWithKeyFilter(func(string) bool { return true }, func(string, string) bool { return true })
+		},
+	} {
+		go func() {
+			use()
+			returned <- name
+		}()
+	}
+	select {
+	case name := <-returned:
+		t.Errorf("%s returned without the data", name)
+	case <-time.After(200 * time.Millisecond):
+	}
 }

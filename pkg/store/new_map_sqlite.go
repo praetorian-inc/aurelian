@@ -5,6 +5,7 @@ package store
 import (
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -48,10 +49,23 @@ func NewMapMethods[T any]() MapMethods[T] {
 
 	m, err := NewSQLiteMap[T](db)
 	if err != nil {
+		waitIfStopped()
 		panic(fmt.Sprintf("store: failed to create sqlite map: %v", err))
 	}
 
 	return m
+}
+
+// StopCache deletes the database files while the scan still runs, because the
+// process is about to exit. From then on, every use of a map whose data is gone
+// waits for the exit. Otherwise the scan would continue with empty maps and write
+// a result that looks complete.
+func StopCache() {
+	stopped.Store(true)
+	cacheMu.Lock() // never unlocked, so that no new database is created
+	if err := deleteCache(); err != nil {
+		slog.Warn("could not delete the temporary cache", "error", err)
+	}
 }
 
 // CloseCache closes the shared database and deletes its files. Call it before the
@@ -60,6 +74,11 @@ func NewMapMethods[T any]() MapMethods[T] {
 func CloseCache() error {
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
+	return deleteCache()
+}
+
+// deleteCache needs cacheMu.
+func deleteCache() error {
 	if cacheDB == nil {
 		return nil
 	}

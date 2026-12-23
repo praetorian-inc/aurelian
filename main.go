@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"sync"
 	"syscall"
 
 	"github.com/praetorian-inc/aurelian/cmd"
@@ -31,13 +32,25 @@ func main() {
 // run deletes the files of the disk-backed store when the command ends, also after
 // an error or an interrupt.
 func run() int {
-	defer closeCache()
+	// Whoever ends the program first keeps this lock, so that the other one waits
+	// for the exit and does not change the exit code.
+	var ending sync.Mutex
+	defer func() {
+		ending.Lock()
+		closeCache()
+	}()
 
 	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
+		// nohup and background jobs of scripts ignore some signals. Keep that.
+		if !signal.Ignored(sig) {
+			signal.Notify(signals, sig)
+		}
+	}
 	go func() {
 		sig := <-signals
-		closeCache()
+		ending.Lock()
+		store.StopCache()
 		code := 1
 		if number, ok := sig.(syscall.Signal); ok {
 			code = 128 + int(number)

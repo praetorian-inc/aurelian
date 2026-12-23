@@ -9,5 +9,8 @@ func NewMapMethods[T any]() MapMethods[T] {
 	return NewMemoryMap[T]()
 }
 
+// StopCache is a no-op for the in-memory backend.
+func StopCache() {}
+
 // CloseCache is a no-op for the in-memory backend.
 func CloseCache() error { return nil }
