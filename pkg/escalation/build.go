@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
-	"github.com/praetorian-inc/aurelian/pkg/aws/iam"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/store"
 	"github.com/praetorian-inc/aurelian/pkg/types"
@@ -38,7 +37,10 @@ func serviceTrustConfidence(role types.RoleDetail, service string) float64 {
 	}
 	confidence, conditionallyDenied := 0.0, false
 	for _, statement := range *role.AssumeRolePolicyDocument.Statement {
-		if !slices.ContainsFunc(assumingServices(statement), func(s string) bool { return s == "*" || s == service }) {
+		// "*" stands for the services that call sts:AssumeRole, so not for Cognito.
+		if !slices.ContainsFunc(assumingServices(statement), func(s string) bool {
+			return s == service || s == "*" && service != identityPoolService
+		}) {
 			continue
 		}
 		deny := strings.EqualFold(statement.Effect, "Deny")
@@ -59,28 +61,43 @@ func serviceTrustConfidence(role types.RoleDetail, service string) float64 {
 	return confidence
 }
 
-// assumingServices lists the services whose sts:AssumeRole a trust policy
-// statement allows or denies. Names are in lower case, without the suffix that
-// some have in the China partition (ec2.amazonaws.com.cn).
+// identityPoolService gives a role to the users of a Cognito identity pool. Unlike
+// other services, it is a Federated principal and calls AssumeRoleWithWebIdentity.
+const identityPoolService = "cognito-identity.amazonaws.com"
+
+// assumingServices lists the services to which a trust policy statement allows or
+// denies the role. Names are in lower case, without the suffix that some have in
+// the China partition (ec2.amazonaws.com.cn).
 func assumingServices(statement types.PolicyStatement) []string {
-	if statement.Principal == nil || statement.Principal.Service == nil {
-		return nil
-	}
-	matches := func(pattern string) bool { return iam.MatchesPattern(pattern, "sts:AssumeRole") }
-	listed := statement.Action != nil && slices.ContainsFunc(*statement.Action, matches)
-	notExcluded := statement.NotAction != nil && !slices.ContainsFunc(*statement.NotAction, matches)
-	if !listed && !notExcluded {
+	if statement.Principal == nil {
 		return nil
 	}
 	var services []string
-	for _, service := range *statement.Principal.Service {
-		services = append(services, strings.TrimSuffix(strings.ToLower(service), ".cn"))
+	if statement.Principal.Service != nil && coversSTSAction(statement, "sts:AssumeRole") {
+		for _, service := range *statement.Principal.Service {
+			services = append(services, strings.TrimSuffix(strings.ToLower(service), ".cn"))
+		}
+	}
+	if statement.Principal.Federated != nil && coversSTSAction(statement, "sts:AssumeRoleWithWebIdentity") &&
+		slices.ContainsFunc(*statement.Principal.Federated, func(p string) bool { return p == "*" || isIdentityPoolService(p) }) {
+		services = append(services, identityPoolService)
 	}
 	return services
 }
 
+// isIdentityPoolService also recognizes the names of other partitions, such as
+// cognito-identity-us-gov.amazonaws.com and cognito-identity.us-gov-east-1.amazonaws.com.
+// For China, AWS documents cognito-identity.cn-north-1.amazonaws.com.cn only as the
+// issuer of the tokens, not as a principal of trust policies.
+func isIdentityPoolService(principal string) bool {
+	name, isService := strings.CutSuffix(strings.TrimSuffix(strings.ToLower(principal), ".cn"), ".amazonaws.com")
+	return isService && (name == "cognito-identity" || name == "cognito-identity-us-gov" || strings.HasPrefix(name, "cognito-identity."))
+}
+
 // serviceTrustFacts reports the AWS services that may assume a role. Services
-// that an unconditional Deny blocks are omitted.
+// that an unconditional Deny blocks are omitted. A condition that names one
+// identity pool makes the trust in Cognito unconfirmed and never rules it out:
+// whoever may change the roles of that pool can use the role.
 func serviceTrustFacts(role types.RoleDetail) []StructuralFact {
 	if role.AssumeRolePolicyDocument.Statement == nil {
 		return nil
