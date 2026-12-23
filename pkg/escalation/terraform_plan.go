@@ -26,6 +26,12 @@ type terraformPlan struct {
 			Value any `json:"value"`
 		} `json:"outputs"`
 	} `json:"planned_values"`
+	ResourceChanges []struct {
+		Address string `json:"address"`
+		Change  struct {
+			Actions []string `json:"actions"`
+		} `json:"change"`
+	} `json:"resource_changes"`
 	Configuration struct {
 		RootModule terraformConfigModule `json:"root_module"`
 	} `json:"configuration"`
@@ -118,6 +124,8 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			opts.AccountID: {IAMGAAD: true},
 		},
 	}
+
+	snapshot.CollectionCoverage[opts.AccountID].RoleInstanceProfiles = plan.createsEveryRole(planned)
 
 	arnsByAddress := make(map[string]string)
 	for _, resource := range planned {
