@@ -10,7 +10,7 @@ import (
 func TestTerraformPlanCodeInterpreter(t *testing.T) {
 	const (
 		role = "arn:aws:iam::111111111111:role/interpreter"
-		tag  = `"tags":{"aurelian:simulated-code-interpreter-id":"calc-abc123"}`
+		tag  = `"tags":{"aurelian:simulated-code-interpreter-id":"calc-a1B2c3D4e5"}`
 	)
 	convert := func(t *testing.T, values, expressions string) (*Model, error) {
 		t.Helper()
@@ -29,15 +29,15 @@ func TestTerraformPlanCodeInterpreter(t *testing.T) {
 		values, expressions, wantID string
 		wantRole                    bool
 	}{
-		"role ARN":             {tag + `,"execution_role_arn":"` + role + `"`, "", "calc-abc123", true},
-		"role of the plan":     {tag, `"execution_role_arn":{"references":["aws_iam_role.r.arn","aws_iam_role.r"]}`, "calc-abc123", true},
-		"no role":              {tag + `,"execution_role_arn":null`, "", "calc-abc123", false},
-		"existing interpreter": {`"code_interpreter_id":"calc-real","execution_role_arn":"` + role + `"`, "", "calc-real", true},
+		"role ARN":             {tag + `,"execution_role_arn":"` + role + `"`, "", "calc-a1B2c3D4e5", true},
+		"role of the plan":     {tag, `"execution_role_arn":{"references":["aws_iam_role.r.arn","aws_iam_role.r"]}`, "calc-a1B2c3D4e5", true},
+		"no role":              {tag + `,"execution_role_arn":null`, "", "calc-a1B2c3D4e5", false},
+		"existing interpreter": {`"code_interpreter_id":"calc-f6G7h8I9j0","execution_role_arn":"` + role + `"`, "", "calc-f6G7h8I9j0", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			model, err := convert(t, tc.values, tc.expressions)
 			require.NoError(t, err)
-			arn := "arn:aws:bedrock-agentcore:us-east-1:111111111111:code-interpreter/" + tc.wantID
+			arn := "arn:aws:bedrock-agentcore:us-east-1:111111111111:code-interpreter-custom/" + tc.wantID
 			var got []StructuralFact
 			for _, fact := range model.StructuralFacts {
 				if fact.Type == FactBedrockInterpreterRole {

@@ -33,7 +33,7 @@ func appendTerraformCodeInterpreter(snapshot *CollectionSnapshot, resource terra
 	}
 	snapshot.Resources = append(snapshot.Resources, output.AWSResource{
 		ResourceType: "AWS::BedrockAgentCore::CodeInterpreter", ResourceID: id, AccountRef: opts.AccountID, Region: opts.Region,
-		ARN:        fmt.Sprintf("arn:%s:bedrock-agentcore:%s:%s:code-interpreter/%s", opts.Partition, opts.Region, opts.AccountID, id),
+		ARN:        fmt.Sprintf("arn:%s:bedrock-agentcore:%s:%s:code-interpreter-custom/%s", opts.Partition, opts.Region, opts.AccountID, id),
 		Properties: map[string]any{"Name": stringValue(resource.Values, "name"), "ExecutionRoleArn": role},
 	})
 }

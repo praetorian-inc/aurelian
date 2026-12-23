@@ -1084,7 +1084,7 @@ func TestCollectStructuralFacts_SageMakerNotebookRole(t *testing.T) {
 func TestCollectStructuralFacts_BedrockInterpreterRole(t *testing.T) {
 	gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
 	resources := store.NewMap[output.AWSResource]()
-	interpreterARN := "arn:aws:bedrock-agentcore:us-east-1:111111111111:code-interpreter/my-interpreter"
+	interpreterARN := "arn:aws:bedrock-agentcore:us-east-1:111111111111:code-interpreter-custom/my-interpreter"
 	roleARN := "arn:aws:iam::111111111111:role/BedrockInterpreterRole"
 	resources.Set(interpreterARN, output.AWSResource{
 		ResourceType: "AWS::BedrockAgentCore::CodeInterpreter",
@@ -1130,15 +1130,15 @@ func TestCollectStructuralFacts_GlueNotebookBedrockWithoutRole(t *testing.T) {
 		ARN:          "arn:aws:sagemaker:us-east-1:111111111111:notebook-instance/missing",
 		AccountRef:   "111111111111",
 	})
-	resources.Set("arn:aws:bedrock-agentcore:us-east-1:111111111111:code-interpreter/empty", output.AWSResource{
+	resources.Set("arn:aws:bedrock-agentcore:us-east-1:111111111111:code-interpreter-custom/empty", output.AWSResource{
 		ResourceType: "AWS::BedrockAgentCore::CodeInterpreter",
-		ARN:          "arn:aws:bedrock-agentcore:us-east-1:111111111111:code-interpreter/empty",
+		ARN:          "arn:aws:bedrock-agentcore:us-east-1:111111111111:code-interpreter-custom/empty",
 		AccountRef:   "111111111111",
 		Properties:   map[string]any{"ExecutionRoleArn": ""},
 	})
-	resources.Set("arn:aws:bedrock-agentcore:us-east-1:111111111111:code-interpreter/missing", output.AWSResource{
+	resources.Set("arn:aws:bedrock-agentcore:us-east-1:111111111111:code-interpreter-custom/missing", output.AWSResource{
 		ResourceType: "AWS::BedrockAgentCore::CodeInterpreter",
-		ARN:          "arn:aws:bedrock-agentcore:us-east-1:111111111111:code-interpreter/missing",
+		ARN:          "arn:aws:bedrock-agentcore:us-east-1:111111111111:code-interpreter-custom/missing",
 		AccountRef:   "111111111111",
 	})
 
