@@ -25,7 +25,8 @@ type fakeAWSResponse struct {
 }
 
 // fakeAWS answers SDK requests at the HTTP layer, routed by operation name
-// (X-Amz-Target for JSON protocols, Action for query protocols), and records
+// (X-Amz-Target for JSON protocols, Action for query protocols, method and path
+// for REST protocols), and records
 // every request body so tests can assert what was sent.
 type fakeAWS struct {
 	t        *testing.T
@@ -69,6 +70,10 @@ func (f *fakeAWS) RoundTrip(req *http.Request) (*http.Response, error) {
 	} else if form, err := url.ParseQuery(string(body)); err == nil {
 		operation = form.Get("Action")
 		query = true
+	}
+	if operation == "" { // REST protocols
+		operation = req.Method + " " + req.URL.Path
+		query = false
 	}
 
 	f.mu.Lock()
