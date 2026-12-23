@@ -33,9 +33,13 @@ type AWSCommonRecon struct {
 	resolved   []string // the list that PostBind put into Regions
 }
 
-func (c *AWSCommonRecon) PostBind(_ Config, _ Module) error {
+func (c *AWSCommonRecon) PostBind(cfg Config, _ Module) error {
 	if len(c.Regions) == 1 && strings.EqualFold(c.Regions[0], "all") {
-		resolved, source, err := helpers.EnabledRegionsWithSource(context.TODO(), c.Profile, c.ProfileDir)
+		ctx := cfg.Context
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		resolved, source, err := helpers.EnabledRegionsWithSource(ctx, c.Profile, c.ProfileDir)
 		if err != nil {
 			return fmt.Errorf("resolving regions: %w", err)
 		}

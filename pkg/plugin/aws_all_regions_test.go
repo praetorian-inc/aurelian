@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -73,4 +74,12 @@ func TestAllRegionsIsDecidedAgainForEachRun(t *testing.T) {
 		require.NoError(t, runPostBinders(Config{}, nil, module))
 		assert.Equal(t, run.want, module.AllRegions, run.regions)
 	}
+}
+
+func TestRegionLookupEndsWithTheContext(t *testing.T) {
+	startFakeRegionList(t, false)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	c := &AWSCommonRecon{Regions: []string{"all"}}
+	assert.ErrorIs(t, c.PostBind(Config{Context: ctx}, nil), context.Canceled)
 }
