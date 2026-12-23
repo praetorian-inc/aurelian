@@ -110,6 +110,7 @@ func scpStatements(principalArn string, orgPolicies *orgpolicies.OrgPolicies) []
 // indexResourcePolicyGrants scans all resource policies and builds a map of
 // principal ARN → PolicyStatements for grants found in resource policies.
 // This covers spec section 3.4 point 5: resource-policy-only grants.
+// A grant covers no more than the resource that has the policy.
 func indexResourcePolicyGrants(resources store.Map[output.AWSResource]) map[string][]PolicyStatement {
 	grants := make(map[string][]PolicyStatement)
 	resources.Range(func(_ string, r output.AWSResource) bool {
@@ -125,8 +126,7 @@ func indexResourcePolicyGrants(resources store.Map[output.AWSResource]) map[stri
 				continue
 			}
 			actions := expandStmtActions(&stmt)
-			resources := expandStmtResources(&stmt)
-			conditions := convertConditions(stmt.Condition)
+			covered := resourcePolicyScope(r, &stmt)
 			source := fmt.Sprintf("resource_policy:%s", r.ARN)
 
 			for _, principal := range principals {
@@ -134,11 +134,15 @@ func indexResourcePolicyGrants(resources store.Map[output.AWSResource]) map[stri
 					continue // skip wildcard principals — too noisy
 				}
 				for _, action := range actions {
-					for _, resource := range resources {
+					for _, resource := range covered {
+						conditions := convertConditions(stmt.Condition)
+						if resource.doubt != nil {
+							conditions = append(conditions, *resource.doubt)
+						}
 						grants[principal] = append(grants[principal], PolicyStatement{
 							Effect:     "Allow",
 							Action:     action,
-							Resource:   resource,
+							Resource:   resource.pattern,
 							Source:     source,
 							Conditions: conditions,
 						})
