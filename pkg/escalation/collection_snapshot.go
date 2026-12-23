@@ -37,7 +37,9 @@ type CollectionSnapshot struct {
 	Attacker           string                             `json:"attacker,omitempty"`
 	CollectionCoverage map[string]*CollectionCoverage     `json:"collection_coverage,omitempty"`
 	CollectionErrors   []CollectionError                  `json:"collection_errors,omitempty"`
-	Unknowns           []CollectionUnknown                `json:"unknowns,omitempty"`
+	// IdentityPoolsRead is set if all Cognito identity pools were read.
+	IdentityPoolsRead bool                `json:"identity_pools_read"`
+	Unknowns          []CollectionUnknown `json:"unknowns,omitempty"`
 }
 
 // LoadCollectionSnapshot decodes and validates an offline collector replay.
@@ -76,6 +78,8 @@ func (s *CollectionSnapshot) Assemble() (*Model, error) {
 		Attacker:           s.Attacker,
 		CollectionCoverage: s.CollectionCoverage,
 		CollectionErrors:   s.CollectionErrors,
+
+		IdentityPoolsUnread: !s.IdentityPoolsRead,
 	})
 }
 
