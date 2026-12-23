@@ -46,12 +46,14 @@ type AWSGraphModule struct {
 	batchJobDefs          store.Map[output.AWSResource]
 	batchJobQueues        store.Map[output.AWSResource]
 	codeInterpreters      store.Map[output.AWSResource]
+	bedrockRuntimes       store.Map[output.AWSResource]
 	codeBuildProjects     store.Map[output.AWSResource]
 	glueJobs              store.Map[output.AWSResource]
 	glueDevEndpoints      store.Map[output.AWSResource]
 	appRunnerServices     store.Map[output.AWSResource]
 	ecsTaskDefinitions    store.Map[output.AWSResource]
 	ecsClusters           store.Map[output.AWSResource]
+	ecsExecTasks          store.Map[output.AWSResource]
 	sfnStateMachines      store.Map[output.AWSResource]
 	sageMakerNotebooks    store.Map[output.AWSResource]
 	lambdaFunctions       store.Map[output.AWSResource]
@@ -138,12 +140,18 @@ func (m *AWSGraphModule) collectInputs() error {
 		m.collectBatchJobQueues(&eg, m.GraphConfig, provider, skipReport)
 	}
 	m.collectCodeInterpreters(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectBedrockRuntimes(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectCodeBuildProjects(&eg, m.GraphConfig, provider, skipReport)
 	m.collectGlueJobs(&eg, m.GraphConfig, provider, skipReport)
 	m.collectGlueDevEndpoints(&eg, m.GraphConfig, provider, skipReport)
 	m.collectAppRunnerServices(&eg, m.GraphConfig, provider, skipReport)
 	m.collectECSTaskDefinitions(&eg, m.GraphConfig, provider, skipReport)
 	m.collectECSClusters(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectECSExecTasks(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectSFNStateMachines(&eg, m.GraphConfig, provider, skipReport)
 	m.collectSageMakerNotebookInstances(&eg, m.GraphConfig, provider, skipReport)
 	m.collectLambdaFunctions(&eg, m.GraphConfig, provider, skipReport)
@@ -205,6 +213,7 @@ func (m *AWSGraphModule) collectInputs() error {
 	// cluster resource; the ecs_execute_command privesc method then reaches the target via the
 	// task definition's HAS_ROLE.
 	for _, collected := range []store.Map[output.AWSResource]{
+		m.bedrockRuntimes,
 		m.cfnStackSets,
 		m.codeBuildProjects,
 		m.glueJobs,
@@ -213,6 +222,7 @@ func (m *AWSGraphModule) collectInputs() error {
 		m.batchJobQueues,
 		m.ecsTaskDefinitions,
 		m.ecsClusters,
+		m.ecsExecTasks,
 		m.sfnStateMachines,
 		m.sageMakerNotebooks,
 		m.launchTemplates,
@@ -414,6 +424,12 @@ func (m *AWSGraphModule) collectCodeInterpreters(eg *errgroup.Group, c GraphConf
 	}, &m.codeInterpreters)
 }
 
+func (m *AWSGraphModule) collectBedrockRuntimes(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "Bedrock AgentCore runtimes", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewBedrockRuntimeEnumerator(o, p, s)
+	}, &m.bedrockRuntimes)
+}
+
 func (m *AWSGraphModule) collectCloudFormationStackSets(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "CloudFormation stack sets", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewCloudFormationStackSetEnumerator(o, p, s)
@@ -454,6 +470,12 @@ func (m *AWSGraphModule) collectECSClusters(eg *errgroup.Group, c GraphConfig, p
 	m.collectResources(eg, c, "ECS clusters", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewECSClusterEnumerator(o, p, s)
 	}, &m.ecsClusters)
+}
+
+func (m *AWSGraphModule) collectECSExecTasks(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "ECS tasks with ECS Exec", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewECSExecTaskEnumerator(o, p, s)
+	}, &m.ecsExecTasks)
 }
 
 func (m *AWSGraphModule) collectSFNStateMachines(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {

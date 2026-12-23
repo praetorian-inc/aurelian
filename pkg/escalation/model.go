@@ -230,11 +230,17 @@ type StructuralFactType string
 
 const (
 	FactLambdaExecutionRole    StructuralFactType = "lambda_execution_role"
+	FactBedrockRuntimeRole     StructuralFactType = "bedrock_runtime_role"
+	FactBedrockRuntimeEndpoint StructuralFactType = "bedrock_runtime_endpoint"
 	FactInstanceProfile        StructuralFactType = "instance_profile"
 	FactTrustRelationship      StructuralFactType = "trust_relationship"
 	FactServiceTrust           StructuralFactType = "service_trust"
 	FactCodeBuildServiceRole   StructuralFactType = "codebuild_service_role"
 	FactECSTaskRole            StructuralFactType = "ecs_task_role"
+	// Running task that accepts ecs:ExecuteCommand to its task role.
+	FactECSExecTaskRole StructuralFactType = "ecs_exec_task_role"
+	// The same task to its cluster. ExecuteCommand needs a grant on both.
+	FactECSTaskCluster StructuralFactType = "ecs_task_cluster"
 	FactAthenaWorkgroupRole    StructuralFactType = "athena_workgroup_role"
 	FactSageMakerSpaceRole     StructuralFactType = "sagemaker_space_role"
 	FactGlueEndpointRole       StructuralFactType = "glue_endpoint_role"

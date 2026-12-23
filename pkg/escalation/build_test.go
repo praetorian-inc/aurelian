@@ -498,6 +498,14 @@ func TestCollectResources_EmptyResources(t *testing.T) {
 	assert.Empty(t, result)
 }
 
+func TestCollectStructuralFacts_ECSTaskCluster(t *testing.T) {
+	resources := store.NewMap[output.AWSResource]()
+	resources.Set("from", output.AWSResource{ResourceType: "AWS::ECS::Task", ARN: "from", Properties: map[string]any{"ClusterArn": "to"}})
+	resources.Set("unknown", output.AWSResource{ResourceType: "AWS::ECS::Task", ARN: "unknown"})
+	gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
+	assert.Equal(t, []StructuralFact{{Type: "ecs_task_cluster", From: "from", To: "to", Confidence: 1.0}}, CollectStructuralFacts(gaad, resources))
+}
+
 func TestCollectStructuralFacts_ECSTaskRole(t *testing.T) {
 	gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
 	resources := store.NewMap[output.AWSResource]()
@@ -637,7 +645,9 @@ func TestCollectStructuralFacts_RuntimeRoleFollowsServiceTrust(t *testing.T) {
 		resourceType, property, value, service string
 		fact                                   StructuralFactType
 	}{
+		{"AWS::ECS::Task", "TaskRoleArn", roleARN, "ecs-tasks.amazonaws.com", "ecs_exec_task_role"},
 		{"AWS::Lambda::Function", "Role", roleARN, "lambda.amazonaws.com", FactLambdaExecutionRole},
+		{"AWS::BedrockAgentCore::Runtime", "RoleArn", roleARN, "bedrock-agentcore.amazonaws.com", "bedrock_runtime_role"},
 		{"AWS::CodeBuild::Project", "ServiceRole", roleARN, "codebuild.amazonaws.com", FactCodeBuildServiceRole},
 		{"AWS::EC2::Instance", "IamInstanceProfile", profileARN, "ec2.amazonaws.com", FactInstanceProfile},
 		{"AWS::ECS::TaskDefinition", "TaskRoleArn", roleARN, "ecs-tasks.amazonaws.com", FactECSTaskRole},
@@ -1135,6 +1145,38 @@ func TestCollectStructuralFacts_BedrockInterpreterRole(t *testing.T) {
 		}
 	}
 	assert.True(t, found, "should find bedrock_interpreter_role from interpreter ARN to role ARN")
+}
+
+// A runtime that takes JWTs refuses IAM requests, and AWS refuses all requests
+// to a runtime without MMDSv2.
+func TestCollectStructuralFacts_BedrockRuntimeMustAcceptIAMRequests(t *testing.T) {
+	for _, tc := range []struct {
+		inboundAuth string
+		mmdsv2      any
+		want        int
+	}{
+		{"IAM", true, 1},
+		{"", nil, 1}, // not collected
+		{"JWT", true, 0},
+		{"IAM", false, 0},
+	} {
+		resources := store.NewMap[output.AWSResource]()
+		resources.Set("rt", output.AWSResource{
+			ResourceType: "AWS::BedrockAgentCore::Runtime",
+			ARN:          "rt",
+			Properties:   map[string]any{"RoleArn": "arn:aws:iam::111111111111:role/R", "InboundAuth": tc.inboundAuth, "RequireMMDSV2": tc.mmdsv2},
+		})
+		gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
+		assert.Len(t, CollectStructuralFacts(gaad, resources), tc.want, "%+v", tc)
+	}
+}
+
+func TestCollectStructuralFacts_BedrockRuntimeEndpoint(t *testing.T) {
+	resources := store.NewMap[output.AWSResource]()
+	resources.Set("from", output.AWSResource{ResourceType: "AWS::BedrockAgentCore::RuntimeEndpoint", ARN: "from", Properties: map[string]any{"AgentRuntimeArn": "to"}})
+	resources.Set("unknown", output.AWSResource{ResourceType: "AWS::BedrockAgentCore::RuntimeEndpoint", ARN: "unknown"})
+	gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
+	assert.Equal(t, []StructuralFact{{Type: "bedrock_runtime_endpoint", From: "to", To: "from", Confidence: 1.0}}, CollectStructuralFacts(gaad, resources))
 }
 
 func TestCollectStructuralFacts_GlueNotebookBedrockWithoutRole(t *testing.T) {

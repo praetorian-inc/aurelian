@@ -458,9 +458,27 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 			if roleARN, ok := extractProperty(r, "Role"); ok {
 				facts = appendRuntimeRoleFact(facts, gaad, FactLambdaExecutionRole, r.ARN, roleARN, "lambda.amazonaws.com")
 			}
+		case "AWS::BedrockAgentCore::RuntimeEndpoint":
+			if runtimeARN, _ := extractProperty(r, "AgentRuntimeArn"); runtimeARN != "" {
+				facts = append(facts, StructuralFact{Type: FactBedrockRuntimeEndpoint, From: runtimeARN, To: r.ARN, Confidence: 1.0})
+			}
+		case "AWS::BedrockAgentCore::Runtime":
+			// A runtime that takes JWTs refuses IAM requests, and AWS refuses all
+			// requests to a runtime without MMDSv2.
+			if r.Properties["InboundAuth"] == "JWT" || r.Properties["RequireMMDSV2"] == false {
+				return true
+			}
+			roleARN, _ := extractProperty(r, "RoleArn")
+			facts = appendRuntimeRoleFact(facts, gaad, FactBedrockRuntimeRole, r.ARN, roleARN, "bedrock-agentcore.amazonaws.com")
 		case "AWS::CodeBuild::Project":
 			if roleARN, ok := extractProperty(r, "ServiceRole"); ok {
 				facts = appendRuntimeRoleFact(facts, gaad, FactCodeBuildServiceRole, r.ARN, roleARN, "codebuild.amazonaws.com")
+			}
+		case "AWS::ECS::Task":
+			roleARN, _ := extractProperty(r, "TaskRoleArn")
+			facts = appendRuntimeRoleFact(facts, gaad, FactECSExecTaskRole, r.ARN, roleARN, "ecs-tasks.amazonaws.com")
+			if clusterARN, _ := extractProperty(r, "ClusterArn"); clusterARN != "" {
+				facts = append(facts, StructuralFact{Type: FactECSTaskCluster, From: r.ARN, To: clusterARN, Confidence: 1.0})
 			}
 		case "AWS::EC2::Instance":
 			if profileRef, ok := extractProperty(r, "IamInstanceProfile"); ok {
