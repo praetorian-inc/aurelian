@@ -3,6 +3,7 @@ package enumeration
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -164,7 +165,11 @@ func (d *deploymentGroupLister) listInstances() error {
 	for paginator.HasMorePages() {
 		page, err := paginator.NextPage(context.Background())
 		if err != nil {
-			return d.skip(err, "ec2", "DescribeInstances")
+			err = d.skip(err, "ec2", "DescribeInstances")
+			if err == nil {
+				slog.Warn("could not list all instances, so targets of CodeDeploy deployment groups are missing", "region", d.region)
+			}
+			return err
 		}
 		for _, reservation := range page.Reservations {
 			d.instances = append(d.instances, reservation.Instances...)
