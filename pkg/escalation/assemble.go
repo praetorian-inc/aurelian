@@ -64,6 +64,8 @@ func Assemble(in AssembleInput) (*Model, error) {
 		},
 	}
 
+	m.StructuralFacts = append(m.StructuralFacts, in.PlaintextAccessKeys...)
+
 	if len(in.CollectionCoverage) > 0 {
 		if in.Coverage != nil {
 			return nil, fmt.Errorf("Assemble: Coverage and CollectionCoverage are mutually exclusive")
@@ -86,8 +88,6 @@ func Assemble(in AssembleInput) (*Model, error) {
 			m.CollectionErrors = append(m.CollectionErrors, errs...)
 		}
 	}
-
-	m.StructuralFacts = append(m.StructuralFacts, in.PlaintextAccessKeys...)
 
 	switch in.PermissionFormat {
 	case "evaluated_triples":

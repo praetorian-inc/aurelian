@@ -509,6 +509,8 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 	}
 
 	solverModel, err := escalation.Assemble(escalation.AssembleInput{
+		PlaintextAccessKeys: m.plaintextAccessKeys(coverage),
+
 		GAAD:             m.gaadData,
 		OrgPolicies:      m.OrgPolicies,
 		Resources:        m.resourcesWithPolicies,
@@ -516,8 +518,6 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 		Coverage:         coverage,
 		PermissionFormat: m.PermissionFormat,
 		Attacker:         m.Attacker,
-
-		PlaintextAccessKeys: m.plaintextAccessKeys(coverage),
 	})
 	if err != nil {
 		return fmt.Errorf("assembling escalation model: %w", err)
