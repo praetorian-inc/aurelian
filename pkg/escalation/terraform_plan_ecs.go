@@ -80,6 +80,7 @@ func appendTerraformECSTaskDefinitions(snapshot *CollectionSnapshot, data []byte
 				continue
 			}
 		}
+		arns[resource.Address] = arn
 		snapshot.Resources = append(snapshot.Resources, output.AWSResource{
 			ResourceType: "AWS::ECS::TaskDefinition", ResourceID: family, AccountRef: opts.AccountID, Region: opts.Region,
 			ARN: arn, Properties: map[string]any{"Family": family, "TaskRoleArn": role},
