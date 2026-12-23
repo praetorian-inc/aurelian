@@ -450,6 +450,39 @@ func TestMergeModels_JSONSerializable(t *testing.T) {
 	assert.Len(t, principals, 2)
 }
 
+// The solver rejects a model that has null for a required list.
+func TestMergeModels_EmptyListsStayLists(t *testing.T) {
+	source := func(accountID string) *Model {
+		arn := "arn:aws:iam::" + accountID + ":role/R"
+		return accountModel(accountID, []Principal{{ARN: arn, Account: accountID, Type: PrincipalTypeRole}}, []PolicySummaryEntry{
+			{Principal: arn, EffectiveStatements: []PolicyStatement{
+				{Effect: "Deny", Action: "*", Resource: "*", Conditions: []Condition{{Key: "aws:SourceIp", Operator: "NotIpAddress", Values: []string{}}}},
+			}},
+			{Principal: arn + "2", EffectiveStatements: []PolicyStatement{}},
+		}, nil)
+	}
+	empty := func(sourceType PermissionSourceType) func(string) *Model {
+		return func(accountID string) *Model {
+			m := accountModel(accountID, []Principal{}, []PolicySummaryEntry{}, nil)
+			m.PermissionSource.Type = sourceType
+			return m
+		}
+	}
+	for name, model := range map[string]func(string) *Model{
+		"empty statements and values":   source,
+		"no principals and statements":  empty(PermSourcePolicySummary),
+		"no principals and permissions": empty(PermSourceEvaluatedTriples),
+	} {
+		for _, models := range [][]*Model{{model("111111111111")}, {model("111111111111"), model("222222222222")}} {
+			merged, err := MergeModels(models)
+			require.NoError(t, err)
+			data, err := json.Marshal(merged)
+			require.NoError(t, err)
+			assert.NotContains(t, string(data), "null", "%s, %d models", name, len(models))
+		}
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Integration: MergeModels preserves root trust for solver-side matching
 // ---------------------------------------------------------------------------
