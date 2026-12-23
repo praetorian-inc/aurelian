@@ -1377,3 +1377,46 @@ func TestMergeModels_IsAdmin_BothFalse_StaysFalse(t *testing.T) {
 	require.NotNil(t, p)
 	assert.False(t, p.IsAdmin, "IsAdmin should stay false when both models agree")
 }
+
+// The solver rejects a model that has null for a list.
+func TestMergeModels_EmptyListsAreNotNull(t *testing.T) {
+	empty := func(account string) *Model {
+		arn := "arn:aws:iam::" + account + ":user/u"
+		return &Model{
+			Version:    ModelVersion,
+			Accounts:   []Account{{ID: account}},
+			Principals: []Principal{{ARN: arn, Account: account, Type: PrincipalTypeUser}},
+			PermissionSource: PermissionSource{Type: PermSourcePolicySummary, Entries: []PolicySummaryEntry{
+				{Principal: arn, EffectiveStatements: []PolicyStatement{{
+					Effect: "Allow", Action: "s3:GetObject", Resource: "*",
+					Conditions: []Condition{{Operator: "StringEquals", Key: "aws:PrincipalTag/team", Values: []string{}}},
+				}}},
+				{Principal: arn + "2", EffectiveStatements: []PolicyStatement{}},
+			}},
+			Goal: Goal{Type: GoalReachAdmin},
+		}
+	}
+	null := empty("222222222222") // as read from a file that has null
+	null.PermissionSource.Entries[0].EffectiveStatements[0].Conditions[0].Values = nil
+	null.PermissionSource.Entries[1].EffectiveStatements = nil
+	bare := func(source PermissionSourceType) *Model {
+		return &Model{Version: ModelVersion, PermissionSource: PermissionSource{Type: source}, Goal: Goal{Type: GoalReachAdmin}}
+	}
+
+	for name, models := range map[string][]*Model{
+		"two accounts":           {empty("111111111111"), null},
+		"one account":            {null},
+		"nothing in two models":  {bare(PermSourcePolicySummary), bare(PermSourcePolicySummary)},
+		"nothing in one model":   {bare(PermSourcePolicySummary)},
+		"no triples, two models": {bare(PermSourceEvaluatedTriples), bare(PermSourceEvaluatedTriples)},
+		"no triples, one model":  {bare(PermSourceEvaluatedTriples)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			merged, err := MergeModels(models)
+			require.NoError(t, err)
+			data, err := json.Marshal(merged)
+			require.NoError(t, err)
+			assert.NotContains(t, string(data), "null")
+		})
+	}
+}

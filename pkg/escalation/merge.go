@@ -52,10 +52,13 @@ func MergeModels(models []*Model) (*Model, error) {
 		}
 	}
 
+	// Lists that are always written start empty: the solver rejects null.
 	merged := &Model{
-		Version: version,
-		Goal:    models[0].Goal,
-		Config:  copySolverConfig(models[0].Config),
+		Version:          version,
+		Goal:             models[0].Goal,
+		Config:           copySolverConfig(models[0].Config),
+		Principals:       []Principal{},
+		PermissionSource: PermissionSource{Entries: []PolicySummaryEntry{}, Triples: []EvaluatedTriple{}},
 	}
 
 	seenAccounts := make(map[string]bool)
@@ -289,13 +292,13 @@ func deepCopyConditions(src []Condition) []Condition {
 	out := make([]Condition, len(src))
 	for i, c := range src {
 		out[i] = c
-		out[i].Values = append([]string(nil), c.Values...)
+		out[i].Values = append([]string{}, c.Values...) // [] in JSON, not null
 	}
 	return out
 }
 
 func deepCopyEntry(e PolicySummaryEntry) PolicySummaryEntry {
-	e.EffectiveStatements = append([]PolicyStatement(nil), e.EffectiveStatements...)
+	e.EffectiveStatements = append([]PolicyStatement{}, e.EffectiveStatements...) // [] in JSON, not null
 	for i, s := range e.EffectiveStatements {
 		e.EffectiveStatements[i].Conditions = deepCopyConditions(s.Conditions)
 	}
@@ -345,7 +348,7 @@ func copyModel(m *Model) *Model {
 	for i, a := range m.Accounts {
 		out.Accounts[i] = deepCopyAccount(a)
 	}
-	out.Principals = append([]Principal(nil), m.Principals...)
+	out.Principals = append([]Principal{}, m.Principals...)
 	out.Resources = append([]Resource(nil), m.Resources...)
 	out.StructuralFacts = append([]StructuralFact(nil), m.StructuralFacts...)
 	out.ResourcePolicies = make([]ResourcePolicy, len(m.ResourcePolicies))
