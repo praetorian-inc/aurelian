@@ -201,21 +201,27 @@ func CollectPrincipals(gaad *types.AuthorizationAccountDetails) []Principal {
 // isAdminRole returns true if the role has admin-level access.
 // Conservative: false negatives are acceptable.
 func isAdminRole(role types.RoleDetail, gaad *types.AuthorizationAccountDetails) bool {
-	stmts := collectAllRoleStatements(role, gaad)
-	return isAdmin(stmts)
+	return isAdmin(collectAllRoleStatements(role, gaad)) && boundaryAllowsAdmin(role.PermissionsBoundary, gaad)
 }
 
 // isAdminUser returns true if the user (including group policies) has
 // admin-level access.
 func isAdminUser(user types.UserDetail, gaad *types.AuthorizationAccountDetails, groupsByName map[string]types.GroupDetail) bool {
-	stmts := collectAllUserStatements(user, gaad, groupsByName)
-	return isAdmin(stmts)
+	return isAdmin(collectAllUserStatements(user, gaad, groupsByName)) && boundaryAllowsAdmin(user.PermissionsBoundary, gaad)
 }
 
 // isAdminGroup returns true if the group's own policies grant admin-level access.
 func isAdminGroup(group types.GroupDetail, gaad *types.AuthorizationAccountDetails) bool {
 	stmts := collectAllGroupStatements(group, gaad)
 	return isAdmin(stmts)
+}
+
+// boundaryAllowsAdmin reports whether a permissions boundary leaves
+// administrative permissions in place. A boundary that was not collected is
+// ignored, as in boundaryStatements.
+func boundaryAllowsAdmin(boundary types.ManagedPolicy, gaad *types.AuthorizationAccountDetails) bool {
+	stmts := gaad.ResolveManagedPolicyStatements(boundary.PolicyArn)
+	return stmts == nil || isAdmin(*stmts)
 }
 
 // isAdmin checks two heuristics from the spec (section 3.3):
@@ -354,6 +360,15 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	var facts []StructuralFact
 	groupsByName := BuildGroupsByName(gaad)
 
+	// SetDefaultPolicyVersion can activate an administrative version that is
+	// not in force today.
+	gaad.Policies.Range(func(_ string, p types.ManagedPolicyDetail) bool {
+		if isCustomerManagedPolicyARN(p.Arn) && hasInactiveAdminVersion(p) {
+			facts = append(facts, StructuralFact{Type: FactPolicyHasAdminVersion, From: p.Arn, To: p.Arn, Confidence: 1.0})
+		}
+		return true
+	})
+
 	// Group memberships: user → group
 	gaad.Users.Range(func(_ string, u types.UserDetail) bool {
 		for _, groupName := range u.GroupList {
@@ -486,6 +501,11 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 				if roles, found := ipToRoles[profileRef]; found {
 					for _, roleARN := range roles {
 						facts = appendRuntimeRoleFact(facts, gaad, FactInstanceProfile, r.ARN, roleARN, "ec2.amazonaws.com")
+						if role, ok := gaad.Roles.Get(roleARN); ok && canRegisterWithSSM(role, gaad) {
+							if confidence := serviceTrustConfidence(role, "ec2.amazonaws.com"); confidence > 0 {
+								facts = append(facts, StructuralFact{Type: FactSSMManagedInstance, From: r.ARN, To: roleARN, Confidence: confidence})
+							}
+						}
 					}
 				}
 			}
@@ -519,6 +539,56 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	})
 
 	return facts
+}
+
+// ssmAgentActions are the calls the SSM agent makes to register an instance and
+// to receive commands. AWS supports only "*" as their resource.
+var ssmAgentActions = []string{
+	"ssm:UpdateInstanceInformation",
+	"ssmmessages:CreateControlChannel",
+	"ssmmessages:CreateDataChannel",
+	"ssmmessages:OpenControlChannel",
+	"ssmmessages:OpenDataChannel",
+}
+
+// canRegisterWithSSM reports whether an instance that runs as role can become
+// an SSM managed node. It shows that the role allows it, not that an agent is
+// running. A permissions boundary counts like it does for any other request.
+func canRegisterWithSSM(role types.RoleDetail, gaad *types.AuthorizationAccountDetails) bool {
+	identity := collectAllRoleStatements(role, gaad)
+	boundary := gaad.ResolveManagedPolicyStatements(role.PermissionsBoundary.PolicyArn)
+	for _, action := range ssmAgentActions {
+		if !allowsOnAnyResource(identity, action) || (boundary != nil && !allowsOnAnyResource(*boundary, action)) {
+			return false
+		}
+	}
+	return true
+}
+
+// allowsOnAnyResource reports whether stmts allow action on "*" without
+// conditions. A conditional Deny counts as a Deny.
+func allowsOnAnyResource(stmts []types.PolicyStatement, action string) bool {
+	allowed := false
+	for _, stmt := range stmts {
+		if !resourceMatchesStar(stmt.Resource) || stmt.Action == nil ||
+			!slices.ContainsFunc(*stmt.Action, func(a string) bool { return iam.MatchesPattern(a, action) }) {
+			continue
+		}
+		if strings.EqualFold(stmt.Effect, "Deny") {
+			return false
+		}
+		allowed = allowed || stmt.Condition == nil
+	}
+	return allowed
+}
+
+func hasInactiveAdminVersion(policy types.ManagedPolicyDetail) bool {
+	for _, version := range policy.PolicyVersionList {
+		if !version.IsDefaultVersion && version.Document.Statement != nil && isAdmin(*version.Document.Statement) {
+			return true
+		}
+	}
+	return false
 }
 
 // appendPolicyAttachmentFacts emits policy_attachment facts for customer-managed
