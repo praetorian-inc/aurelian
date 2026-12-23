@@ -19,8 +19,7 @@ type TerraformPlanOptions struct {
 }
 
 type terraformPlan struct {
-	FormatVersion string                       `json:"format_version"`
-	Variables     map[string]terraformVariable `json:"variables"`
+	FormatVersion string `json:"format_version"`
 	PlannedValues struct {
 		RootModule terraformModule `json:"root_module"`
 		Outputs    map[string]struct {
@@ -31,10 +30,6 @@ type terraformPlan struct {
 		RootModule     terraformConfigModule              `json:"root_module"`
 		ProviderConfig map[string]terraformConfigProvider `json:"provider_config"`
 	} `json:"configuration"`
-}
-
-type terraformVariable struct {
-	Value any `json:"value"`
 }
 
 type terraformConfigProvider struct {
@@ -125,7 +120,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	}
 
 	planned := flattenTerraformResources(plan.PlannedValues.RootModule)
-	configured := configurationOfPlannedResources(plan.Configuration.RootModule, planned, plan.providerRegions())
+	configured := configurationOfPlannedResources(plan.Configuration.RootModule, planned, plan.providerRegions(planned))
 	gaad := types.NewAuthorizationAccountDetails(opts.AccountID, nil, nil, nil, nil)
 	snapshot := &CollectionSnapshot{
 		Version:  CollectionSnapshotVersion,

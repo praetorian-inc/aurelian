@@ -21,24 +21,30 @@ func (o TerraformPlanOptions) inRegionOf(snapshot *CollectionSnapshot, resource 
 }
 
 // providerRegions returns the region of each provider configuration by its key, if
-// the plan shows it.
-func (p terraformPlan) providerRegions() map[string]string {
+// the plan shows it: as a constant, or as the region of the resources that have
+// none in their configuration. A region from a variable is not read, because the
+// plan does not show what the provider makes of the variable.
+func (p terraformPlan) providerRegions(planned []terraformResource) map[string]string {
 	result := make(map[string]string)
-	for key, provider := range p.Configuration.ProviderConfig {
-		var region struct {
-			Value      string   `json:"constant_value"`
-			References []string `json:"references"`
-		}
-		if json.Unmarshal(provider.Expressions["region"], &region) != nil {
+	configured := flattenTerraformConfigResources(p.Configuration.RootModule, "")
+	for _, resource := range planned {
+		config, ok := configured[terraformIndexes.ReplaceAllString(resource.Address, "")]
+		region := stringValue(resource.Values, "region")
+		if _, isConfigured := config.Expressions["region"]; !ok || isConfigured || region == "" {
 			continue
 		}
-		// Only a provider of the root module can use the inputs of the plan.
-		if len(region.References) == 1 && !strings.HasPrefix(key, "module.") {
-			if name, isVariable := strings.CutPrefix(region.References[0], "var."); isVariable {
-				region.Value, _ = p.Variables[name].Value.(string)
-			}
+		if other, ok := result[config.ProviderKey]; ok && other != region {
+			region = "" // the resources disagree
 		}
-		result[key] = region.Value
+		result[config.ProviderKey] = region
+	}
+	for key, provider := range p.Configuration.ProviderConfig {
+		var region struct {
+			Value string `json:"constant_value"`
+		}
+		if json.Unmarshal(provider.Expressions["region"], &region) == nil && region.Value != "" {
+			result[key] = region.Value
+		}
 	}
 	return result
 }
