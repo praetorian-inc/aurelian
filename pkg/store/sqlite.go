@@ -17,8 +17,9 @@ var tableCounter atomic.Int64
 // stopped is set when StopCache deletes the database under a running scan.
 var stopped atomic.Bool
 
-// waitIfStopped never returns once the database is being deleted. Call it after a
-// failed database call, before the failure looks like an empty result.
+// waitIfStopped never returns once the database is being deleted. Every read ends
+// with it, also a successful one: while the files are deleted one by one, a new
+// connection can see the database without its newest rows.
 func waitIfStopped() {
 	if stopped.Load() {
 		select {}
@@ -175,6 +176,7 @@ func (m *SQLiteMap[T]) flush() {
 }
 
 func (m *SQLiteMap[T]) Get(key string) (T, bool) {
+	defer waitIfStopped()
 	m.mu.Lock()
 
 	// Check the write buffer first (unflushed data).
@@ -199,7 +201,6 @@ func (m *SQLiteMap[T]) Get(key string) (T, bool) {
 	var raw []byte
 	err := m.stmtGet.QueryRow(key).Scan(&raw)
 	if err != nil {
-		waitIfStopped()
 		var zero T
 		return zero, false
 	}
@@ -236,6 +237,7 @@ func (m *SQLiteMap[T]) Set(key string, value T) {
 }
 
 func (m *SQLiteMap[T]) Range(fn func(string, T) bool) {
+	defer waitIfStopped()
 	m.mu.Lock()
 	m.flush()
 	m.mu.Unlock()
@@ -246,7 +248,6 @@ func (m *SQLiteMap[T]) Range(fn func(string, T) bool) {
 	// concurrent Set on this map will buffer until the next flush.
 	rows, err := m.db.Query(fmt.Sprintf("SELECT key, value FROM %s", m.table))
 	if err != nil {
-		waitIfStopped()
 		slog.Error("store: range query", "table", m.table, "error", err)
 		return
 	}
@@ -256,7 +257,6 @@ func (m *SQLiteMap[T]) Range(fn func(string, T) bool) {
 		var key string
 		var raw []byte
 		if err := rows.Scan(&key, &raw); err != nil {
-			waitIfStopped()
 			slog.Error("store: range scan", "table", m.table, "error", err)
 			continue
 		}
@@ -270,19 +270,18 @@ func (m *SQLiteMap[T]) Range(fn func(string, T) bool) {
 		}
 	}
 	if err := rows.Err(); err != nil {
-		waitIfStopped()
 		slog.Error("store: range", "table", m.table, "error", err)
 	}
 }
 
 func (m *SQLiteMap[T]) RangeWithKeyFilter(filter func(string) bool, fn func(string, T) bool) {
+	defer waitIfStopped()
 	m.mu.Lock()
 	m.flush()
 	m.mu.Unlock()
 
 	rows, err := m.db.Query(fmt.Sprintf("SELECT key, value FROM %s", m.table))
 	if err != nil {
-		waitIfStopped()
 		slog.Error("store: range query", "table", m.table, "error", err)
 		return
 	}
@@ -292,7 +291,6 @@ func (m *SQLiteMap[T]) RangeWithKeyFilter(filter func(string) bool, fn func(stri
 		var key string
 		var raw []byte
 		if err := rows.Scan(&key, &raw); err != nil {
-			waitIfStopped()
 			slog.Error("store: range scan", "table", m.table, "error", err)
 			continue
 		}
@@ -309,19 +307,18 @@ func (m *SQLiteMap[T]) RangeWithKeyFilter(filter func(string) bool, fn func(stri
 		}
 	}
 	if err := rows.Err(); err != nil {
-		waitIfStopped()
 		slog.Error("store: range", "table", m.table, "error", err)
 	}
 }
 
 func (m *SQLiteMap[T]) Len() int {
+	defer waitIfStopped()
 	m.mu.Lock()
 	m.flush()
 	m.mu.Unlock()
 
 	var count int
 	if err := m.stmtCount.QueryRow().Scan(&count); err != nil {
-		waitIfStopped()
 		slog.Error("store: count", "table", m.table, "error", err)
 		return 0
 	}
