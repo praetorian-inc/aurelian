@@ -489,6 +489,11 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 					}
 				}
 			}
+		case "AWS::CloudFormation::Stack":
+			if status, _ := extractProperty(r, "StackStatus"); updatableStackStatuses[status] {
+				roleARN, _ := extractProperty(r, "RoleARN")
+				facts = appendRuntimeRoleFact(facts, gaad, FactCloudFormationStackRole, r.ARN, roleARN, "cloudformation.amazonaws.com")
+			}
 		case "AWS::ECS::TaskDefinition":
 			if roleARN, ok := extractProperty(r, "TaskRoleArn"); ok {
 				facts = appendRuntimeRoleFact(facts, gaad, FactECSTaskRole, r.ARN, roleARN, "ecs-tasks.amazonaws.com")
@@ -563,6 +568,19 @@ func isCustomerManagedPolicyARN(policyARN string) bool {
 		return false
 	}
 	return strings.HasPrefix(parsed.Resource, "policy/")
+}
+
+// updatableStackStatuses are the statuses in which CloudFormation accepts an
+// update. An update can also resume a failed create or update, see
+// https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/stack-failure-options.html
+var updatableStackStatuses = map[string]bool{
+	"CREATE_COMPLETE":          true,
+	"CREATE_FAILED":            true,
+	"IMPORT_COMPLETE":          true,
+	"IMPORT_ROLLBACK_COMPLETE": true,
+	"UPDATE_COMPLETE":          true,
+	"UPDATE_FAILED":            true,
+	"UPDATE_ROLLBACK_COMPLETE": true,
 }
 
 // extractProperty returns a string property from an AWSResource's Properties map.

@@ -928,6 +928,46 @@ func TestCollectStructuralFacts_AccountRootTrust(t *testing.T) {
 	assert.True(t, found, "should create trust_relationship fact for account root principal")
 }
 
+func TestCollectStructuralFacts_CloudFormationStackRole(t *testing.T) {
+	const roleARN = "arn:aws:iam::111111111111:role/R"
+	want := []StructuralFact{{Type: "cloudformation_stack_role", From: "stack", To: roleARN, Confidence: 1.0}}
+	for _, tc := range []struct {
+		status, role, service string
+		want                  []StructuralFact
+	}{
+		{"CREATE_COMPLETE", roleARN, "cloudformation.amazonaws.com", want},
+		{"UPDATE_ROLLBACK_COMPLETE", roleARN, "cloudformation.amazonaws.com", want},
+		// AWS lets an update resume a failed create or update.
+		{"CREATE_FAILED", roleARN, "cloudformation.amazonaws.com", want},
+		{"UPDATE_FAILED", roleARN, "cloudformation.amazonaws.com", want},
+		{"UPDATE_ROLLBACK_FAILED", roleARN, "cloudformation.amazonaws.com", nil},
+		{"ROLLBACK_COMPLETE", roleARN, "cloudformation.amazonaws.com", nil},
+		{"REVIEW_IN_PROGRESS", roleARN, "cloudformation.amazonaws.com", nil},
+		{"UPDATE_IN_PROGRESS", roleARN, "cloudformation.amazonaws.com", nil},
+		{"CREATE_COMPLETE", "", "cloudformation.amazonaws.com", nil},
+		{"CREATE_COMPLETE", roleARN, "lambda.amazonaws.com", nil},
+	} {
+		gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{
+			Arn: roleARN, RoleName: "R",
+			AssumeRolePolicyDocument: types.Policy{Statement: &types.PolicyStatementList{{
+				Effect: "Allow", Action: &types.DynaString{"sts:AssumeRole"}, Principal: &types.Principal{Service: &types.DynaString{tc.service}},
+			}}},
+		}}, nil)
+		resources := store.NewMap[output.AWSResource]()
+		resources.Set("stack", output.AWSResource{
+			ResourceType: "AWS::CloudFormation::Stack", ARN: "stack",
+			Properties: map[string]any{"RoleARN": tc.role, "StackStatus": tc.status},
+		})
+		var got []StructuralFact
+		for _, fact := range CollectStructuralFacts(gaad, resources) {
+			if fact.From == "stack" {
+				got = append(got, fact)
+			}
+		}
+		assert.Equal(t, tc.want, got, "%+v", tc)
+	}
+}
+
 func TestCollectStructuralFacts_ServicePrincipalSkipped(t *testing.T) {
 	trustStmt := types.PolicyStatementList{
 		{
