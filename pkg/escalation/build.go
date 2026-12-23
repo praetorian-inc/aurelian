@@ -465,6 +465,14 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 			if roleARN, ok := extractProperty(r, "Role"); ok {
 				facts = appendRuntimeRoleFact(facts, gaad, FactLambdaExecutionRole, r.ARN, roleARN, "lambda.amazonaws.com")
 			}
+		case "AWS::BedrockAgentCore::Runtime":
+			// A runtime that takes JWTs refuses IAM requests, and AWS refuses all
+			// requests to a runtime without MMDSv2.
+			if r.Properties["InboundAuth"] == "JWT" || r.Properties["RequireMMDSV2"] == false {
+				return true
+			}
+			roleARN, _ := extractProperty(r, "RoleArn")
+			facts = appendRuntimeRoleFact(facts, gaad, FactBedrockRuntimeRole, r.ARN, roleARN, "bedrock-agentcore.amazonaws.com")
 		case "AWS::CodeBuild::Project":
 			if roleARN, ok := extractProperty(r, "ServiceRole"); ok {
 				facts = appendRuntimeRoleFact(facts, gaad, FactCodeBuildServiceRole, r.ARN, roleARN, "codebuild.amazonaws.com")
