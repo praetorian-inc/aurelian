@@ -125,3 +125,31 @@ func TestIsAdmin_Boundary(t *testing.T) {
 		})
 	}
 }
+
+func TestIsAdmin_AllowNotAction(t *testing.T) {
+	assumeRole := statement("Allow", "sts:AssumeRole")
+	tests := []struct {
+		name  string
+		stmts []types.PolicyStatement
+		want  bool
+	}{
+		{"everything but S3", []types.PolicyStatement{notActionStatement("Allow", "s3:*")}, true},
+		{"everything but IAM reads", []types.PolicyStatement{notActionStatement("Allow", "iam:Get*", "iam:List*")}, true},
+		{"everything but AssumeRole, which another statement allows", []types.PolicyStatement{notActionStatement("Allow", "sts:AssumeRole"), assumeRole}, true},
+		{"PowerUserAccess with iam:*", []types.PolicyStatement{notActionStatement("Allow", "iam:*", "organizations:*", "account:*"), statement("Allow", "iam:*")}, true},
+		{"harmless Deny", []types.PolicyStatement{notActionStatement("Allow", "s3:*"), statement("Deny", "s3:DeleteBucket")}, true},
+		{"Deny with a condition", []types.PolicyStatement{notActionStatement("Allow", "s3:*"), withoutMFA(statement("Deny", "*"))}, true},
+
+		{"PowerUserAccess", []types.PolicyStatement{notActionStatement("Allow", "iam:*", "organizations:*", "account:*")}, false},
+		{"everything but one needed action", []types.PolicyStatement{notActionStatement("Allow", "iam:PutRolePolicy")}, false},
+		{"everything but AssumeRole", []types.PolicyStatement{notActionStatement("Allow", "sts:AssumeRole")}, false},
+		{"with a condition", []types.PolicyStatement{withoutMFA(notActionStatement("Allow", "s3:*"))}, false},
+		{"on one resource", []types.PolicyStatement{onResource(notActionStatement("Allow", "s3:*"), "arn:aws:iam::111111111111:role/other")}, false},
+		{"all needed actions denied", []types.PolicyStatement{notActionStatement("Allow", "s3:*"), statement("Deny", allAdminActions...)}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, isAdmin(tt.stmts))
+		})
+	}
+}

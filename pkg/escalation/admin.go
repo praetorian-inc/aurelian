@@ -49,6 +49,8 @@ func isAdminWithin(stmts []types.PolicyStatement, boundary types.ManagedPolicy, 
 // allowsAdmin checks two heuristics from the spec (section 3.3):
 //  1. Allow *:* on *, OR
 //  2. iam:* on * plus sts:AssumeRole on *
+//
+// A NotAction statement counts as iam:* when it leaves out no admin action.
 func allowsAdmin(stmts []types.PolicyStatement) bool {
 	hasIAMStar := false
 	hasAssumeRoleStar := false
@@ -56,8 +58,9 @@ func allowsAdmin(stmts []types.PolicyStatement) bool {
 		if !strings.EqualFold(s.Effect, "Allow") || s.Condition != nil || !resourceMatchesStar(s.Resource) {
 			continue
 		}
-		hasIAMStar = hasIAMStar || actionMatchesPattern(s.Action, "iam:*")
-		hasAssumeRoleStar = hasAssumeRoleStar || actionMatchesPattern(s.Action, "sts:AssumeRole")
+		hasIAMStar = hasIAMStar || actionMatchesPattern(s.Action, "iam:*") ||
+			s.NotAction != nil && coversActions(s, adminActions)
+		hasAssumeRoleStar = hasAssumeRoleStar || coversAction(s, "sts:AssumeRole")
 	}
 	return hasIAMStar && hasAssumeRoleStar
 }
@@ -83,4 +86,9 @@ func coversAction(s types.PolicyStatement, action string) bool {
 		return !slices.ContainsFunc(*s.NotAction, matches)
 	}
 	return s.Action != nil && slices.ContainsFunc(*s.Action, matches)
+}
+
+// coversActions reports whether the statement applies to all of the actions.
+func coversActions(s types.PolicyStatement, actions []string) bool {
+	return !slices.ContainsFunc(actions, func(action string) bool { return !coversAction(s, action) })
 }
