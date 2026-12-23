@@ -1,14 +1,18 @@
 package recon
 
 import (
+	"context"
 	"fmt"
 	"slices"
 
+	"github.com/aws/aws-sdk-go-v2/service/cloudformation"
+	"github.com/aws/aws-sdk-go-v2/service/organizations"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/praetorian-inc/aurelian/pkg/aws/enumeration"
 	"github.com/praetorian-inc/aurelian/pkg/aws/gaad"
 	gaadpkg "github.com/praetorian-inc/aurelian/pkg/aws/iam/gaad"
+	"github.com/praetorian-inc/aurelian/pkg/aws/organization"
 	"github.com/praetorian-inc/aurelian/pkg/aws/resourcepolicies"
 	"github.com/praetorian-inc/aurelian/pkg/aws/structuralfacts"
 	"github.com/praetorian-inc/aurelian/pkg/escalation"
@@ -39,6 +43,8 @@ type AWSGraphModule struct {
 
 	log                   *plugin.Logger
 	gaadData              *types.AuthorizationAccountDetails
+	organization          *organization.Context
+	organizationErrors    []error
 	resourcesWithPolicies store.Map[output.AWSResource]
 	ec2Instances          store.Map[output.AWSResource]
 	cfnStacks             store.Map[output.AWSResource]
@@ -125,6 +131,10 @@ func (m *AWSGraphModule) collectInputs() error {
 	// so the operator always sees which (region, service) pairs were skipped, matching
 	// the prior per-collector defer behavior.
 	defer skipReport.LogSummary()
+
+	if m.Format == "escalation-solver-v1" {
+		m.collectOrganization(provider)
+	}
 
 	var eg errgroup.Group
 	m.collectAccountAuthorizationDetails(&eg, m.GraphConfig)
@@ -233,6 +243,30 @@ func (m *AWSGraphModule) collectInputs() error {
 	})
 
 	return nil
+}
+
+// collectOrganization reads the account's place in its organization. A failure
+// only leaves a gap in the model, so it does not stop the run.
+func (m *AWSGraphModule) collectOrganization(provider *enumeration.AWSConfigProvider) {
+	if len(m.Regions) == 0 {
+		return
+	}
+	// Organizations is global: the SDK picks its endpoint from the partition.
+	region := m.Regions[0]
+	cfg, err := provider.GetAWSConfig(region)
+	if err == nil {
+		var accountID string
+		if accountID, err = provider.GetAccountID(region); err == nil {
+			m.organization, m.organizationErrors = organization.Collect(context.Background(), accountID,
+				organizations.NewFromConfig(*cfg), cloudformation.NewFromConfig(*cfg))
+		}
+	}
+	if err != nil {
+		m.organizationErrors = []error{err}
+	}
+	for _, err := range m.organizationErrors {
+		m.log.Warn("organization data is incomplete: %v", err)
+	}
 }
 
 func (m *AWSGraphModule) collectAccountAuthorizationDetails(eg *errgroup.Group, c GraphConfig) {
@@ -405,7 +439,10 @@ func (m *AWSGraphModule) collectCodeInterpreters(eg *errgroup.Group, c GraphConf
 
 func (m *AWSGraphModule) collectCloudFormationStackSets(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "CloudFormation stack sets", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
-		return enumeration.NewCloudFormationStackSetEnumerator(o, p, s)
+		e := enumeration.NewCloudFormationStackSetEnumerator(o, p, s)
+		e.WithInstanceAccounts = c.Format == "escalation-solver-v1"
+		e.DelegatedAdministrator = m.organization != nil && m.organization.IsStackSetsAdministrator(m.organization.AccountID)
+		return e
 	}, &m.cfnStackSets)
 }
 
@@ -506,9 +543,14 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 		coverage.MarkAttempted(rt)
 	}
 
+	for _, err := range m.organizationErrors {
+		coverage.RecordError("organization", err.Error())
+	}
+
 	solverModel, err := escalation.Assemble(escalation.AssembleInput{
 		GAAD:             m.gaadData,
 		OrgPolicies:      m.OrgPolicies,
+		Organization:     m.organization,
 		Resources:        m.resourcesWithPolicies,
 		Relationships:    m.relationships,
 		Coverage:         coverage,
