@@ -34,3 +34,19 @@ jobs:
       build-matrix-os: ${{ github.event_name == 'pull_request' && '["linux"]' || '["linux","darwin","windows"]' }}
       build-matrix-arch: ${{ github.event_name == 'pull_request' && '["amd64"]' || '["amd64","arm64"]' }}
     secrets: inherit
+
+  # The compute tag selects the SQLite-backed store, which the job above never builds.
+  compute-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CGO_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c  # v6.4.0
+        with:
+          go-version-file: go.mod
+      - run: go build -tags compute -o /dev/null .
+      - run: go test -tags compute ./pkg/store ./pkg/modules/aws/recon
