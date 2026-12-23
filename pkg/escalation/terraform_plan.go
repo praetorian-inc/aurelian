@@ -163,6 +163,9 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 		}
 	}
 
+	if err := appendTerraformECSTaskDefinitions(snapshot, data, planned, configured, arnsByAddress, opts); err != nil {
+		return nil, err
+	}
 	for _, resource := range planned {
 		switch resource.Type {
 		case "aws_iam_user_policy":
