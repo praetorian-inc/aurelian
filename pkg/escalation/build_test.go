@@ -1417,3 +1417,19 @@ func TestCollectStructuralFacts_CodeDeployTargets(t *testing.T) {
 		}, CollectStructuralFacts(gaad, resources))
 	}
 }
+
+func TestCollectStructuralFacts_GlueJobTriggers(t *testing.T) {
+	for _, tc := range []struct {
+		active any
+		want   []StructuralFact
+	}{
+		{true, []StructuralFact{{Type: "glue_job_with_active_trigger", From: "job", To: "job", Confidence: 1.0}}},
+		{false, []StructuralFact{{Type: "glue_job_without_active_trigger", From: "job", To: "job", Confidence: 1.0}}},
+		{nil, nil}, // the triggers could not be listed
+	} {
+		resources := store.NewMap[output.AWSResource]()
+		resources.Set("job", output.AWSResource{ResourceType: "AWS::Glue::Job", ARN: "job", Properties: map[string]any{"HasActiveTrigger": tc.active}})
+		gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
+		assert.Equal(t, tc.want, CollectStructuralFacts(gaad, resources))
+	}
+}

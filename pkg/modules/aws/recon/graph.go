@@ -574,7 +574,9 @@ func (m *AWSGraphModule) collectDeploymentGroups(eg *errgroup.Group, c GraphConf
 
 func (m *AWSGraphModule) collectGlueJobs(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "Glue jobs", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
-		return enumeration.NewGlueJobEnumerator(o, p, s)
+		jobs := enumeration.NewGlueJobEnumerator(o, p, s)
+		jobs.ListTriggers = m.Format == "escalation-solver-v1"
+		return jobs
 	}, &m.glueJobs)
 }
 

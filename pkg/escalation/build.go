@@ -477,6 +477,7 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 
 	// Roles that resources run with: from resource properties.
 	resources.Range(func(_ string, r output.AWSResource) bool {
+		facts = appendGlueJobTriggerFact(facts, r)
 		switch r.ResourceType {
 		case "AWS::CodeDeploy::DeploymentGroup":
 			confidence := codeDeployTargetConfidence(r)
@@ -682,6 +683,20 @@ func extractProperty(r output.AWSResource, key string) (string, bool) {
 	}
 	s, ok := v.(string)
 	return s, ok
+}
+
+// appendGlueJobTriggerFact states whether an activated trigger surely starts a
+// Glue job, or surely does not. Otherwise the job gets no fact.
+func appendGlueJobTriggerFact(facts []StructuralFact, r output.AWSResource) []StructuralFact {
+	active, known := r.Properties["HasActiveTrigger"].(bool)
+	if r.ResourceType != "AWS::Glue::Job" || !known {
+		return facts
+	}
+	factType := FactGlueJobWithoutActiveTrigger
+	if active {
+		factType = FactGlueJobWithActiveTrigger
+	}
+	return append(facts, StructuralFact{Type: factType, From: r.ARN, To: r.ARN, Confidence: 1.0})
 }
 
 // extractStrings reads a list property. It is []any after a JSON round trip.

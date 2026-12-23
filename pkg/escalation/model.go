@@ -237,6 +237,10 @@ const (
 	FactInstanceProfile        StructuralFactType = "instance_profile"
 	// Deployment group to an instance that runs the scripts of its deployments.
 	FactCodeDeployTarget StructuralFactType = "codedeploy_deployment_target"
+	// Whether an activated trigger starts a Glue job, from the job to itself. A job
+	// has neither fact if that is not known.
+	FactGlueJobWithActiveTrigger    StructuralFactType = "glue_job_with_active_trigger"
+	FactGlueJobWithoutActiveTrigger StructuralFactType = "glue_job_without_active_trigger"
 	FactTrustRelationship      StructuralFactType = "trust_relationship"
 	FactAppRunnerServiceRole   StructuralFactType = "apprunner_service_role"
 	FactServiceTrust           StructuralFactType = "service_trust"
