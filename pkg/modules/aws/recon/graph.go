@@ -57,6 +57,7 @@ type AWSGraphModule struct {
 	batchJobQueues        store.Map[output.AWSResource]
 	eventSourceMappings   store.Map[output.AWSResource]
 	snsSubscriptions      store.Map[output.AWSResource]
+	s3Notifications       store.Map[output.AWSResource]
 	codeInterpreters      store.Map[output.AWSResource]
 	bedrockRuntimes       store.Map[output.AWSResource]
 	codeBuildProjects     store.Map[output.AWSResource]
@@ -173,6 +174,7 @@ func (m *AWSGraphModule) collectInputs() error {
 		m.collectBatchJobQueues(&eg, m.GraphConfig, provider, skipReport)
 		m.collectEventSourceMappings(&eg, m.GraphConfig, provider, skipReport)
 		m.collectSNSSubscriptions(&eg, m.GraphConfig, provider, skipReport)
+		m.collectS3Notifications(&eg, m.GraphConfig, provider, skipReport)
 	}
 	m.collectCodeInterpreters(&eg, m.GraphConfig, provider, skipReport)
 	if m.Format == "escalation-solver-v1" {
@@ -268,6 +270,7 @@ func (m *AWSGraphModule) collectInputs() error {
 		m.batchJobQueues,
 		m.eventSourceMappings,
 		m.snsSubscriptions,
+		m.s3Notifications,
 		m.ecsTaskDefinitions,
 		m.ecsClusters,
 		m.ecsExecTasks,
@@ -600,6 +603,12 @@ func (m *AWSGraphModule) collectSNSSubscriptions(eg *errgroup.Group, c GraphConf
 	m.collectResources(eg, c, "SNS subscriptions", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewSNSSubscriptionEnumerator(o, p, s)
 	}, &m.snsSubscriptions)
+}
+
+func (m *AWSGraphModule) collectS3Notifications(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "S3 bucket notifications", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewS3NotificationEnumerator(o, p, s)
+	}, &m.s3Notifications)
 }
 
 func (m *AWSGraphModule) collectCodeInterpreters(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
