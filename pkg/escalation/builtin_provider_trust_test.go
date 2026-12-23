@@ -47,13 +47,20 @@ func TestCollectBuiltinProviderTrust(t *testing.T) {
 		"a claim of another provider":     {google, allow(google, `"StringEquals":{"graph.facebook.com:app_id":"1"}`), 0.5},
 		"a wildcard is literal in Equals": {google, allow(google, `"StringEquals":{"accounts.google.com:sub":"*"}`), 0},
 
-		"deny everyone":               {google, allow(google, ``) + `,{"Effect":"Deny","Principal":"*","Action":"*"}`, 0},
-		"deny all other apps":         {google, allow(google, ``) + "," + deny(google, `"StringNotEquals":{"accounts.google.com:aud":"123.apps"}`), 0.5},
-		"deny another app":            {google, allow(google, app) + "," + deny(google, `"StringEquals":{"accounts.google.com:aud":"456.apps"}`), 0.5},
-		"deny the only app":           {google, allow(google, app) + "," + deny(google, app), 0},
-		"deny another provider":       {google, allow(google, ``) + "," + deny(facebook, ``), 1},
-		"everyone, no provider named": {google, `{"Effect":"Allow","Principal":"*","Action":"sts:*"}`, 0},
-		"another action":              {google, `{"Effect":"Allow","Principal":{"Federated":"accounts.google.com"},"Action":"sts:TagSession"}`, 0},
+		"deny everyone":                {google, allow(google, ``) + `,{"Effect":"Deny","Principal":"*","Action":"*"}`, 0},
+		"deny all other apps":          {google, allow(google, ``) + "," + deny(google, `"StringNotEquals":{"accounts.google.com:aud":"123.apps"}`), 0.5},
+		"deny another app":             {google, allow(google, app) + "," + deny(google, `"StringEquals":{"accounts.google.com:aud":"456.apps"}`), 0.5},
+		"deny the only app":            {google, allow(google, app) + "," + deny(google, app), 0},
+		"deny one email, if it exists": {google, allow(google, ``) + "," + deny(google, `"StringEqualsIfExists":{"accounts.google.com:email":"a@example.com"}`), 1},
+		"deny one oaud":                {google, allow(google, ``) + "," + deny(google, `"StringEquals":{"accounts.google.com:oaud":"x"}`), 1},
+		"deny the only oaud":           {google, allow(google, `"StringEquals":{"accounts.google.com:oaud":"x"}`) + "," + deny(google, `"StringEquals":{"accounts.google.com:oaud":"x"}`), 0},
+		"allow and deny need a different token": {google, allow(google, `"StringEqualsIfExists":{"accounts.google.com:email":"a@example.com"}`) + "," +
+			deny(google, `"StringEqualsIfExists":{"accounts.google.com:email":"b@example.com"}`), 0},
+		"deny tokens without one email": {google, allow(google, ``) + "," + deny(google, `"StringNotEquals":{"accounts.google.com:email":"a@example.com"}`), 0},
+		"oaud with a pattern":           {google, allow(google, `"StringLike":{"accounts.google.com:oaud":"https://api.example.com/*"}`), 1},
+		"deny another provider":         {google, allow(google, ``) + "," + deny(facebook, ``), 1},
+		"everyone, no provider named":   {google, `{"Effect":"Allow","Principal":"*","Action":"sts:*"}`, 0},
+		"another action":                {google, `{"Effect":"Allow","Principal":{"Federated":"accounts.google.com"},"Action":"sts:TagSession"}`, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var list types.PolicyStatementList
@@ -67,7 +74,7 @@ func TestCollectBuiltinProviderTrust(t *testing.T) {
 				assert.Empty(t, facts)
 				return
 			}
-			outsider := "arn:aurelian:oidc::111111111111:web-identity/" + tc.provider
+			outsider := "arn:aurelian:oidc::111111111111:web-identity/" + tc.provider + "/built-in"
 			assert.Equal(t, []Principal{{ARN: outsider, Account: "external", Type: PrincipalTypeWebIdentity}}, principals)
 			assert.Equal(t, []StructuralFact{{Type: FactWebIdentityTrust, From: outsider, To: webRoleARN, Confidence: tc.want}}, facts)
 		})
@@ -81,7 +88,27 @@ func TestAssemble_BuiltinProviderOutsider(t *testing.T) {
 		Arn: webRoleARN, RoleName: "Deploy", AssumeRolePolicyDocument: types.Policy{Statement: &list},
 	}}, nil)})
 	require.NoError(t, err)
-	const outsider = "arn:aurelian:oidc::111111111111:web-identity/accounts.google.com"
+	const outsider = "arn:aurelian:oidc::111111111111:web-identity/accounts.google.com/built-in"
 	assert.Contains(t, m.Principals, Principal{ARN: outsider, Account: "external", Type: PrincipalTypeWebIdentity})
 	assert.Contains(t, m.StructuralFacts, StructuralFact{Type: FactWebIdentityTrust, From: outsider, To: webRoleARN, Confidence: 1})
+}
+
+// An account can also register one of these providers in IAM.
+func TestAssemble_BuiltinProviderAlsoInIAM(t *testing.T) {
+	const registered = "arn:aws:iam::111111111111:oidc-provider/accounts.google.com"
+	var list types.PolicyStatementList
+	require.NoError(t, json.Unmarshal([]byte("["+webStatement("Allow", "accounts.google.com", `{}`)+","+webStatement("Allow", registered, `{}`)+"]"), &list))
+	m, err := Assemble(AssembleInput{
+		GAAD: types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{
+			Arn: webRoleARN, RoleName: "Deploy", AssumeRolePolicyDocument: types.Policy{Statement: &list},
+		}}, nil),
+		OIDCProviders: []types.OIDCProvider{{ARN: registered, ClientIDs: []string{"app"}}},
+	})
+	require.NoError(t, err)
+	seen := map[string]bool{}
+	for _, p := range m.Principals {
+		assert.False(t, seen[p.ARN], "duplicate principal %s", p.ARN)
+		seen[p.ARN] = true
+	}
+	assert.Len(t, seen, 3, "the role and two outsiders")
 }

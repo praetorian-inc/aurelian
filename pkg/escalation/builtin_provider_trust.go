@@ -43,17 +43,15 @@ func CollectBuiltinProviderTrust(gaad *types.AuthorizationAccountDetails) ([]Pri
 	var outsiders []Principal
 	var facts []StructuralFact
 	for _, provider := range builtinProviders {
-		arn := fmt.Sprintf("arn:aurelian:oidc::%s:web-identity/%s", gaad.AccountID, provider.name)
+		arn := fmt.Sprintf("arn:aurelian:oidc::%s:web-identity/%s/built-in", gaad.AccountID, provider.name)
 		found := false
 		gaad.Roles.Range(func(_ string, role types.RoleDetail) bool {
 			if !namesIssuer(role, provider.name) {
 				return true
 			}
-			// With an app of their own, outsiders can certainly get a token.
-			confidence := provider.trust(role, "")
-			for _, app := range namedValues(role, provider.name+":"+provider.app) {
-				// It is not known whether they can sign in to someone else's app.
-				confidence = max(confidence, min(trustUnconfirmed, provider.trust(role, app)))
+			confidence := trustNever
+			for _, token := range provider.tokens(role) {
+				confidence = max(confidence, provider.trust(role, token))
 			}
 			if confidence > trustNever {
 				found = true
@@ -71,31 +69,77 @@ func CollectBuiltinProviderTrust(gaad *types.AuthorizationAccountDetails) ([]Pri
 	return outsiders, facts
 }
 
-// trust is how sure it is that the role accepts an outsider's token for an app.
-// An empty app is one that the outsider registered.
-func (p builtinProvider) trust(role types.RoleDetail, app string) float64 {
-	return policyTrust(role, p.name, func(statement types.PolicyStatement) float64 {
+// builtinToken is one token that an outsider can present.
+type builtinToken struct {
+	app     string   // the app of someone else, or empty for the outsider's own
+	omitted []string // optional claims that the token does not have
+	free    string   // the value of the free claim, or empty for one that no policy names
+}
+
+// tokens lists the choices of an outsider that can matter for the role. Each one
+// is checked as a whole, because an Allow and a Deny can need different choices.
+func (p builtinProvider) tokens(role types.RoleDetail) []builtinToken {
+	omissions := [][]string{nil}
+	for _, claim := range p.optional {
+		for _, omitted := range omissions {
+			omissions = append(omissions, append(slices.Clone(omitted), claim))
+		}
+	}
+	free := []string{""}
+	if p.free != "" {
+		for _, value := range namedValues(role, p.name+":"+p.free) {
+			free = append(free, value, strings.NewReplacer("*", "x", "?", "x").Replace(value))
+		}
+	}
+	apps := append([]string{""}, namedValues(role, p.name+":"+p.app)...)
+
+	var tokens []builtinToken
+	for _, app := range apps {
+		for _, omitted := range omissions {
+			for _, value := range free {
+				tokens = append(tokens, builtinToken{app: app, omitted: omitted, free: value})
+			}
+		}
+	}
+	return tokens
+}
+
+// trust is how sure it is that the outsider can get the token and that the role
+// accepts it.
+func (p builtinProvider) trust(role types.RoleDetail, token builtinToken) float64 {
+	accepted := policyTrust(role, p.name, func(statement types.PolicyStatement) float64 {
 		return conditionsHold(statement, func(operator, key string, patterns []string) float64 {
-			claim, ok := strings.CutPrefix(key, p.name+":")
-			if !ok {
-				return trustUnconfirmed
-			}
-			if slices.Contains(p.optional, claim) && strings.HasSuffix(operator, "ifexists") {
-				return trustAlways // the outsider leaves the claim out
-			}
-			if p.free != "" && claim == p.free && app == "" {
-				return trustAlways
-			}
-			return compareClaim(operator, func(operator string) []float64 {
-				switch {
-				case claim == p.app && app != "":
-					return []float64{matchValue(operator, patterns, app)}
-				case claim == p.app, slices.Contains(p.user, claim):
-					return []float64{matchOwnID(operator, patterns)}
-				}
-				return []float64{trustUnconfirmed}
-			})
+			return p.meets(token, operator, key, patterns)
 		})
+	})
+	if token.app != "" {
+		// It is not known whether outsiders can sign in to someone else's app.
+		return min(accepted, trustUnconfirmed)
+	}
+	return accepted
+}
+
+func (p builtinProvider) meets(token builtinToken, operator, key string, patterns []string) float64 {
+	claim, ok := strings.CutPrefix(key, p.name+":")
+	if !ok {
+		return trustUnconfirmed
+	}
+	omitted := slices.Contains(token.omitted, claim)
+	if omitted && strings.HasSuffix(operator, "ifexists") {
+		return trustAlways
+	}
+	return compareClaim(operator, func(operator string) []float64 {
+		switch {
+		case omitted: // matches nothing, so a negated operator holds
+			return []float64{trustNever}
+		case claim == p.app && token.app != "":
+			return []float64{matchValue(operator, patterns, token.app)}
+		case claim == p.free && token.free != "":
+			return []float64{matchValue(operator, patterns, token.free)}
+		case claim == p.app, claim == p.free, slices.Contains(p.user, claim):
+			return []float64{matchOwnID(operator, patterns)}
+		}
+		return []float64{trustUnconfirmed}
 	})
 }
 
