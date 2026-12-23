@@ -20,13 +20,11 @@ var (
 	cacheDir string
 )
 
-var errStopped = errors.New("the cache was stopped")
-
 func sharedDB() (*sql.DB, error) {
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
 	if stopped.Load() {
-		return nil, errStopped
+		return nil, errors.New("the cache was stopped") // see waitIfStopped in NewMapMethods
 	}
 	if cacheDB != nil {
 		return cacheDB, nil
