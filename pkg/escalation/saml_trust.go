@@ -16,6 +16,10 @@ import (
 
 const samlAction = "sts:AssumeRoleWithSAML"
 
+// identityCenterProvider starts the name of the provider that IAM Identity Center
+// creates in each account. AWS does not say whether customers can change it.
+const identityCenterProvider = "saml-provider/AWSSSO_"
+
 // CollectSAMLTrust returns a fact from each SAML provider to each role that
 // accepts an assertion the attacker signs for it. A nil providers slice means
 // that the account's providers were not collected.
@@ -36,6 +40,9 @@ func CollectSAMLTrust(gaad *types.AuthorizationAccountDetails, providers []strin
 				confidence = trustUnconfirmed
 			} else if !slices.Contains(providers, provider.String()) {
 				kind = FactSAMLTrustMissingProvider
+			}
+			if strings.HasPrefix(provider.Resource, identityCenterProvider) {
+				confidence = min(confidence, trustUnconfirmed)
 			}
 			facts = append(facts, StructuralFact{Type: kind, From: provider.String(), To: role.Arn, Confidence: confidence})
 		}

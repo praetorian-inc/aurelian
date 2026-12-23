@@ -116,7 +116,14 @@ func TestCollectSAMLTrust_IdentityCenterRoles(t *testing.T) {
 	const provider = "arn:aws:iam::111111111111:saml-provider/AWSSSO_0123456789abcdef_DO_NOT_DELETE"
 	open := samlStatement("Allow", provider, `{}`)
 	assert.Empty(t, samlFacts(t, "arn:aws:iam::111111111111:role/aws-reserved/sso.amazonaws.com/"+name, name, open, []string{provider}))
-	assert.Len(t, samlFacts(t, samlRoleARN, "Staff", open, []string{provider}), 1, "only the managed roles are special")
+
+	// AWS does not say whether customers can change or create the provider of
+	// Identity Center. Other roles that trust it are therefore not certain.
+	fact := StructuralFact{Type: FactSAMLTrust, From: provider, To: samlRoleARN, Confidence: 0.5}
+	assert.Equal(t, []StructuralFact{fact}, samlFacts(t, samlRoleARN, "Staff", open, []string{provider}))
+	assert.Equal(t, []StructuralFact{fact}, samlFacts(t, samlRoleARN, "Staff", open, nil), "providers were not collected")
+	fact.Type = FactSAMLTrustMissingProvider
+	assert.Equal(t, []StructuralFact{fact}, samlFacts(t, samlRoleARN, "Staff", open, []string{samlARN}), "the provider was deleted")
 }
 
 func TestAssemble_SAMLTrust(t *testing.T) {
