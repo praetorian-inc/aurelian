@@ -170,9 +170,13 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			if err != nil {
 				return nil, err
 			}
+			versions := []types.PolicyVersion{{VersionId: "v1", IsDefaultVersion: true, Document: policy}}
+			if stringValue(resource.Values, "arn") != "" {
+				// The policy exists already and may have versions that a plan does not show.
+				versions = append(versions, types.PolicyVersion{})
+			}
 			gaad.Policies.Set(arn, types.ManagedPolicyDetail{
-				PolicyName: name, Arn: arn, DefaultVersionId: "v1", IsAttachable: true,
-				PolicyVersionList: []types.PolicyVersion{{VersionId: "v1", IsDefaultVersion: true, Document: policy}},
+				PolicyName: name, Arn: arn, DefaultVersionId: "v1", IsAttachable: true, PolicyVersionList: versions,
 			})
 		case "aws_iam_instance_profile":
 			if name, ok := knownTerraformIAMName(snapshot, resource); ok {

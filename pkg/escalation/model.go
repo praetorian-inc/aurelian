@@ -231,7 +231,11 @@ const (
 	FactGroupMembership        StructuralFactType = "group_membership"
 	FactPolicyAttachment       StructuralFactType = "policy_attachment"
 
-	FactPolicyHasAdminVersion StructuralFactType = "policy_has_admin_version"
+	// What the versions of a customer-managed policy that are not the default
+	// grant. From and To are both the policy. There is no fact if a version was
+	// not read, or grants more than the default but not administrator access.
+	FactPolicyHasAdminVersion     StructuralFactType = "policy_has_admin_version"
+	FactPolicyWithoutWiderVersion StructuralFactType = "policy_without_wider_version"
 
 	// Whether an IAM user has a console password. From and To are both the user.
 	FactUserWithLoginProfile    StructuralFactType = "user_with_login_profile"

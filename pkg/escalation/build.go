@@ -333,15 +333,6 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	var facts []StructuralFact
 	groupsByName := BuildGroupsByName(gaad)
 
-	// SetDefaultPolicyVersion can activate an administrative version that is
-	// not in force today.
-	gaad.Policies.Range(func(_ string, p types.ManagedPolicyDetail) bool {
-		if isCustomerManagedPolicyARN(p.Arn) && hasInactiveAdminVersion(p) {
-			facts = append(facts, StructuralFact{Type: FactPolicyHasAdminVersion, From: p.Arn, To: p.Arn, Confidence: 1.0})
-		}
-		return true
-	})
-
 	// Group memberships: user → group
 	gaad.Users.Range(func(_ string, u types.UserDetail) bool {
 		for _, groupName := range u.GroupList {
@@ -385,6 +376,7 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 		facts = appendPolicyAttachmentFacts(facts, g.Arn, g.AttachedManagedPolicies)
 		return true
 	})
+	facts = appendPolicyVersionFacts(facts, gaad)
 
 	// Trust relationships: from role being assumed → to principal trusted to assume it
 	gaad.Roles.Range(func(_ string, r types.RoleDetail) bool {
@@ -518,15 +510,6 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	})
 
 	return facts
-}
-
-func hasInactiveAdminVersion(policy types.ManagedPolicyDetail) bool {
-	for _, version := range policy.PolicyVersionList {
-		if !version.IsDefaultVersion && version.Document.Statement != nil && isAdmin(*version.Document.Statement) {
-			return true
-		}
-	}
-	return false
 }
 
 // appendPolicyAttachmentFacts emits policy_attachment facts for customer-managed
