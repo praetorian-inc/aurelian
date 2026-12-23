@@ -174,68 +174,19 @@ func CollectPrincipals(gaad *types.AuthorizationAccountDetails) []Principal {
 // isAdminRole returns true if the role has admin-level access.
 // Conservative: false negatives are acceptable.
 func isAdminRole(role types.RoleDetail, gaad *types.AuthorizationAccountDetails) bool {
-	stmts := collectAllRoleStatements(role, gaad)
-	return isAdmin(stmts)
+	return isAdminWithin(collectAllRoleStatements(role, gaad), role.PermissionsBoundary, gaad)
 }
 
 // isAdminUser returns true if the user (including group policies) has
 // admin-level access.
 func isAdminUser(user types.UserDetail, gaad *types.AuthorizationAccountDetails, groupsByName map[string]types.GroupDetail) bool {
-	stmts := collectAllUserStatements(user, gaad, groupsByName)
-	return isAdmin(stmts)
+	return isAdminWithin(collectAllUserStatements(user, gaad, groupsByName), user.PermissionsBoundary, gaad)
 }
 
 // isAdminGroup returns true if the group's own policies grant admin-level access.
 func isAdminGroup(group types.GroupDetail, gaad *types.AuthorizationAccountDetails) bool {
 	stmts := collectAllGroupStatements(group, gaad)
 	return isAdmin(stmts)
-}
-
-// isAdmin checks two heuristics from the spec (section 3.3):
-//  1. Allow *:* on * without a restricting deny, OR
-//  2. iam:* on * plus sts:AssumeRole on * (without a restricting deny)
-func isAdmin(stmts []types.PolicyStatement) bool {
-	hasStarAllow := false
-	hasStarDeny := false
-	hasIAMStar := false
-	hasAssumeRoleStar := false
-
-	for _, s := range stmts {
-		starAction := actionMatchesStar(s.Action)
-		starResource := resourceMatchesStar(s.Resource)
-
-		if strings.EqualFold(s.Effect, "Allow") && s.Condition == nil && starResource {
-			if starAction {
-				hasStarAllow = true
-			}
-			if actionMatchesPattern(s.Action, "iam:*") {
-				hasIAMStar = true
-			}
-			if actionMatchesPattern(s.Action, "sts:AssumeRole") {
-				hasAssumeRoleStar = true
-			}
-		}
-		if strings.EqualFold(s.Effect, "Deny") && starAction && starResource {
-			hasStarDeny = true
-		}
-	}
-
-	if hasStarDeny {
-		return false
-	}
-	return hasStarAllow || (hasIAMStar && hasAssumeRoleStar)
-}
-
-func actionMatchesStar(action *types.DynaString) bool {
-	if action == nil {
-		return false
-	}
-	for _, a := range *action {
-		if a == "*" {
-			return true
-		}
-	}
-	return false
 }
 
 // actionMatchesPattern returns true if any action in the list matches the
@@ -326,6 +277,15 @@ func CollectResources(resources store.Map[output.AWSResource]) []Resource {
 func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources store.Map[output.AWSResource]) []StructuralFact {
 	var facts []StructuralFact
 	groupsByName := BuildGroupsByName(gaad)
+
+	// SetDefaultPolicyVersion can activate an administrative version that is
+	// not in force today.
+	gaad.Policies.Range(func(_ string, p types.ManagedPolicyDetail) bool {
+		if isCustomerManagedPolicyARN(p.Arn) && hasInactiveAdminVersion(p) {
+			facts = append(facts, StructuralFact{Type: FactPolicyHasAdminVersion, From: p.Arn, To: p.Arn, Confidence: 1.0})
+		}
+		return true
+	})
 
 	// Group memberships: user → group
 	gaad.Users.Range(func(_ string, u types.UserDetail) bool {
@@ -503,6 +463,15 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	})
 
 	return facts
+}
+
+func hasInactiveAdminVersion(policy types.ManagedPolicyDetail) bool {
+	for _, version := range policy.PolicyVersionList {
+		if !version.IsDefaultVersion && version.Document.Statement != nil && isAdmin(*version.Document.Statement) {
+			return true
+		}
+	}
+	return false
 }
 
 // appendPolicyAttachmentFacts emits policy_attachment facts for customer-managed

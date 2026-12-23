@@ -22,6 +22,9 @@ type terraformPlan struct {
 	FormatVersion string `json:"format_version"`
 	PlannedValues struct {
 		RootModule terraformModule `json:"root_module"`
+		Outputs    map[string]struct {
+			Value any `json:"value"`
+		} `json:"outputs"`
 	} `json:"planned_values"`
 	Configuration struct {
 		RootModule terraformConfigModule `json:"root_module"`
@@ -54,6 +57,16 @@ type terraformConfigResource struct {
 
 type terraformExpression struct {
 	References []string `json:"references"`
+}
+
+// UnmarshalJSON skips nested blocks, which Terraform encodes as arrays of
+// expression maps. Only top-level references are resolved.
+func (e *terraformExpression) UnmarshalJSON(data []byte) error {
+	if len(data) > 0 && data[0] == '[' {
+		return nil
+	}
+	type plain terraformExpression
+	return json.Unmarshal(data, (*plain)(e))
 }
 
 type roleResourceMapping struct {
@@ -117,7 +130,10 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			path := normalizedIAMPath(stringValue(resource.Values, "path"))
 			arn := terraformIAMARN(opts.Partition, opts.AccountID, "user", path, name)
 			arnsByAddress[resource.Address] = arn
-			gaad.Users.Set(arn, types.UserDetail{Arn: arn, UserName: name, Path: path})
+			// The plan is the whole account, so a user has no login profile
+			// unless a planned resource adds one.
+			hasLoginProfile := false
+			gaad.Users.Set(arn, types.UserDetail{Arn: arn, UserName: name, Path: path, HasLoginProfile: &hasLoginProfile})
 		case "aws_iam_role":
 			name, ok := knownTerraformIAMName(snapshot, resource)
 			if !ok {
@@ -158,6 +174,11 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 				PolicyName: name, Arn: arn, DefaultVersionId: "v1", IsAttachable: true,
 				PolicyVersionList: []types.PolicyVersion{{VersionId: "v1", IsDefaultVersion: true, Document: policy}},
 			})
+		case "aws_iam_instance_profile":
+			if name, ok := knownTerraformIAMName(snapshot, resource); ok {
+				path := normalizedIAMPath(stringValue(resource.Values, "path"))
+				arnsByAddress[resource.Address] = terraformIAMARN(opts.Partition, opts.AccountID, "instance-profile", path, name)
+			}
 		}
 	}
 
@@ -174,6 +195,12 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 		case "aws_iam_group_policy":
 			if err := appendTerraformInlinePolicy(snapshot, resource, "group"); err != nil {
 				return nil, err
+			}
+		case "aws_iam_group", "aws_iam_policy":
+			// Complete after the first pass.
+		default:
+			if !applyTerraformIAMState(snapshot, resource, configured[resource.Address], arnsByAddress) && isIAMResource(resource) {
+				appendTerraformUnknown(snapshot, resource.Address, "type", "IAM resource type "+resource.Type+" is not supported")
 			}
 		}
 		for _, mapping := range terraformRoleResources {
@@ -199,6 +226,10 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			snapshot.Resources = append(snapshot.Resources, output.AWSResource{ResourceType: mapping.AWSResourceType, ResourceID: name, ARN: resourceARN, AccountRef: opts.AccountID, Region: opts.Region, Properties: map[string]any{mapping.RoleProperty: roleARN}})
 			mapping.Coverage(snapshot.CollectionCoverage[opts.AccountID])
 		}
+	}
+
+	if replay, ok := plan.PlannedValues.Outputs[terraformReplayOutput]; ok {
+		applyTerraformReplayOutput(snapshot, replay.Value)
 	}
 
 	return snapshot, nil
@@ -228,9 +259,7 @@ func flattenTerraformConfigResources(module terraformConfigModule, modulePath st
 }
 
 func appendTerraformInlinePolicy(snapshot *CollectionSnapshot, resource terraformResource, principalType string) error {
-	gaad := snapshot.GAAD
 	name := stringValue(resource.Values, "name")
-	principalName := stringValue(resource.Values, principalType)
 	policy, err := knownTerraformPolicy(snapshot, resource, "policy")
 	if err != nil {
 		return err
@@ -238,79 +267,59 @@ func appendTerraformInlinePolicy(snapshot *CollectionSnapshot, resource terrafor
 	inline := types.InlinePolicy{PolicyName: name, PolicyDocument: policy}
 	switch principalType {
 	case "user":
-		var found string
-		gaad.Users.Range(func(key string, value types.UserDetail) bool {
-			if value.UserName == principalName {
-				found = key
-				value.UserPolicyList = append(value.UserPolicyList, inline)
-				gaad.Users.Set(key, value)
-				return false
-			}
-			return true
-		})
-		if found == "" {
-			appendUnknownInlinePolicyPrincipal(snapshot, resource, principalType)
-		}
+		editUser(snapshot, resource, "user", func(u *types.UserDetail) { u.UserPolicyList = append(u.UserPolicyList, inline) })
 	case "role":
-		var found string
-		gaad.Roles.Range(func(key string, value types.RoleDetail) bool {
-			if value.RoleName == principalName {
-				found = key
-				value.RolePolicyList = append(value.RolePolicyList, inline)
-				gaad.Roles.Set(key, value)
-				return false
-			}
-			return true
-		})
-		if found == "" {
-			appendUnknownInlinePolicyPrincipal(snapshot, resource, principalType)
-		}
+		editRole(snapshot, resource, "role", func(r *types.RoleDetail) { r.RolePolicyList = append(r.RolePolicyList, inline) })
 	case "group":
-		var found string
-		gaad.Groups.Range(func(key string, value types.GroupDetail) bool {
-			if value.GroupName == principalName {
-				found = key
-				value.GroupPolicyList = append(value.GroupPolicyList, inline)
-				gaad.Groups.Set(key, value)
-				return false
-			}
-			return true
-		})
-		if found == "" {
-			appendUnknownInlinePolicyPrincipal(snapshot, resource, principalType)
-		}
+		editGroup(snapshot, resource, "group", func(g *types.GroupDetail) { g.GroupPolicyList = append(g.GroupPolicyList, inline) })
 	}
 	return nil
 }
 
-func appendUnknownInlinePolicyPrincipal(snapshot *CollectionSnapshot, resource terraformResource, principalType string) {
-	snapshot.Unknowns = append(snapshot.Unknowns, CollectionUnknown{
-		Address:          resource.Address,
-		Field:            principalType,
-		Reason:           fmt.Sprintf("inline policy %s is unknown after plan", principalType),
-		SecurityCritical: true,
-	})
-}
-
+// resolveTerraformReference returns the planned value of field, or the ARN of
+// the resource it references. An expression with any other reference, such as a
+// conditional, stays unresolved.
 func resolveTerraformReference(resource terraformResource, config terraformConfigResource, field string, arns map[string]string) (string, bool) {
 	if value := stringValue(resource.Values, field); value != "" {
 		return value, true
 	}
-	for _, reference := range config.Expressions[field].References {
-		address := strings.TrimSuffix(reference, ".arn")
-		if value := arns[address]; value != "" {
-			return value, true
+	resolved, source := "", ""
+	references := config.Expressions[field].References
+	for _, reference := range references {
+		address := config.ModulePath + strings.TrimSuffix(reference, ".arn")
+		arn, ok := arns[address]
+		if !ok {
+			continue
 		}
-		if value := arns[config.ModulePath+address]; value != "" {
-			return value, true
+		if resolved != "" && resolved != arn {
+			return "", false
+		}
+		resolved, source = arn, reference
+	}
+	// Terraform also lists the parts that a reference goes through, such as
+	// aws_iam_role.a for aws_iam_role.a[0].arn. Anything else may be the value.
+	for _, reference := range references {
+		if _, ok := arns[config.ModulePath+strings.TrimSuffix(reference, ".arn")]; !ok && !strings.HasPrefix(source, reference+".") && !strings.HasPrefix(source, reference+"[") {
+			return "", false
 		}
 	}
-	return "", false
+	return resolved, resolved != ""
 }
 
 func stringValue(values map[string]any, key string) string {
 	value, _ := values[key].(string)
 	return value
+}
+
+func stringSliceValue(values map[string]any, key string) []string {
+	raw, _ := values[key].([]any)
+	var result []string
+	for _, item := range raw {
+		if value, ok := item.(string); ok {
+			result = append(result, value)
+		}
+	}
+	return result
 }
 
 func normalizedIAMPath(path string) string {

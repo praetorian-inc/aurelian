@@ -239,6 +239,8 @@ const (
 	// The role trusts a SAML provider that no longer exists.
 	FactSAMLTrustMissingProvider StructuralFactType = "saml_trust_missing_provider"
 
+	FactPolicyHasAdminVersion StructuralFactType = "policy_has_admin_version"
+
 	// Whether an IAM user has a console password. From and To are both the user.
 	FactUserWithLoginProfile    StructuralFactType = "user_with_login_profile"
 	FactUserWithoutLoginProfile StructuralFactType = "user_without_login_profile"
