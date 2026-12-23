@@ -228,6 +228,7 @@ const (
 	FactBedrockRuntimeRole     StructuralFactType = "bedrock_runtime_role"
 	FactInstanceProfile        StructuralFactType = "instance_profile"
 	FactTrustRelationship      StructuralFactType = "trust_relationship"
+	FactAppRunnerServiceRole   StructuralFactType = "apprunner_service_role"
 	FactServiceTrust           StructuralFactType = "service_trust"
 	// Stack that can be updated to its service role.
 	FactCloudFormationStackRole StructuralFactType = "cloudformation_stack_role"
