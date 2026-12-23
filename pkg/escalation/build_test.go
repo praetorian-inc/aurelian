@@ -456,7 +456,7 @@ func TestCollectStructuralFacts_ProfileNameIndexDoesNotAliasARNIndex(t *testing.
 			{Arn: profileARN, InstanceProfileName: "first-name", Roles: []types.InstanceProfileRole{{Arn: roleA}}},
 			{Arn: profileARN, InstanceProfileName: "second-name", Roles: []types.InstanceProfileRole{{Arn: roleB}}},
 		},
-	}}, nil)
+	}, {Arn: roleB}}, nil)
 	resources := store.NewMap[output.AWSResource]()
 	resources.Set("instance", output.AWSResource{
 		ResourceType: "AWS::EC2::Instance",
@@ -636,8 +636,11 @@ func TestCollectStructuralFacts_RuntimeRoleFollowsServiceTrust(t *testing.T) {
 		resourceType, property, value, service string
 		fact                                   StructuralFactType
 	}{
+		{"AWS::ECS::Task", "TaskRoleArn", roleARN, "ecs-tasks.amazonaws.com", "ecs_exec_task_role"},
 		{"AWS::Lambda::Function", "Role", roleARN, "lambda.amazonaws.com", FactLambdaExecutionRole},
+		{"AWS::BedrockAgentCore::Runtime", "RoleArn", roleARN, "bedrock-agentcore.amazonaws.com", "bedrock_runtime_role"},
 		{"AWS::CodeBuild::Project", "ServiceRole", roleARN, "codebuild.amazonaws.com", FactCodeBuildServiceRole},
+		{"AWS::AppRunner::Service", "InstanceRoleArn", roleARN, "tasks.apprunner.amazonaws.com", "apprunner_service_role"},
 		{"AWS::EC2::Instance", "IamInstanceProfile", profileARN, "ec2.amazonaws.com", FactInstanceProfile},
 		{"AWS::ECS::TaskDefinition", "TaskRoleArn", roleARN, "ecs-tasks.amazonaws.com", FactECSTaskRole},
 		{"AWS::Athena::WorkGroup", "ExecutionRole", roleARN, "athena.amazonaws.com", FactAthenaWorkgroupRole},
@@ -932,6 +935,46 @@ func TestCollectStructuralFacts_AccountRootTrust(t *testing.T) {
 	assert.True(t, found, "should create trust_relationship fact for account root principal")
 }
 
+func TestCollectStructuralFacts_CloudFormationStackRole(t *testing.T) {
+	const roleARN = "arn:aws:iam::111111111111:role/R"
+	want := []StructuralFact{{Type: "cloudformation_stack_role", From: "stack", To: roleARN, Confidence: 1.0}}
+	for _, tc := range []struct {
+		status, role, service string
+		want                  []StructuralFact
+	}{
+		{"CREATE_COMPLETE", roleARN, "cloudformation.amazonaws.com", want},
+		{"UPDATE_ROLLBACK_COMPLETE", roleARN, "cloudformation.amazonaws.com", want},
+		// AWS lets an update resume a failed create or update.
+		{"CREATE_FAILED", roleARN, "cloudformation.amazonaws.com", want},
+		{"UPDATE_FAILED", roleARN, "cloudformation.amazonaws.com", want},
+		{"UPDATE_ROLLBACK_FAILED", roleARN, "cloudformation.amazonaws.com", nil},
+		{"ROLLBACK_COMPLETE", roleARN, "cloudformation.amazonaws.com", nil},
+		{"REVIEW_IN_PROGRESS", roleARN, "cloudformation.amazonaws.com", nil},
+		{"UPDATE_IN_PROGRESS", roleARN, "cloudformation.amazonaws.com", nil},
+		{"CREATE_COMPLETE", "", "cloudformation.amazonaws.com", nil},
+		{"CREATE_COMPLETE", roleARN, "lambda.amazonaws.com", nil},
+	} {
+		gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{
+			Arn: roleARN, RoleName: "R",
+			AssumeRolePolicyDocument: types.Policy{Statement: &types.PolicyStatementList{{
+				Effect: "Allow", Action: &types.DynaString{"sts:AssumeRole"}, Principal: &types.Principal{Service: &types.DynaString{tc.service}},
+			}}},
+		}}, nil)
+		resources := store.NewMap[output.AWSResource]()
+		resources.Set("stack", output.AWSResource{
+			ResourceType: "AWS::CloudFormation::Stack", ARN: "stack",
+			Properties: map[string]any{"RoleARN": tc.role, "StackStatus": tc.status},
+		})
+		var got []StructuralFact
+		for _, fact := range CollectStructuralFacts(gaad, resources) {
+			if fact.From == "stack" {
+				got = append(got, fact)
+			}
+		}
+		assert.Equal(t, tc.want, got, "%+v", tc)
+	}
+}
+
 func TestCollectStructuralFacts_ServicePrincipalSkipped(t *testing.T) {
 	trustStmt := types.PolicyStatementList{
 		{
@@ -1136,6 +1179,30 @@ func TestCollectStructuralFacts_BedrockInterpreterRole(t *testing.T) {
 	assert.True(t, found, "should find bedrock_interpreter_role from interpreter ARN to role ARN")
 }
 
+// A runtime that takes JWTs refuses IAM requests, and AWS refuses all requests
+// to a runtime without MMDSv2.
+func TestCollectStructuralFacts_BedrockRuntimeMustAcceptIAMRequests(t *testing.T) {
+	for _, tc := range []struct {
+		inboundAuth string
+		mmdsv2      any
+		want        int
+	}{
+		{"IAM", true, 1},
+		{"", nil, 1}, // not collected
+		{"JWT", true, 0},
+		{"IAM", false, 0},
+	} {
+		resources := store.NewMap[output.AWSResource]()
+		resources.Set("rt", output.AWSResource{
+			ResourceType: "AWS::BedrockAgentCore::Runtime",
+			ARN:          "rt",
+			Properties:   map[string]any{"RoleArn": "arn:aws:iam::111111111111:role/R", "InboundAuth": tc.inboundAuth, "RequireMMDSV2": tc.mmdsv2},
+		})
+		gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
+		assert.Len(t, CollectStructuralFacts(gaad, resources), tc.want, "%+v", tc)
+	}
+}
+
 func TestCollectStructuralFacts_GlueNotebookBedrockWithoutRole(t *testing.T) {
 	gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
 	resources := store.NewMap[output.AWSResource]()
@@ -1283,4 +1350,29 @@ func TestCollectStructuralFacts_LoginProfileState(t *testing.T) {
 		{Type: FactUserWithLoginProfile, From: prefix + "with", To: prefix + "with", Confidence: 1.0},
 		{Type: FactUserWithoutLoginProfile, From: prefix + "without", To: prefix + "without", Confidence: 1.0},
 	}, CollectStructuralFacts(gaad, store.NewMap[output.AWSResource]()))
+}
+
+func TestCollectStructuralFacts_CodeDeployTargets(t *testing.T) {
+	for _, tc := range []struct {
+		instances  any // a replayed snapshot holds []any, a live scan []string
+		deployed   any
+		confidence float64
+	}{
+		{[]string{"i-1", "i-2"}, true, 1},
+		{[]any{"i-1", "i-2"}, true, 1},
+		{[]string{"i-1", "i-2"}, false, 0.5}, // the agent may be missing
+		{[]string{"i-1", "i-2"}, nil, 0.5},
+	} {
+		resources := store.NewMap[output.AWSResource]()
+		resources.Set("group", output.AWSResource{
+			ResourceType: "AWS::CodeDeploy::DeploymentGroup",
+			ARN:          "group",
+			Properties:   map[string]any{"TargetInstances": tc.instances, "HasSuccessfulDeployment": tc.deployed},
+		})
+		gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
+		assert.Equal(t, []StructuralFact{
+			{Type: "codedeploy_deployment_target", From: "group", To: "i-1", Confidence: tc.confidence},
+			{Type: "codedeploy_deployment_target", From: "group", To: "i-2", Confidence: tc.confidence},
+		}, CollectStructuralFacts(gaad, resources))
+	}
 }

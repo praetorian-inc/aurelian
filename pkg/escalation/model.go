@@ -52,6 +52,7 @@ type CollectionCoverage struct {
 
 // CollectionError records a failure during data collection.
 type CollectionError struct {
+	Account string `json:"account,omitempty"` // account whose collection failed
 	Source  string `json:"source"`  // data source key (matches collection_coverage keys)
 	Error   string `json:"error"`   // error message
 	Regions []string `json:"regions,omitempty"` // affected regions, if regional
@@ -70,6 +71,9 @@ const (
 	PrincipalTypeRole  PrincipalType = "role"
 	PrincipalTypeUser  PrincipalType = "user"
 	PrincipalTypeGroup PrincipalType = "group"
+
+	// PrincipalTypeWebIdentity is the holder of an OIDC token, who has no IAM identity.
+	PrincipalTypeWebIdentity PrincipalType = "web_identity"
 )
 
 // Principal is an IAM principal in the model.
@@ -228,11 +232,19 @@ type StructuralFactType string
 
 const (
 	FactLambdaExecutionRole    StructuralFactType = "lambda_execution_role"
+	FactBedrockRuntimeRole     StructuralFactType = "bedrock_runtime_role"
 	FactInstanceProfile        StructuralFactType = "instance_profile"
+	// Deployment group to an instance that runs the scripts of its deployments.
+	FactCodeDeployTarget StructuralFactType = "codedeploy_deployment_target"
 	FactTrustRelationship      StructuralFactType = "trust_relationship"
+	FactAppRunnerServiceRole   StructuralFactType = "apprunner_service_role"
 	FactServiceTrust           StructuralFactType = "service_trust"
+	// Stack that can be updated to its service role.
+	FactCloudFormationStackRole StructuralFactType = "cloudformation_stack_role"
 	FactCodeBuildServiceRole   StructuralFactType = "codebuild_service_role"
 	FactECSTaskRole            StructuralFactType = "ecs_task_role"
+	// Running task that accepts ecs:ExecuteCommand to its task role.
+	FactECSExecTaskRole StructuralFactType = "ecs_exec_task_role"
 	FactAthenaWorkgroupRole    StructuralFactType = "athena_workgroup_role"
 	FactSageMakerSpaceRole     StructuralFactType = "sagemaker_space_role"
 	FactGlueEndpointRole       StructuralFactType = "glue_endpoint_role"
@@ -241,6 +253,9 @@ const (
 	FactBedrockInterpreterRole StructuralFactType = "bedrock_interpreter_role"
 	FactGroupMembership        StructuralFactType = "group_membership"
 	FactPolicyAttachment       StructuralFactType = "policy_attachment"
+	FactWebIdentityTrust       StructuralFactType = "web_identity_trust"
+
+	FactPolicyHasAdminVersion StructuralFactType = "policy_has_admin_version"
 
 	// Whether an IAM user has a console password. From and To are both the user.
 	FactUserWithLoginProfile    StructuralFactType = "user_with_login_profile"

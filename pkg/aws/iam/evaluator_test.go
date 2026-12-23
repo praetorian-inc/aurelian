@@ -10,6 +10,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/aws/iam/orgpolicies"
 	"github.com/praetorian-inc/aurelian/pkg/types"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func createRequestContext(principalArn string) *RequestContext {
@@ -1247,6 +1248,40 @@ func TestPolicyEvaluator_SCPServiceLinkedRole(t *testing.T) {
 	t.Log(result)
 	assert.NoError(t, err)
 	assert.True(t, result.Allowed)
+}
+
+func TestPolicyEvaluator_RCPServiceLinkedRole(t *testing.T) {
+	rcpARN := "arn:aws:organizations::222222222222:policy/o-1/resource_control_policy/p-1"
+	allowFull := types.PolicyStatement{Effect: "Allow", Action: types.NewDynaString([]string{"*"}), Resource: types.NewDynaString([]string{"*"})}
+	denyS3 := types.PolicyStatement{Effect: "Deny", Action: types.NewDynaString([]string{"s3:*"}), Resource: types.NewDynaString([]string{"*"})}
+	for name, rcp := range map[string]types.PolicyStatementList{
+		"explicit deny": {allowFull, denyS3},
+		"no allow":      {{Effect: "Allow", Action: types.NewDynaString([]string{"sqs:*"}), Resource: types.NewDynaString([]string{"*"})}},
+	} {
+		for level, target := range map[string]string{"account": "111122223333", "root": "r-1"} {
+			evaluator := NewPolicyEvaluator(&PolicyData{OrgPolicies: orgpolicies.BuildOrgPoliciesFromHierarchy(
+				&orgpolicies.OrgUnit{ID: "r-1", Accounts: []orgpolicies.Account{{ID: "111122223333"}}}, nil,
+				[]orgpolicies.PolicyData{{
+					PolicySummary: orgpolicies.PolicySummaryRef{Arn: &rcpARN},
+					PolicyContent: types.Policy{Statement: &rcp},
+					Targets:       []orgpolicies.PolicyTarget{{TargetID: target}},
+				}})})
+			for principal, want := range map[string]bool{
+				"arn:aws:iam::111122223333:role/service-role/R":                                          false,
+				"arn:aws:iam::111122223333:role/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS": true,
+			} {
+				ctx := createRequestContext(principal)
+				require.NoError(t, ctx.PopulateDefaultRequestConditionKeys("arn:aws:s3:::bucket"))
+				ctx.ResourceAccount = "111122223333"
+				result, err := evaluator.Evaluate(&EvaluationRequest{
+					Action: "s3:GetObject", Resource: "arn:aws:s3:::bucket", Context: ctx,
+					IdentityStatements: &types.PolicyStatementList{allowFull},
+				})
+				require.NoError(t, err)
+				assert.Equal(t, want, result.Allowed, "%s at %s for %s: %s", name, level, principal, result.EvaluationDetails)
+			}
+		}
+	}
 }
 
 func TestHasExplicitPrincipalAllow(t *testing.T) {
