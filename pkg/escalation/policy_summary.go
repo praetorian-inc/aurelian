@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
+	"github.com/praetorian-inc/aurelian/pkg/aws/iam"
 	"github.com/praetorian-inc/aurelian/pkg/aws/iam/orgpolicies"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/store"
@@ -80,8 +81,10 @@ func collectGroupEffectiveStatements(group types.GroupDetail, gaad *types.Author
 // A level with unread policies must not rule anything out by a missing Allow, so
 // it only gives its Denies. They have the source "unread_scp:<ID>", because the
 // solver requires an Allow in every "scp:" source.
+//
+// SCPs do not apply to service-linked roles, so those get no statements.
 func scpStatements(principalArn string, orgPolicies *orgpolicies.OrgPolicies) []PolicyStatement {
-	if orgPolicies == nil {
+	if orgPolicies == nil || iam.IsServiceLinkedRole(principalArn) {
 		return nil
 	}
 	parsed, err := arn.Parse(principalArn)
