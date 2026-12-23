@@ -220,6 +220,7 @@ const (
 	FactLambdaExecutionRole    StructuralFactType = "lambda_execution_role"
 	FactInstanceProfile        StructuralFactType = "instance_profile"
 	FactTrustRelationship      StructuralFactType = "trust_relationship"
+	FactTrustDenied            StructuralFactType = "trust_denied"
 	FactServiceTrust           StructuralFactType = "service_trust"
 	FactCodeBuildServiceRole   StructuralFactType = "codebuild_service_role"
 	FactECSTaskRole            StructuralFactType = "ecs_task_role"
@@ -242,6 +243,8 @@ type StructuralFact struct {
 	From       string             `json:"from"`
 	To         string             `json:"to"`
 	Confidence float64            `json:"confidence,omitempty"`
+	// Conditions of the policy statement behind the fact. All must hold.
+	Conditions []Condition `json:"conditions,omitempty"`
 }
 
 // ResourcePolicy holds a resource-based IAM policy attached to a specific resource.

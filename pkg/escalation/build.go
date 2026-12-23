@@ -380,33 +380,7 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	gaad.Roles.Range(func(_ string, r types.RoleDetail) bool {
 		facts = append(facts, serviceTrustFacts(r)...)
 		facts = append(facts, unrepresentedTrustFacts(r)...)
-		if r.AssumeRolePolicyDocument.Statement == nil {
-			return true
-		}
-		for _, stmt := range *r.AssumeRolePolicyDocument.Statement {
-			if !strings.EqualFold(stmt.Effect, "Allow") {
-				continue
-			}
-			// Per-statement scope: dedup within a statement only (ExtractPrincipals
-			// returns "*" 4 times). Cross-statement duplicates are kept because each
-			// statement has its own Effect/Condition context.
-			seen := make(map[string]bool)
-			for _, p := range stmt.ExtractPrincipals() {
-				if p == "" || seen[p] {
-					continue
-				}
-				if p != "*" && !arn.IsARN(p) {
-					continue
-				}
-				seen[p] = true
-				facts = append(facts, StructuralFact{
-					Type:       FactTrustRelationship,
-					From:       r.Arn,
-					To:         p,
-					Confidence: 1.0,
-				})
-			}
-		}
+		facts = append(facts, trustFacts(r)...)
 		return true
 	})
 

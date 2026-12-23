@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
-	"github.com/praetorian-inc/aurelian/pkg/aws/iam"
 	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
@@ -57,10 +56,6 @@ func unrepresentedTrustFacts(role types.RoleDetail) []StructuralFact {
 // credentials for the role. Others, such as sts:TagSession, do not.
 func coversAssumeRole(statement types.PolicyStatement) bool {
 	return slices.ContainsFunc([]string{"sts:AssumeRole", "sts:AssumeRoleWithSAML", "sts:AssumeRoleWithWebIdentity"}, func(action string) bool {
-		matches := func(pattern string) bool { return iam.MatchesPattern(pattern, action) }
-		if statement.Action != nil {
-			return slices.ContainsFunc(*statement.Action, matches)
-		}
-		return statement.NotAction != nil && !slices.ContainsFunc(*statement.NotAction, matches)
+		return coversAction(statement, action)
 	})
 }
