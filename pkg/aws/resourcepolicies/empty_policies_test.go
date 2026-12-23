@@ -53,3 +53,19 @@ func TestResourcePolicyCollector_EmitEmptyPolicies(t *testing.T) {
 		assert.Len(t, c.Failures(), 2)
 	}
 }
+
+func TestResourcePolicyCollector_BucketWithoutName(t *testing.T) {
+	t.Setenv("AWS_ACCESS_KEY_ID", "test")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
+	c := New(plugin.AWSCommonRecon{Regions: []string{"us-east-1"}})
+	c.EmitEmptyPolicies = true
+	out := pipeline.New[output.AWSResource]()
+	go func() {
+		defer out.Close()
+		assert.NoError(t, c.Collect(output.AWSResource{ResourceType: "AWS::S3::Bucket", ARN: "arn:aws:s3:::b", Region: "us-east-1"}, out))
+	}()
+	got, err := out.Collect()
+	assert.NoError(t, err)
+	assert.Empty(t, got, "its policy is never requested")
+	assert.Len(t, c.Failures(), 1)
+}

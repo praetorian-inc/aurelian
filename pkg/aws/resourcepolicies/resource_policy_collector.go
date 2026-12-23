@@ -2,6 +2,7 @@ package resourcepolicies
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -156,6 +157,9 @@ func (c *ResourcePolicyCollector) Collect(resource output.AWSResource, out *pipe
 			if id, _ := resource.Properties[property].(string); id == "" {
 				err = fmt.Errorf("the resource was listed without its %s", property)
 			}
+		}
+		if resource.ResourceType == "AWS::S3::Bucket" && resource.ResourceID == "" && err == nil {
+			err = errors.New("the bucket was listed without its name")
 		}
 		if err != nil {
 			slog.Warn("fetching resource policy, skipping resource",
