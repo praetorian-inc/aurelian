@@ -18,8 +18,8 @@ var (
 // configurationOfPlannedResources returns the configuration of each planned
 // resource by its address. Terraform configures a resource with count or
 // for_each once, but plans each instance under its own address. References of an
-// instance stay within its instance of the module.
-func configurationOfPlannedResources(root terraformConfigModule, planned []terraformResource) map[string]terraformConfigResource {
+// instance stay within its instance of the module. It also fills instances.
+func configurationOfPlannedResources(root terraformConfigModule, planned []terraformResource, variables map[string]terraformVariable, instances *terraformInstances) map[string]terraformConfigResource {
 	configured := flattenTerraformConfigResources(root, "")
 	unknown := unknownTerraformVariables(root, "", nil)
 	result := make(map[string]terraformConfigResource)
@@ -27,7 +27,14 @@ func configurationOfPlannedResources(root terraformConfigModule, planned []terra
 		if config, ok := configured[terraformIndexes.ReplaceAllString(resource.Address, "")]; ok {
 			config.ModulePath = terraformModulePath.FindString(resource.Address)
 			config.UnknownVariables = unknown[terraformIndexes.ReplaceAllString(config.ModulePath, "")]
+			config.Instances = instances
+			if config.ModulePath == "" {
+				config.RootVariables = variables
+			}
 			result[resource.Address] = config
+			if resource.Index != nil {
+				instances.add(config.ModulePath+config.Address, resource)
+			}
 		}
 	}
 	return result

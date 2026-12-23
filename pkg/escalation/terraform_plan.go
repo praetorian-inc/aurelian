@@ -19,7 +19,8 @@ type TerraformPlanOptions struct {
 }
 
 type terraformPlan struct {
-	FormatVersion string `json:"format_version"`
+	FormatVersion string                       `json:"format_version"`
+	Variables     map[string]terraformVariable `json:"variables"`
 	PlannedValues struct {
 		RootModule terraformModule `json:"root_module"`
 		Outputs    map[string]struct {
@@ -31,6 +32,10 @@ type terraformPlan struct {
 	} `json:"configuration"`
 }
 
+type terraformVariable struct {
+	Value any `json:"value"`
+}
+
 type terraformModule struct {
 	Resources    []terraformResource `json:"resources"`
 	ChildModules []terraformModule   `json:"child_modules"`
@@ -39,6 +44,7 @@ type terraformModule struct {
 type terraformResource struct {
 	Address string         `json:"address"`
 	Type    string         `json:"type"`
+	Index   any            `json:"index"` // number or string, with count or for_each
 	Values  map[string]any `json:"values"`
 }
 
@@ -58,10 +64,14 @@ type terraformConfigResource struct {
 	ForEach     terraformExpression            `json:"for_each_expression"`
 	// UnknownVariables are the variables of the module that depend on a resource.
 	UnknownVariables map[string]bool `json:"-"`
+	// RootVariables are the inputs of the plan, for resources of the root module.
+	RootVariables map[string]terraformVariable `json:"-"`
+	Instances     *terraformInstances          `json:"-"`
 }
 
 type terraformExpression struct {
-	References []string `json:"references"`
+	References    []string `json:"references"`
+	ConstantValue any      `json:"constant_value"`
 }
 
 // UnmarshalJSON skips nested blocks, which Terraform encodes as arrays of
@@ -113,7 +123,8 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	}
 
 	planned := flattenTerraformResources(plan.PlannedValues.RootModule)
-	configured := configurationOfPlannedResources(plan.Configuration.RootModule, planned)
+	instances := newTerraformInstances()
+	configured := configurationOfPlannedResources(plan.Configuration.RootModule, planned, plan.Variables, instances)
 	gaad := types.NewAuthorizationAccountDetails(opts.AccountID, nil, nil, nil, nil)
 	snapshot := &CollectionSnapshot{
 		Version:  CollectionSnapshotVersion,
@@ -238,6 +249,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	if replay, ok := plan.PlannedValues.Outputs[terraformReplayOutput]; ok {
 		applyTerraformReplayOutput(snapshot, replay.Value)
 	}
+	instances.warnAboutMatches()
 
 	return snapshot, nil
 }
@@ -316,6 +328,9 @@ func appendTerraformInlinePolicy(snapshot *CollectionSnapshot, resource terrafor
 func resolveTerraformReference(resource terraformResource, config terraformConfigResource, field string, arns map[string]string) (string, bool) {
 	if value := stringValue(resource.Values, field); value != "" {
 		return value, true
+	}
+	if arn, ok := resolveTerraformInstance(resource, config, field, ".arn", arns); ok {
+		return arn, true
 	}
 	resolved, source := "", ""
 	references := config.Expressions[field].References
