@@ -13,7 +13,8 @@ const terraformDomainIDTag = "aurelian:simulated-domain-id"
 // appendTerraformSageMakerSpaces reads the planned spaces with the role that
 // their code runs as. A private space has the role of its owner's user profile
 // or, without one, the default role for users of the domain. Every other space
-// is shared and has the domain's default role for spaces.
+// is shared and has the domain's default role for spaces. The provider has no
+// setting for remote access, so the link to the role is not certain.
 func appendTerraformSageMakerSpaces(snapshot *CollectionSnapshot, planned []terraformResource, configured map[string]terraformConfigResource, arns map[string]string, opts TerraformPlanOptions) {
 	domainIDs := make(map[string]string) // by address
 	domains := make(map[string]terraformResource)
@@ -86,7 +87,7 @@ func appendTerraformSageMakerSpaces(snapshot *CollectionSnapshot, planned []terr
 		snapshot.Resources = append(snapshot.Resources, output.AWSResource{
 			ResourceType: "AWS::SageMaker::Space", ResourceID: domainID + "/" + name, AccountRef: opts.AccountID, Region: opts.Region,
 			ARN:        fmt.Sprintf("arn:%s:sagemaker:%s:%s:space/%s/%s", opts.Partition, opts.Region, opts.AccountID, domainID, name),
-			Properties: map[string]any{"DomainId": domainID, "SpaceName": name, "ExecutionRole": role},
+			Properties: map[string]any{"DomainId": domainID, "SpaceName": name, "ExecutionRole": role, "SharingType": sharing},
 		})
 	}
 }

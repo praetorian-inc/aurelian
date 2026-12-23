@@ -70,7 +70,7 @@ func TestTerraformPlanSageMakerSpace(t *testing.T) {
 			if tc.wantRole == "" {
 				assert.Empty(t, got)
 			} else {
-				assert.Equal(t, []StructuralFact{{Type: FactSageMakerSpaceRole, From: spaceARN, To: role + tc.wantRole, Confidence: 1}}, got)
+				assert.Equal(t, []StructuralFact{{Type: FactSageMakerSpaceRole, From: spaceARN, To: role + tc.wantRole, Confidence: 0.5}}, got)
 			}
 		})
 	}
