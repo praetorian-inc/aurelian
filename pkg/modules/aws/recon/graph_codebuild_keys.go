@@ -25,6 +25,9 @@ const prefixedNames = 0.5
 const unknownKeyReason = "plain text access key of no known IAM user. It may belong to the root user of the account, " +
 	"which would give full access, or to another account, or it may be deleted. Check these projects: "
 
+// unreadOwnerReason ends that error if the access keys of some users could not be read.
+const unreadOwnerReason = ". The access keys of some users could not be read, so the keys may also belong to them"
+
 // plaintextAccessKeys links each CodeBuild project to the users whose active access
 // key it holds in plain text, and records what could not be read or linked.
 func (m *AWSGraphModule) plaintextAccessKeys(coverage *escalation.CoverageTracker) []escalation.StructuralFact {
@@ -33,7 +36,7 @@ func (m *AWSGraphModule) plaintextAccessKeys(coverage *escalation.CoverageTracke
 		return nil
 	}
 	coverage.MarkCodeBuildEnvironmentVariables()
-	recordUnreadKeys(coverage, m.codeBuildEnumerator.SkippedCalls(), m.gaadData)
+	unreadUsers := recordUnreadKeys(coverage, m.codeBuildEnumerator.SkippedCalls(), m.gaadData)
 
 	type link struct{ project, user string }
 	confidence := map[link]float64{}
@@ -56,7 +59,11 @@ func (m *AWSGraphModule) plaintextAccessKeys(coverage *escalation.CoverageTracke
 
 	if len(withUnknownKey) > 0 {
 		slices.Sort(withUnknownKey)
-		coverage.RecordError(codeBuildVariablesSource, unknownKeyReason+strings.Join(slices.Compact(withUnknownKey), ", "))
+		reason := unknownKeyReason + strings.Join(slices.Compact(withUnknownKey), ", ")
+		if unreadUsers > 0 {
+			reason += unreadOwnerReason
+		}
+		coverage.RecordError(codeBuildVariablesSource, reason)
 	}
 
 	var facts []escalation.StructuralFact
@@ -71,7 +78,8 @@ func (m *AWSGraphModule) plaintextAccessKeys(coverage *escalation.CoverageTracke
 	return facts
 }
 
-func recordUnreadKeys(coverage *escalation.CoverageTracker, skipped []enumeration.SkippedOp, gaad *types.AuthorizationAccountDetails) {
+// recordUnreadKeys returns the number of users whose access keys were not read.
+func recordUnreadKeys(coverage *escalation.CoverageTracker, skipped []enumeration.SkippedOp, gaad *types.AuthorizationAccountDetails) int {
 	regions := map[string][]string{}
 	for _, op := range skipped {
 		// Such a region has no CodeBuild, or the account does not use it.
@@ -96,4 +104,5 @@ func recordUnreadKeys(coverage *escalation.CoverageTracker, skipped []enumeratio
 	if unread > 0 {
 		coverage.RecordError(codeBuildVariablesSource, fmt.Sprintf("iam:ListAccessKeys failed for %d of %d users", unread, gaad.Users.Len()))
 	}
+	return unread
 }

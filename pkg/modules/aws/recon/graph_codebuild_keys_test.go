@@ -79,7 +79,7 @@ func TestGraphLinksProjectsToTheOwnersOfPlaintextKeys(t *testing.T) {
 		}},
 		"the keys of the users were not read": {denied: "ListAccessKeys", errors: []string{
 			"iam:ListAccessKeys failed for 2 of 2 users []",
-			unknownKeys("both", "inactive", "prefixed", "standard", "unknown"),
+			strings.TrimSuffix(unknownKeys("both", "inactive", "prefixed", "standard", "unknown"), " []") + unreadOwnerReason + " []",
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
