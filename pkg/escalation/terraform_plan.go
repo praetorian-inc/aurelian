@@ -60,7 +60,8 @@ type terraformExpression struct {
 }
 
 // UnmarshalJSON skips nested blocks, which Terraform encodes as arrays of
-// expression maps. Only top-level references are resolved.
+// expression maps. Only top-level references are resolved:
+// a field in a block looks as if it had no expression.
 func (e *terraformExpression) UnmarshalJSON(data []byte) error {
 	if len(data) > 0 && data[0] == '[' {
 		return nil

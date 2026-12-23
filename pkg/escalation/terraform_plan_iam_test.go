@@ -2,6 +2,7 @@ package escalation
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
 
@@ -118,12 +119,45 @@ func TestTerraformPlanRecordsUnresolvedIAMState(t *testing.T) {
 		{"instance profile role is unknown", "role", planResource{address: "aws_iam_instance_profile.p", values: map[string]any{"name": "p"}}},
 		{"role has inline policy blocks", "inline_policy", planResource{address: "aws_iam_role.r",
 			values: map[string]any{"name": "r", "assume_role_policy": planEmptyDoc, "inline_policy": []any{map[string]any{"name": "x"}}}}},
+		{"role has managed policies", "managed_policy_arns", planResource{address: "aws_iam_role.r",
+			values: map[string]any{"name": "r", "assume_role_policy": planEmptyDoc, "managed_policy_arns": []string{planAccount + "policy/two"}}}},
+		{"role has managed policies that are unknown", "managed_policy_arns", planResource{address: "aws_iam_role.r",
+			values: map[string]any{"name": "r", "assume_role_policy": planEmptyDoc},
+			refs:   map[string][]string{"managed_policy_arns": {"aws_iam_policy.two.arn", "aws_iam_policy.two"}}}},
+		{"user of a membership is unknown", "membership", planResource{address: "aws_iam_user_group_membership.m", values: map[string]any{"groups": []string{"team"}}}},
+		{"group of a membership is unknown", "membership", planResource{address: "aws_iam_group_membership.m", values: map[string]any{"users": []string{"attacker"}}}},
 		{"IAM type is not supported", "type", planResource{address: "aws_iam_policy_attachment.a", values: map[string]any{"name": "a"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			requireUnknown(t, snapshotFromPlan(t, nil, planUser("attacker"), planPolicy("one", planReadDoc), planPolicy("two", planAdminDoc), tt.resource), tt.field)
 		})
+	}
+}
+
+func TestTerraformPlanAcceptsRolesWithoutManagedPolicies(t *testing.T) {
+	// Terraform omits the list if it is not set, null or empty, and may plan an empty one.
+	for name, role := range map[string]planResource{
+		"omitted": {refs: map[string][]string{"managed_policy_arns": nil}},
+		"not set": {},
+		"empty":   {values: map[string]any{"managed_policy_arns": []string{}}, refs: map[string][]string{"managed_policy_arns": {"var.policies"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			values := map[string]any{"name": "r", "assume_role_policy": planEmptyDoc}
+			maps.Copy(values, role.values)
+			require.Empty(t, snapshotFromPlan(t, nil, planResource{address: "aws_iam_role.r", values: values, refs: role.refs}).Unknowns)
+		})
+	}
+}
+
+func TestTerraformPlanTellsUnknownFromMissingPrincipals(t *testing.T) {
+	for field, resourceType := range map[string]string{"user": "aws_iam_user_policy_attachment", "role": "aws_iam_role_policy_attachment", "group": "aws_iam_group_policy_attachment"} {
+		for value, reason := range map[string]string{"other": "the plan has no such " + field, unknownPlanned: "the name of the " + field + " is unknown after plan"} {
+			snapshot := snapshotFromPlan(t, nil, planPolicy("one", planReadDoc),
+				planResource{address: resourceType + ".a", values: map[string]any{field: value, "policy_arn": planAccount + "policy/one"}})
+			require.Len(t, snapshot.Unknowns, 1)
+			require.Equal(t, reason, snapshot.Unknowns[0].Reason)
+		}
 	}
 }
 
