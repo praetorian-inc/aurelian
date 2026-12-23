@@ -84,6 +84,13 @@ func (l *SageMakerSpaceEnumerator) listSpacesInRegion(region, accountID string, 
 				return err
 			}
 			domainID, name := aws.ToString(space.DomainId), aws.ToString(space.SpaceName)
+			var sharing, remoteAccess string
+			if settings := space.SpaceSharingSettingsSummary; settings != nil {
+				sharing = string(settings.SharingType)
+			}
+			if settings := space.SpaceSettingsSummary; settings != nil {
+				remoteAccess = string(settings.RemoteAccess)
+			}
 			out.Send(output.AWSResource{
 				ResourceType: "AWS::SageMaker::Space",
 				ResourceID:   domainID + "/" + name,
@@ -95,6 +102,8 @@ func (l *SageMakerSpaceEnumerator) listSpacesInRegion(region, accountID string, 
 					"DomainId":      domainID,
 					"SpaceName":     name,
 					"ExecutionRole": role,
+					"SharingType":   sharing,
+					"RemoteAccess":  remoteAccess,
 				},
 			})
 		}

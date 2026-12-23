@@ -53,11 +53,12 @@ func TestSageMakerSpaceEnumerator(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	roles := map[string]any{}
+	roles, settings := map[string]any{}, map[string]any{}
 	for _, r := range resources {
 		assert.Equal(t, "AWS::SageMaker::Space", r.ResourceType)
 		assert.Equal(t, fakeAccountID, r.AccountRef)
 		roles[r.ARN] = r.Properties["ExecutionRole"]
+		settings[r.DisplayName] = [2]any{r.Properties["SharingType"], r.Properties["RemoteAccess"]}
 	}
 	const arn = "arn:aws:sagemaker:us-east-1:123456789012:space/"
 	assert.Equal(t, map[string]any{
@@ -70,6 +71,9 @@ func TestSageMakerSpaceEnumerator(t *testing.T) {
 		arn + "d-1/hidden": "",
 		arn + "d-2/lost":   "",
 	}, roles)
+	assert.Equal(t, [2]any{"Private", "ENABLED"}, settings["private"])
+	assert.Equal(t, [2]any{"Shared", ""}, settings["shared"])
+	assert.Equal(t, [2]any{"", ""}, settings["classic"])
 	assert.Len(t, fake.requests("DescribeDomain"), 2, "one lookup per domain")
 	assert.Len(t, fake.requests("DescribeUserProfile"), 3, "one lookup per profile")
 	assert.Equal(t, 2, skipReport.Len(), "denied lookups are reported, not fatal")
