@@ -60,17 +60,17 @@ func TestGraphLinksProjectsToTheOwnersOfPlaintextKeys(t *testing.T) {
 	for name, tt := range map[string]struct {
 		denied string
 		facts  []escalation.StructuralFact
-		errors []escalation.CollectionError
+		errors []string
 	}{
 		"everything was read": {facts: found},
-		"projects were not listed": {denied: "ListProjects", errors: []escalation.CollectionError{
-			{Source: codeBuildVariablesSource, Error: "codebuild:ListProjects: AccessDeniedException", Regions: []string{"us-east-1"}},
+		"projects were not listed": {denied: "ListProjects", errors: []string{
+			"codebuild:ListProjects: AccessDeniedException [us-east-1]",
 		}},
-		"projects were not described": {denied: "BatchGetProjects", errors: []escalation.CollectionError{
-			{Source: codeBuildVariablesSource, Error: "codebuild:BatchGetProjects: AccessDeniedException", Regions: []string{"us-east-1"}},
+		"projects were not described": {denied: "BatchGetProjects", errors: []string{
+			"codebuild:BatchGetProjects: AccessDeniedException [us-east-1]",
 		}},
-		"the keys of the users were not read": {denied: "ListAccessKeys", errors: []escalation.CollectionError{
-			{Source: codeBuildVariablesSource, Error: "iam:ListAccessKeys failed for 2 of 2 users"},
+		"the keys of the users were not read": {denied: "ListAccessKeys", errors: []string{
+			"iam:ListAccessKeys failed for 2 of 2 users []",
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -87,10 +87,10 @@ func TestGraphLinksProjectsToTheOwnersOfPlaintextKeys(t *testing.T) {
 			assert.Equal(t, tt.facts, facts)
 			assert.True(t, m.CollectionCoverage["123456789012"].CodeBuildEnvironmentVariables)
 
-			var errors []escalation.CollectionError
+			var errors []string
 			for _, e := range m.CollectionErrors {
 				if e.Source == codeBuildVariablesSource {
-					errors = append(errors, e)
+					errors = append(errors, fmt.Sprint(e.Error, " ", e.Regions))
 				}
 			}
 			assert.Equal(t, tt.errors, errors)
