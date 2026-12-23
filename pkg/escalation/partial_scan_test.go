@@ -31,7 +31,7 @@ func TestPartialScanDoesNotInventGlobalFlags(t *testing.T) {
 // The expected names are written out here again on purpose: a flag that is added to
 // the model is regional until somebody decides otherwise in both places.
 func TestEveryFlagThatIsNotListedAsGlobalIsRegional(t *testing.T) {
-	global := []string{"iam_gaad", "role_instance_profiles"}
+	global := []string{"iam_gaad"}
 
 	ct := NewCoverageTracker()
 	marked := reflect.ValueOf(&ct.coverage).Elem()
