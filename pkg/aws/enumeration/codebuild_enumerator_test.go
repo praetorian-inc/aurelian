@@ -1,7 +1,9 @@
 package enumeration
 
 import (
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/praetorian-inc/aurelian/pkg/output"
@@ -85,4 +87,27 @@ func TestCodeBuildEnumerator_UnknownProjectIsAnError(t *testing.T) {
 		return enumerator.List(testCodeBuildARN, out)
 	})
 	assert.ErrorContains(t, err, "not found")
+}
+
+func TestCodeBuildEnumerator_FailedBatchDoesNotDropTheNextOne(t *testing.T) {
+	names := make([]string, 101)
+	for i := range names {
+		names[i] = fmt.Sprintf("%q", fmt.Sprintf("p%d", i))
+	}
+	fake := newFakeAWS(t)
+	fake.reply("ListProjects", `{"projects":[`+strings.Join(names, ",")+`]}`)
+	fake.on("BatchGetProjects", func(body string) fakeAWSResponse {
+		if strings.Contains(body, `"p0"`) {
+			return fakeAWSResponse{http.StatusBadRequest, jsonError("AccessDeniedException")}
+		}
+		return fakeAWSResponse{http.StatusOK, testCodeBuildProject}
+	})
+	enumerator, report := newTestCodeBuildEnumerator(fake)
+
+	resources, err := collectFakeResources(t, func(out *pipeline.P[output.AWSResource]) error {
+		return enumerator.List("AWS::CodeBuild::Project", out)
+	})
+	require.NoError(t, err)
+	assert.Len(t, resources, 1)
+	assertSkipRecorded(t, report, "codebuild", "BatchGetProjects", "us-east-1", "AccessDeniedException")
 }
