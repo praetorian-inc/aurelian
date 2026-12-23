@@ -41,6 +41,13 @@ func TestCollectStructuralFacts_EMRCluster(t *testing.T) {
 		"cluster not described":      {map[string]any{"IamInstanceProfile": "", "SecurityConfigurationRead": false}, "", 0, noAnswer},
 		"profile not in the account": {map[string]any{"IamInstanceProfile": "Gone"}, "", 0, runs},
 	} {
+		wantRoles := map[string]float64{}
+		if tc.role != "" {
+			wantRoles[tc.role] = tc.confidence
+		}
+		if name == "Identity Center" { // AWS documents its role only for some callers
+			wantRoles["Node"] = 0.5
+		}
 		t.Run(name, func(t *testing.T) {
 			service, assume := types.DynaString{"ec2.amazonaws.com"}, types.DynaString{"sts:AssumeRole"}
 			gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{
@@ -60,8 +67,8 @@ func TestCollectStructuralFacts_EMRCluster(t *testing.T) {
 					got = append(got, fact)
 				}
 			}
-			if tc.role != "" {
-				want = append(want, StructuralFact{Type: FactEMRStepRole, From: cluster, To: role + tc.role, Confidence: tc.confidence})
+			for name, confidence := range wantRoles {
+				want = append(want, StructuralFact{Type: FactEMRStepRole, From: cluster, To: role + name, Confidence: confidence})
 			}
 			if tc.steps != noAnswer {
 				want = append(want, StructuralFact{Type: tc.steps, From: cluster, To: cluster, Confidence: 1})

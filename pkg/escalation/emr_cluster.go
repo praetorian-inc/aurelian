@@ -1,6 +1,7 @@
 package escalation
 
 import (
+	"cmp"
 	"slices"
 
 	"github.com/praetorian-inc/aurelian/pkg/output"
@@ -33,16 +34,27 @@ func appendEMRFacts(facts []StructuralFact, gaad *types.AuthorizationAccountDeta
 	}
 	state, _ := extractProperty(cluster, "State")
 	defaultRole, _ := extractProperty(cluster, "DefaultExecutionRole")
+	identityCenterRole := ""
 	if defaultRole == "" && flag("IdentityCenter") {
-		defaultRole, _ = extractProperty(cluster, "IdentityCenterRole")
+		identityCenterRole, _ = extractProperty(cluster, "IdentityCenterRole")
 	}
 
-	if defaultRole != "" {
-		facts = append(facts, StructuralFact{Type: FactEMRStepRole, From: cluster.ARN, To: defaultRole, Confidence: unconfirmedStepRole})
-	} else {
+	if role := cmp.Or(defaultRole, identityCenterRole); role != "" {
+		facts = append(facts, StructuralFact{Type: FactEMRStepRole, From: cluster.ARN, To: role, Confidence: unconfirmedStepRole})
+	}
+	if defaultRole == "" {
+		var instanceRoles []StructuralFact
 		profile, _ := extractProperty(cluster, "IamInstanceProfile")
 		for _, role := range instanceProfileRoles[profile] {
-			facts = appendRuntimeRoleFact(facts, gaad, FactEMRStepRole, cluster.ARN, role, "ec2.amazonaws.com")
+			instanceRoles = appendRuntimeRoleFact(instanceRoles, gaad, FactEMRStepRole, cluster.ARN, role, "ec2.amazonaws.com")
+		}
+		for _, fact := range instanceRoles {
+			// AWS documents the Identity Center role only for some callers, and does
+			// not say which role the others get.
+			if identityCenterRole != "" {
+				fact.Confidence = min(fact.Confidence, unconfirmedStepRole)
+			}
+			facts = append(facts, fact)
 		}
 	}
 

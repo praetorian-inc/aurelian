@@ -20,7 +20,7 @@ func TestEMRClusterEnumerator(t *testing.T) {
 				{"Id": "j-IDC", "Status": {"State": "WAITING"}}, {"Id": "j-LOCKED", "Status": {"State": "WAITING"}},
 				{"Id": "j-GONE", "Status": {"State": "WAITING"}}, {"Id": "j-HIDDEN", "Status": {"State": "RUNNING"}}]}`}
 		}
-		return fakeAWSResponse{http.StatusOK, `{"Marker": "page2", "Clusters": [{"Id": "j-PLAIN", "Status": {"State": "WAITING"}}, {"Id": "j-ROLES", "Status": {"State": "RUNNING"}}, {"Id": "j-SAME", "Status": {"State": "RUNNING"}}]}`}
+		return fakeAWSResponse{http.StatusOK, `{"Marker": "page2", "Clusters": [{"Id": "j-PLAIN", "ClusterArn": "arn:aws-us-gov:elasticmapreduce:us-gov-west-1:123456789012:cluster/j-PLAIN", "Status": {"State": "WAITING"}}, {"Id": "j-ROLES", "Status": {"State": "RUNNING"}}, {"Id": "j-SAME", "Status": {"State": "RUNNING"}}]}`}
 	})
 	denied := fakeAWSResponse{http.StatusBadRequest, `{"__type": "AccessDeniedException", "message": "denied"}`}
 	configs := map[string]string{"j-ROLES": "roles", "j-SAME": "roles", "j-IDC": "idc", "j-LOCKED": "locked", "j-GONE": "gone"}
@@ -60,7 +60,11 @@ func TestEMRClusterEnumerator(t *testing.T) {
 	got := map[string]map[string]any{}
 	for _, r := range resources {
 		assert.Equal(t, "AWS::EMR::Cluster", r.ResourceType)
-		assert.Equal(t, arn+r.ResourceID, r.ARN)
+		want := arn + r.ResourceID
+		if r.ResourceID == "j-PLAIN" { // as AWS says, also in other partitions
+			want = "arn:aws-us-gov:elasticmapreduce:us-gov-west-1:123456789012:cluster/j-PLAIN"
+		}
+		assert.Equal(t, want, r.ARN)
 		assert.Equal(t, "us-east-1", r.Region)
 		got[r.ResourceID] = r.Properties
 	}
