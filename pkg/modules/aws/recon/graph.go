@@ -45,6 +45,8 @@ type AWSGraphModule struct {
 	cfnStackSets          store.Map[output.AWSResource]
 	batchJobDefs          store.Map[output.AWSResource]
 	batchJobQueues        store.Map[output.AWSResource]
+	eventSourceMappings   store.Map[output.AWSResource]
+	snsSubscriptions      store.Map[output.AWSResource]
 	codeInterpreters      store.Map[output.AWSResource]
 	codeBuildProjects     store.Map[output.AWSResource]
 	glueJobs              store.Map[output.AWSResource]
@@ -136,6 +138,8 @@ func (m *AWSGraphModule) collectInputs() error {
 	m.collectBatchJobDefinitions(&eg, m.GraphConfig, provider, skipReport)
 	if m.Format == "escalation-solver-v1" {
 		m.collectBatchJobQueues(&eg, m.GraphConfig, provider, skipReport)
+		m.collectEventSourceMappings(&eg, m.GraphConfig, provider, skipReport)
+		m.collectSNSSubscriptions(&eg, m.GraphConfig, provider, skipReport)
 	}
 	m.collectCodeInterpreters(&eg, m.GraphConfig, provider, skipReport)
 	m.collectCodeBuildProjects(&eg, m.GraphConfig, provider, skipReport)
@@ -211,6 +215,8 @@ func (m *AWSGraphModule) collectInputs() error {
 		m.glueDevEndpoints,
 		m.appRunnerServices,
 		m.batchJobQueues,
+		m.eventSourceMappings,
+		m.snsSubscriptions,
 		m.ecsTaskDefinitions,
 		m.ecsClusters,
 		m.sfnStateMachines,
@@ -264,6 +270,7 @@ var escalationExtraResourceTypes = []string{
 	"AWS::ECS::TaskDefinition",
 	"AWS::Athena::WorkGroup",
 	"AWS::SageMaker::Space",
+	"AWS::DynamoDB::Table",
 }
 
 func (m *AWSGraphModule) collectResourcesWithPolicies(eg *errgroup.Group, c GraphConfig, collector *resourcepolicies.ResourcePolicyCollector, resolvedRegions []string, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
@@ -406,6 +413,18 @@ func (m *AWSGraphModule) collectBatchJobQueues(eg *errgroup.Group, c GraphConfig
 	m.collectResources(eg, c, "Batch job queues", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewBatchJobQueueEnumerator(o, p, s)
 	}, &m.batchJobQueues)
+}
+
+func (m *AWSGraphModule) collectEventSourceMappings(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "Lambda event source mappings", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewEventSourceMappingEnumerator(o, p, s)
+	}, &m.eventSourceMappings)
+}
+
+func (m *AWSGraphModule) collectSNSSubscriptions(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "SNS subscriptions", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewSNSSubscriptionEnumerator(o, p, s)
+	}, &m.snsSubscriptions)
 }
 
 func (m *AWSGraphModule) collectCodeInterpreters(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {

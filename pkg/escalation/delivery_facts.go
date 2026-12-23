@@ -1,0 +1,72 @@
+package escalation
+
+import (
+	"slices"
+	"strings"
+
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
+	"github.com/praetorian-inc/aurelian/pkg/output"
+	"github.com/praetorian-inc/aurelian/pkg/store"
+)
+
+// Facts that link a queue, topic or table to the Lambda function that AWS invokes
+// with what is written to it.
+const (
+	FactSQSEventSource         StructuralFactType = "sqs_event_source"
+	FactSNSSubscriptionTarget  StructuralFactType = "sns_subscription_target"
+	FactDynamoDBStreamConsumer StructuralFactType = "dynamodb_stream_consumer"
+)
+
+// deliveryFacts derives the facts from event source mappings and subscriptions.
+// Those with a filter count too, because the sender can often match it.
+func deliveryFacts(resources store.Map[output.AWSResource]) []StructuralFact {
+	var facts []StructuralFact
+	resources.Range(func(_ string, r output.AWSResource) bool {
+		var fact StructuralFact
+		switch r.ResourceType {
+		case "AWS::Lambda::EventSourceMapping":
+			state, _ := extractProperty(r, "State")
+			if slices.Contains([]string{"Disabled", "Disabling", "Deleting"}, state) {
+				return true
+			}
+			source, _ := extractProperty(r, "EventSourceArn")
+			function, _ := extractProperty(r, "FunctionArn")
+			fact = eventSourceFact(source, function)
+		case "AWS::SNS::Subscription":
+			topic, _ := extractProperty(r, "TopicArn")
+			endpoint, _ := extractProperty(r, "Endpoint")
+			if protocol, _ := extractProperty(r, "Protocol"); protocol == "lambda" {
+				fact = StructuralFact{Type: FactSNSSubscriptionTarget, From: topic, To: unqualifiedFunctionARN(endpoint), Confidence: 1}
+			}
+		}
+		// Several mappings can name the same function by different aliases.
+		if fact.From != "" && fact.To != "" && !slices.Contains(facts, fact) {
+			facts = append(facts, fact)
+		}
+		return true
+	})
+	return facts
+}
+
+// eventSourceFact returns an empty fact for other sources, such as Kinesis.
+func eventSourceFact(source, function string) StructuralFact {
+	fact := StructuralFact{From: source, To: unqualifiedFunctionARN(function), Confidence: 1}
+	parsed, err := arn.Parse(source)
+	switch {
+	case err == nil && parsed.Service == "sqs":
+		fact.Type = FactSQSEventSource
+	case err == nil && parsed.Service == "dynamodb":
+		fact.Type = FactDynamoDBStreamConsumer
+		fact.From, _, _ = strings.Cut(source, "/stream/")
+	default:
+		return StructuralFact{}
+	}
+	return fact
+}
+
+// unqualifiedFunctionARN removes the version or alias from a function ARN, so that
+// it equals the ARN under which the function is listed.
+func unqualifiedFunctionARN(functionARN string) string {
+	parts := strings.Split(functionARN, ":")
+	return strings.Join(parts[:min(len(parts), 7)], ":")
+}

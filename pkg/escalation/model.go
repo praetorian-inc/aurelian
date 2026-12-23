@@ -102,6 +102,7 @@ const (
 	ResourceTypeEC2LaunchTemplate         ResourceType = "ec2_launch_template"
 	ResourceTypeGlueDevEndpoint           ResourceType = "glue_devendpoint"
 	ResourceTypeSageMakerNotebookInstance ResourceType = "sagemaker_notebook_instance"
+	ResourceTypeDynamoDBTable             ResourceType = "dynamodb_table"
 	ResourceTypeStateMachine              ResourceType = "states_statemachine"
 )
 
