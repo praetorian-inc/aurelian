@@ -187,6 +187,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 		}
 	}
 
+	planned = append(planned, instancesOfAutoScalingGroups(snapshot, planned, configured, arnsByAddress)...)
 	for _, resource := range planned {
 		switch resource.Type {
 		case "aws_iam_user_policy":
