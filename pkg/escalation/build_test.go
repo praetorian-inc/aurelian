@@ -1250,18 +1250,26 @@ func TestCollectStructuralFacts_LoginProfileState(t *testing.T) {
 }
 
 func TestCollectStructuralFacts_CodeDeployTargets(t *testing.T) {
-	// A replayed snapshot holds []any, a live scan []string.
-	for _, instances := range []any{[]string{"i-1", "i-2"}, []any{"i-1", "i-2"}} {
+	for _, tc := range []struct {
+		instances  any // a replayed snapshot holds []any, a live scan []string
+		deployed   any
+		confidence float64
+	}{
+		{[]string{"i-1", "i-2"}, true, 1},
+		{[]any{"i-1", "i-2"}, true, 1},
+		{[]string{"i-1", "i-2"}, false, 0.5}, // the agent may be missing
+		{[]string{"i-1", "i-2"}, nil, 0.5},
+	} {
 		resources := store.NewMap[output.AWSResource]()
 		resources.Set("group", output.AWSResource{
 			ResourceType: "AWS::CodeDeploy::DeploymentGroup",
 			ARN:          "group",
-			Properties:   map[string]any{"TargetInstances": instances},
+			Properties:   map[string]any{"TargetInstances": tc.instances, "HasSuccessfulDeployment": tc.deployed},
 		})
 		gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
 		assert.Equal(t, []StructuralFact{
-			{Type: "codedeploy_deployment_target", From: "group", To: "i-1", Confidence: 1.0},
-			{Type: "codedeploy_deployment_target", From: "group", To: "i-2", Confidence: 1.0},
+			{Type: "codedeploy_deployment_target", From: "group", To: "i-1", Confidence: tc.confidence},
+			{Type: "codedeploy_deployment_target", From: "group", To: "i-2", Confidence: tc.confidence},
 		}, CollectStructuralFacts(gaad, resources))
 	}
 }
