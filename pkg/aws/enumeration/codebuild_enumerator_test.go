@@ -1,0 +1,88 @@
+package enumeration
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/praetorian-inc/aurelian/pkg/output"
+	"github.com/praetorian-inc/aurelian/pkg/pipeline"
+	"github.com/praetorian-inc/aurelian/pkg/plugin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	testCodeBuildARN     = "arn:aws:codebuild:us-east-1:123456789012:project/build"
+	testCodeBuildProject = `{"projects":[{
+		"name":"build",
+		"arn":"arn:aws:codebuild:us-east-1:123456789012:project/build",
+		"serviceRole":"arn:aws:iam::123456789012:role/build",
+		"lastModified":1700000000,
+		"environment":{"environmentVariables":[{"name":"TOKEN","value":"hidden-value","type":"PLAINTEXT"}]},
+		"source":{"type":"NO_SOURCE","buildspec":"hidden-buildspec"}
+	}]}`
+)
+
+func newTestCodeBuildEnumerator(fake *fakeAWS) (*Enumerator, *SkipReport) {
+	provider := newFakeProvider(fake, "us-east-1")
+	report := &SkipReport{}
+	return NewEnumeratorWithProvider(plugin.AWSCommonRecon{Regions: []string{"us-east-1"}, Concurrency: 1}, provider, report), report
+}
+
+// find-secrets passes a type or an ARN to the enumerator. Both must give the
+// same resource, without the values that can hold secrets.
+func TestCodeBuildEnumerator_ByTypeAndARN(t *testing.T) {
+	for _, identifier := range []string{"AWS::CodeBuild::Project", testCodeBuildARN} {
+		t.Run(identifier, func(t *testing.T) {
+			fake := newFakeAWS(t)
+			fake.reply("ListProjects", `{"projects":["build"]}`)
+			fake.reply("BatchGetProjects", testCodeBuildProject)
+			enumerator, _ := newTestCodeBuildEnumerator(fake)
+
+			resources, err := collectFakeResources(t, func(out *pipeline.P[output.AWSResource]) error {
+				return enumerator.List(identifier, out)
+			})
+			require.NoError(t, err)
+			require.Len(t, resources, 1)
+
+			r := resources[0]
+			assert.Equal(t, testCodeBuildARN, r.ARN)
+			assert.Equal(t, "123456789012", r.AccountRef)
+			require.NotNil(t, r.LastModified)
+			assert.Equal(t, int64(1700000000), r.LastModified.Unix())
+			assert.Equal(t, map[string]any{
+				"Name":        "build",
+				"ServiceRole": "arn:aws:iam::123456789012:role/build",
+			}, r.Properties)
+		})
+	}
+}
+
+func TestCodeBuildEnumerator_DeniedDetailsAreSkipped(t *testing.T) {
+	for _, identifier := range []string{"AWS::CodeBuild::Project", testCodeBuildARN} {
+		t.Run(identifier, func(t *testing.T) {
+			fake := newFakeAWS(t)
+			fake.reply("ListProjects", `{"projects":["build"]}`)
+			fake.fail("BatchGetProjects", http.StatusBadRequest, jsonError("AccessDeniedException"))
+			enumerator, report := newTestCodeBuildEnumerator(fake)
+
+			resources, err := collectFakeResources(t, func(out *pipeline.P[output.AWSResource]) error {
+				return enumerator.List(identifier, out)
+			})
+			require.NoError(t, err)
+			assert.Empty(t, resources)
+			assertSkipRecorded(t, report, "codebuild", "BatchGetProjects", "us-east-1", "AccessDeniedException")
+		})
+	}
+}
+
+func TestCodeBuildEnumerator_UnknownProjectIsAnError(t *testing.T) {
+	fake := newFakeAWS(t)
+	fake.reply("BatchGetProjects", `{"projects":[],"projectsNotFound":["build"]}`)
+	enumerator, _ := newTestCodeBuildEnumerator(fake)
+
+	_, err := collectFakeResources(t, func(out *pipeline.P[output.AWSResource]) error {
+		return enumerator.List(testCodeBuildARN, out)
+	})
+	assert.ErrorContains(t, err, "not found")
+}
