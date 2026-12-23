@@ -29,6 +29,10 @@ type AssembleInput struct {
 	// principals. A specific ARN pins the solver to one starting principal.
 	Attacker string
 
+	// PlaintextAccessKeys are the CodeBuildPlaintextAccessKey facts. Resources cannot
+	// show them, because it must not hold key IDs or secrets.
+	PlaintextAccessKeys []StructuralFact
+
 	// CollectionCoverage and CollectionErrors are the serialized collector
 	// results used by offline snapshot replay. Live collection uses Coverage
 	// instead; setting both is an error.
@@ -51,7 +55,7 @@ func Assemble(in AssembleInput) (*Model, error) {
 		Version:          ModelVersion,
 		Principals:       principals,
 		Resources:        CollectResources(in.Resources),
-		StructuralFacts:  CollectStructuralFacts(in.GAAD, in.Resources),
+		StructuralFacts:  append(CollectStructuralFacts(in.GAAD, in.Resources), in.PlaintextAccessKeys...),
 		ResourcePolicies: CollectResourcePolicies(in.Resources),
 		Accounts:         collectAccounts(in.GAAD),
 		Goal: Goal{

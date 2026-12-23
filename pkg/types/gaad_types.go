@@ -14,6 +14,10 @@ type AuthorizationAccountDetails struct {
 	Groups    store.Map[GroupDetail]         `json:"-"`
 	Roles     store.Map[RoleDetail]          `json:"-"`
 	Policies  store.Map[ManagedPolicyDetail] `json:"-"`
+
+	// AccessKeyOwners maps the ID of each active access key to the ARN of its user.
+	// nil means that nobody looked. It stays in memory and is never written out.
+	AccessKeyOwners map[string]string `json:"-"`
 }
 
 // NewAuthorizationAccountDetails constructs an AuthorizationAccountDetails from

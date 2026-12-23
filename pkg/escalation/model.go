@@ -43,6 +43,8 @@ type CollectionCoverage struct {
 	LambdaExecutionRoles   bool `json:"lambda_execution_roles,omitempty"`
 	ECSTaskRoles           bool `json:"ecs_task_roles,omitempty"`
 	CodeBuildServiceRoles  bool `json:"codebuild_service_roles,omitempty"`
+	// Plain text variables of CodeBuild projects, and the access keys of all users.
+	CodeBuildEnvironmentVariables bool `json:"codebuild_environment_variables,omitempty"`
 	S3BucketPolicies       bool `json:"s3_bucket_policies,omitempty"`
 	LambdaResourcePolicies bool `json:"lambda_resource_policies,omitempty"`
 	SQSQueuePolicies       bool `json:"sqs_queue_policies,omitempty"`
@@ -234,6 +236,9 @@ const (
 	// Whether an IAM user has a console password. From and To are both the user.
 	FactUserWithLoginProfile    StructuralFactType = "user_with_login_profile"
 	FactUserWithoutLoginProfile StructuralFactType = "user_without_login_profile"
+
+	// A CodeBuild project holds an active access key of an IAM user in plain text.
+	FactCodeBuildPlaintextAccessKey StructuralFactType = "codebuild_plaintext_access_key"
 )
 
 // StructuralFact is a non-permission relationship between entities.

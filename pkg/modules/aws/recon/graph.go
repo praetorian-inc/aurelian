@@ -58,6 +58,7 @@ type AWSGraphModule struct {
 	identityPools         store.Map[output.AWSResource]
 	relationships         store.Map[output.AWSIAMRelationship]
 	attemptedTypes        []string // resource types that were enumerated
+	codeBuildEnumerator   *enumeration.CodeBuildProjectEnumerator
 }
 
 func (m *AWSGraphModule) ID() string                { return "graph" }
@@ -411,7 +412,8 @@ func (m *AWSGraphModule) collectCloudFormationStackSets(eg *errgroup.Group, c Gr
 
 func (m *AWSGraphModule) collectCodeBuildProjects(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "CodeBuild projects", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
-		return enumeration.NewCodeBuildProjectEnumerator(o, p, s)
+		m.codeBuildEnumerator = enumeration.NewCodeBuildProjectEnumerator(o, p, s)
+		return m.codeBuildEnumerator
 	}, &m.codeBuildProjects)
 }
 
@@ -514,6 +516,8 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 		Coverage:         coverage,
 		PermissionFormat: m.PermissionFormat,
 		Attacker:         m.Attacker,
+
+		PlaintextAccessKeys: m.plaintextAccessKeys(coverage),
 	})
 	if err != nil {
 		return fmt.Errorf("assembling escalation model: %w", err)

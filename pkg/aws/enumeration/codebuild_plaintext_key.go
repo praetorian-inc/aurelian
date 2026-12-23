@@ -21,6 +21,18 @@ var (
 	secretAccessKey = regexp.MustCompile(`^[A-Za-z0-9/+]{40}$`)
 )
 
+// ProjectAccessKey is an access key in the plain text variables of a CodeBuild project.
+type ProjectAccessKey struct {
+	ProjectARN string
+	plaintextAccessKey
+}
+
+// KeyID returns the ID of the key. Use it only to find the user.
+func (k ProjectAccessKey) KeyID() string { return k.id }
+
+// HasStandardNames tells whether the variables have the names that AWS tools read.
+func (k ProjectAccessKey) HasStandardNames() bool { return k.standardNames }
+
 // plaintextAccessKey is an access key that a project holds together with a value in
 // the form of its secret. It never has the secret. The ID is only for finding the
 // user, so do not log it or put it into a resource.

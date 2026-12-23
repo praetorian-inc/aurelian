@@ -3,6 +3,7 @@ package enumeration
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/codebuild"
@@ -25,6 +26,10 @@ type CodeBuildProjectEnumerator struct {
 	plugin.AWSCommonRecon
 	provider   *AWSConfigProvider
 	skipReport *SkipReport
+
+	mu         sync.Mutex
+	accessKeys []ProjectAccessKey
+	skipped    []SkippedOp
 }
 
 // NewCodeBuildProjectEnumerator creates a CodeBuildProjectEnumerator that uses the native CodeBuild SDK.
@@ -87,13 +92,43 @@ func (l *CodeBuildProjectEnumerator) listProjectsInRegion(region, accountID stri
 				return fmt.Errorf("batch get projects in %s: %w", region, err)
 			}
 			for _, project := range detail.Projects {
-				out.Send(buildCodeBuildProjectResource(project, accountID, region))
+				resource := buildCodeBuildProjectResource(project, accountID, region)
+				if project.Environment != nil {
+					l.addAccessKeys(resource.ARN, plaintextAccessKeys(project.Environment.EnvironmentVariables))
+				}
+				out.Send(resource)
 			}
 		}
 	}
 
 	l.skipReport.RecordBatch(skipped)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.skipped = append(l.skipped, skipped...)
 	return nil
+}
+
+func (l *CodeBuildProjectEnumerator) addAccessKeys(projectARN string, keys []plaintextAccessKey) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, key := range keys {
+		l.accessKeys = append(l.accessKeys, ProjectAccessKey{projectARN, key})
+	}
+}
+
+// AccessKeys returns the access keys that EnumerateAll found in plain text variables.
+// The emitted resources do not have them.
+func (l *CodeBuildProjectEnumerator) AccessKeys() []ProjectAccessKey {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.accessKeys
+}
+
+// SkippedCalls returns the calls of EnumerateAll that left projects unread.
+func (l *CodeBuildProjectEnumerator) SkippedCalls() []SkippedOp {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.skipped
 }
 
 // chunkStrings splits s into consecutive slices of at most size elements. The final

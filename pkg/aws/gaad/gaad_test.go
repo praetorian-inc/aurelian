@@ -3,6 +3,7 @@ package gaad
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/service/iam"
@@ -36,8 +37,8 @@ func (m *mockIAMClient) GetLoginProfile(context.Context, *iam.GetLoginProfileInp
 
 func keysOutput(statuses ...iamtypes.StatusType) *iam.ListAccessKeysOutput {
 	out := &iam.ListAccessKeysOutput{}
-	for _, s := range statuses {
-		out.AccessKeyMetadata = append(out.AccessKeyMetadata, iamtypes.AccessKeyMetadata{Status: s})
+	for i, s := range statuses {
+		out.AccessKeyMetadata = append(out.AccessKeyMetadata, iamtypes.AccessKeyMetadata{AccessKeyId: ptr(fmt.Sprintf("key-%d", i)), Status: s})
 	}
 	return out
 }
@@ -54,14 +55,14 @@ func noSuchEntityGeneric() error {
 	return &smithy.GenericAPIError{Code: "NoSuchEntity", Message: "no login profile"}
 }
 
-func TestCountActiveAccessKeys(t *testing.T) {
+func TestActiveAccessKeyIDs(t *testing.T) {
 	ctx := context.Background()
 	tests := []struct {
 		name     string
 		userName string
 		out      *iam.ListAccessKeysOutput
 		err      error
-		want     *int // nil = unknown / fail-open
+		want     []string // nil = unknown / fail-open
 	}{
 		{
 			name:     "empty user name is unknown",
@@ -72,19 +73,19 @@ func TestCountActiveAccessKeys(t *testing.T) {
 			name:     "zero active keys is a confirmed 0, not unknown",
 			userName: "u",
 			out:      keysOutput(),
-			want:     ptr(0),
+			want:     []string{},
 		},
 		{
 			name:     "inactive keys are not counted",
 			userName: "u",
 			out:      keysOutput(iamtypes.StatusTypeInactive, iamtypes.StatusTypeInactive),
-			want:     ptr(0),
+			want:     []string{},
 		},
 		{
 			name:     "only active keys are counted",
 			userName: "u",
 			out:      keysOutput(iamtypes.StatusTypeActive, iamtypes.StatusTypeInactive, iamtypes.StatusTypeActive),
-			want:     ptr(2),
+			want:     []string{"key-0", "key-2"},
 		},
 		{
 			name:     "AccessDenied is unknown (fail-open)",
@@ -102,13 +103,7 @@ func TestCountActiveAccessKeys(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			client := &mockIAMClient{listKeysOut: tt.out, listKeysErr: tt.err}
-			got := countActiveAccessKeys(ctx, client, tt.userName)
-			if tt.want == nil {
-				assert.Nil(t, got)
-			} else {
-				require.NotNil(t, got)
-				assert.Equal(t, *tt.want, *got)
-			}
+			assert.Equal(t, tt.want, activeAccessKeyIDs(ctx, client, tt.userName))
 		})
 	}
 }

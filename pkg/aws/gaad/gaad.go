@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/url"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
 	iamtypes "github.com/aws/aws-sdk-go-v2/service/iam/types"
 	smithy "github.com/aws/smithy-go"
@@ -100,7 +101,7 @@ func (g *GAAD) Get() (*iampkg.AuthorizationAccountDetails, error) {
 
 	// GAAD does not return access keys or login profiles. Enrich each user with
 	// those signals out-of-band so privesc methods can guard on real data.
-	enrichUsers(ctx, g.iamClient, gaadData.Users)
+	gaadData.AccessKeyOwners = enrichUsers(ctx, g.iamClient, gaadData.Users)
 
 	return gaadData, nil
 }
@@ -116,7 +117,9 @@ func (g *GAAD) Get() (*iampkg.AuthorizationAccountDetails, error) {
 // Concurrency and rate limiting are delegated to a CrossRegionActor acting under the
 // shared "global" IAM region key, so the per-user burst is bounded AND coordinated with
 // the rest of the recon path's IAM calls instead of bursting an isolated errgroup.
-func enrichUsers(ctx context.Context, client userEnrichClient, users store.Map[iampkg.UserDetail]) {
+//
+// It returns the owner of each active access key, by key ID.
+func enrichUsers(ctx context.Context, client userEnrichClient, users store.Map[iampkg.UserDetail]) map[string]string {
 	var enriched []iampkg.UserDetail
 	users.Range(func(_ string, u iampkg.UserDetail) bool {
 		enriched = append(enriched, u)
@@ -125,13 +128,16 @@ func enrichUsers(ctx context.Context, client userEnrichClient, users store.Map[i
 
 	// Each goroutine writes only its own slice slot, so the parallel ListAccessKeys/
 	// GetLoginProfile calls need no lock; the Set write-back happens sequentially after.
+	keyIDs := make([][]string, len(enriched))
 	actor := ratelimit.NewCrossRegionActor(userEnrichConcurrency)
 	grp := errgroup.Group{}
 	grp.SetLimit(userEnrichConcurrency)
 	for i := range enriched {
 		grp.Go(func() error {
 			return actor.ActInRegion(iamGlobalRegion, func() error {
-				enriched[i].AccessKeyCount = countActiveAccessKeys(ctx, client, enriched[i].UserName)
+				if keyIDs[i] = activeAccessKeyIDs(ctx, client, enriched[i].UserName); keyIDs[i] != nil {
+					enriched[i].AccessKeyCount = aws.Int(len(keyIDs[i]))
+				}
 				enriched[i].HasLoginProfile = hasLoginProfile(ctx, client, enriched[i].UserName)
 				return nil
 			})
@@ -139,16 +145,20 @@ func enrichUsers(ctx context.Context, client userEnrichClient, users store.Map[i
 	}
 	_ = grp.Wait() // grp.Go funcs never return an error; per-user failures are handled inline.
 
-	for _, u := range enriched {
+	owners := map[string]string{}
+	for i, u := range enriched {
 		users.Set(u.Arn, u)
+		for _, id := range keyIDs[i] {
+			owners[id] = u.Arn
+		}
 	}
+	return owners
 }
 
-// countActiveAccessKeys returns a non-nil count of ACTIVE access keys on the user,
-// or nil when the count is unknown (empty user name, or the call failed). A nil
-// return serializes to an absent node prop so the guard fails open; a non-nil 0/1/2+
-// records the real count so the guard reads it.
-func countActiveAccessKeys(ctx context.Context, client userEnrichClient, userName string) *int {
+// activeAccessKeyIDs returns the IDs of the user's ACTIVE access keys, or nil when
+// they are unknown (empty user name, or the call failed). A user without active keys
+// gets an empty slice, so that callers can tell the two apart.
+func activeAccessKeyIDs(ctx context.Context, client userEnrichClient, userName string) []string {
 	if userName == "" {
 		return nil
 	}
@@ -158,13 +168,13 @@ func countActiveAccessKeys(ctx context.Context, client userEnrichClient, userNam
 			"user", userName, "error", err)
 		return nil
 	}
-	count := 0
+	ids := []string{}
 	for _, k := range out.AccessKeyMetadata {
 		if k.Status == iamtypes.StatusTypeActive {
-			count++
+			ids = append(ids, aws.ToString(k.AccessKeyId))
 		}
 	}
-	return &count
+	return ids
 }
 
 // hasLoginProfile reports whether the user has a console login profile as a
