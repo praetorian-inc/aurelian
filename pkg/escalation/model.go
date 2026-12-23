@@ -58,6 +58,8 @@ type CollectionError struct {
 	Source  string `json:"source"`  // data source key (matches collection_coverage keys)
 	Error   string `json:"error"`   // error message
 	Regions []string `json:"regions,omitempty"` // affected regions, if regional
+
+	Resources []string `json:"resources,omitempty"` // affected resources, if known
 }
 
 // Account represents an AWS account in scope.

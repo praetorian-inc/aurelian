@@ -1,8 +1,6 @@
 package escalation
 
 import (
-	"cmp"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -592,6 +590,7 @@ func CollectResourcePolicies(resources store.Map[output.AWSResource]) []Resource
 type CoverageTracker struct {
 	coverage CollectionCoverage
 	errors   []CollectionError
+	unread   map[unreadPolicyReason]*unreadPolicies
 }
 
 // NewCoverageTracker returns a new tracker with all flags set to false.
@@ -658,16 +657,6 @@ var policySources = map[string]string{
 	"AWS::BedrockAgentCore::RuntimeEndpoint": "bedrock_agentcore_runtime_policies",
 }
 
-// RecordUnreadPolicy records that the resource policy of a resource could not be
-// read. Without it, the resource looks as if it had no policy.
-func (ct *CoverageTracker) RecordUnreadPolicy(resource output.AWSResource, err error) {
-	id := resource.ARN
-	if id == "" {
-		id = resource.ResourceID
-	}
-	ct.RecordError(cmp.Or(policySources[resource.ResourceType], resource.ResourceType), fmt.Sprintf("%s: %v", id, err), resource.Region)
-}
-
 // Build returns the current coverage state.
 func (ct *CoverageTracker) Build() *CollectionCoverage {
 	return &ct.coverage
@@ -675,5 +664,5 @@ func (ct *CoverageTracker) Build() *CollectionCoverage {
 
 // Errors returns any collection errors recorded.
 func (ct *CoverageTracker) Errors() []CollectionError {
-	return ct.errors
+	return slices.Concat(ct.errors, ct.unreadPolicyErrors())
 }
