@@ -29,7 +29,7 @@ func TestCollectStructuralFacts_UnrepresentedTrust(t *testing.T) {
 		"with SAML":                    {types.PolicyStatement{Effect: "Allow", NotPrincipal: &types.Principal{AWS: list("arn:aws:iam::111111111111:user/u")}, Action: list("sts:AssumeRoleWithSAML")}, map[string]float64{"NotPrincipal": 1}},
 		"not action":                   {types.PolicyStatement{Effect: "Allow", NotPrincipal: &types.Principal{AWS: list("arn:aws:iam::111111111111:user/u")}, NotAction: list("sts:TagSession")}, map[string]float64{"NotPrincipal": 1}},
 		"not action, cannot assume":    {types.PolicyStatement{Effect: "Allow", NotPrincipal: &types.Principal{AWS: list("arn:aws:iam::111111111111:user/u")}, NotAction: list("sts:Assume*")}, map[string]float64{}},
-		"service by not action":        {types.PolicyStatement{Effect: "Allow", Principal: &types.Principal{Service: list("ec2.amazonaws.com")}, NotAction: list("sts:TagSession")}, map[string]float64{"ec2.amazonaws.com": 1}},
+		"service by not action":        {types.PolicyStatement{Effect: "Allow", Principal: &types.Principal{Service: list("ec2.amazonaws.com")}, NotAction: list("sts:TagSession")}, map[string]float64{}},
 		"service":                      {types.PolicyStatement{Effect: "Allow", Principal: &types.Principal{Service: list("ec2.amazonaws.com")}, Action: assume}, map[string]float64{}},
 		"everyone":                     {types.PolicyStatement{Effect: "Allow", Principal: &types.Principal{AWS: list("*")}, Action: assume}, map[string]float64{}},
 		"deleted principals":           {types.PolicyStatement{Effect: "Allow", Principal: &types.Principal{AWS: list("AIDAEXAMPLE", "AROAEXAMPLE")}, Action: assume}, map[string]float64{}},

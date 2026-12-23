@@ -64,8 +64,13 @@ func serviceTrustConfidence(role types.RoleDetail, service string) float64 {
 // statement allows or denies. Names are in lower case, without the suffix that
 // some have in the China partition (ec2.amazonaws.com.cn).
 func assumingServices(statement types.PolicyStatement) []string {
-	if statement.Principal == nil || statement.Principal.Service == nil || statement.Action == nil ||
-		!slices.ContainsFunc(*statement.Action, func(a string) bool { return iam.MatchesPattern(a, "sts:AssumeRole") }) {
+	if statement.Principal == nil || statement.Principal.Service == nil {
+		return nil
+	}
+	matches := func(pattern string) bool { return iam.MatchesPattern(pattern, "sts:AssumeRole") }
+	listed := statement.Action != nil && slices.ContainsFunc(*statement.Action, matches)
+	notExcluded := statement.NotAction != nil && !slices.ContainsFunc(*statement.NotAction, matches)
+	if !listed && !notExcluded {
 		return nil
 	}
 	var services []string
