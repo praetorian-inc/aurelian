@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	helpers "github.com/praetorian-inc/aurelian/internal/helpers/aws"
 	"github.com/praetorian-inc/aurelian/pkg/aws/iam"
 	"github.com/praetorian-inc/aurelian/pkg/aws/iam/orgpolicies"
+	"github.com/praetorian-inc/aurelian/pkg/output"
 )
 
 type AWSReconBase struct {
@@ -23,15 +25,20 @@ type AWSCommonRecon struct {
 	Regions      []string `param:"regions"        desc:"AWS regions to scan" default:"all" shortcode:"r"`
 	ResourceType []string `param:"resource-type"  desc:"AWS Cloud Control resource type" default:"all" shortcode:"t"`
 	ResourceARN  []string `param:"resource-arn"   desc:"AWS target resource ARN" shortcode:"a"`
+
+	// AllRegions is true if AWS returned Regions as all enabled regions of the account.
+	// It is false for a list from the user and for the built-in list that is used if
+	// AWS denies the lookup. Both may leave some out.
+	AllRegions bool `param:"-"`
 }
 
 func (c *AWSCommonRecon) PostBind(_ Config, _ Module) error {
 	if len(c.Regions) == 1 && strings.EqualFold(c.Regions[0], "all") {
-		resolved, err := helpers.EnabledRegions(c.Profile, c.ProfileDir)
+		resolved, source, err := helpers.EnabledRegionsWithSource(context.TODO(), c.Profile, c.ProfileDir)
 		if err != nil {
 			return fmt.Errorf("resolving regions: %w", err)
 		}
-		c.Regions = resolved
+		c.Regions, c.AllRegions = resolved, source != output.SourceStaticFallback
 	}
 	
 	c.Concurrency = max(1, c.Concurrency)

@@ -499,6 +499,9 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 	}
 
 	coverage := escalation.NewCoverageTracker()
+	if !m.AllRegions {
+		coverage.MarkPartialScan()
+	}
 	coverage.MarkIAMGAAD()
 
 	// Mark all attempted resource types (even if zero results).

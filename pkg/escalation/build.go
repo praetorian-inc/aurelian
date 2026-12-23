@@ -581,6 +581,8 @@ func CollectResourcePolicies(resources store.Map[output.AWSResource]) []Resource
 // Coverage semantics: true = attempted (even if zero results), false/absent =
 // not attempted. Errors record partial failures.
 type CoverageTracker struct {
+	partialScan bool
+
 	coverage CollectionCoverage
 	errors   []CollectionError
 }
@@ -626,8 +628,17 @@ func (ct *CoverageTracker) RecordError(source, errMsg string, regions ...string)
 	})
 }
 
+// MarkPartialScan records that the scan may have left out regions of the account.
+// Build then reports only the sources that have no regions, whatever was marked: a
+// flag for a regional source would hide that data of the other regions is missing.
+func (ct *CoverageTracker) MarkPartialScan() { ct.partialScan = true }
+
 // Build returns the current coverage state.
 func (ct *CoverageTracker) Build() *CollectionCoverage {
+	if ct.partialScan {
+		// IAM is global. S3 buckets are listed per region, so they do not belong here.
+		return &CollectionCoverage{IAMGAAD: ct.coverage.IAMGAAD}
+	}
 	return &ct.coverage
 }
 
