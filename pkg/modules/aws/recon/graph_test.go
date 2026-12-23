@@ -277,7 +277,7 @@ func TestOfflineSolverModel(t *testing.T) {
 			"targets": [{"id": "111111111111", "type": "ACCOUNT", "account": {"id": "111111111111"}, "scps": {"direct": ["arn:scp"]}}]}`
 
 		unknownUsers = "2 of 2 users"
-		truncated    = "one page"
+		truncated    = "all pages"
 		noSCPs       = "--org-policies-file"
 	)
 	enriched := `, "AccessKeyCount": 0, "HasLoginProfile": `
@@ -286,6 +286,7 @@ func TestOfflineSolverModel(t *testing.T) {
 		orgPolicies       bool
 		wantFacts         []escalation.StructuralFactType
 		warns, silent     []string
+		incomplete        bool // the model has an error about it
 	}{
 		"complete files": {
 			alice: enriched + "true", bob: enriched + "false", orgPolicies: true,
@@ -301,7 +302,18 @@ func TestOfflineSolverModel(t *testing.T) {
 			alice: enriched + "true", bob: enriched + "false", orgPolicies: true, extra: `"IsTruncated": true,`,
 			wantFacts: []escalation.StructuralFactType{"service_trust", "user_with_login_profile", "user_without_login_profile"},
 			warns:     []string{truncated},
-			silent:    []string{unknownUsers, noSCPs},
+			silent:    []string{unknownUsers, noSCPs}, incomplete: true,
+		},
+		"AWS CLI output with --max-items": {
+			alice: enriched + "true", bob: enriched + "false", orgPolicies: true, extra: `"NextToken": "eyJNYXJrZXIiOiAibTEifQ==",`,
+			wantFacts: []escalation.StructuralFactType{"service_trust", "user_with_login_profile", "user_without_login_profile"},
+			warns:     []string{truncated},
+			silent:    []string{unknownUsers, noSCPs}, incomplete: true,
+		},
+		"last page of the API response": {
+			alice: enriched + "true", bob: enriched + "false", orgPolicies: true, extra: `"IsTruncated": false,`,
+			wantFacts: []escalation.StructuralFactType{"service_trust", "user_with_login_profile", "user_without_login_profile"},
+			silent:    []string{unknownUsers, truncated, noSCPs},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -337,6 +349,14 @@ func TestOfflineSolverModel(t *testing.T) {
 				facts = append(facts, fact.Type)
 			}
 			assert.ElementsMatch(t, tc.wantFacts, facts)
+			assert.True(t, solverModel.CollectionCoverage[account].IAMGAAD)
+			if tc.incomplete {
+				require.Len(t, solverModel.CollectionErrors, 1)
+				assert.Equal(t, "iam_gaad", solverModel.CollectionErrors[0].Source)
+				assert.Contains(t, solverModel.CollectionErrors[0].Error, "get-account-authorization-details")
+			} else {
+				assert.Empty(t, solverModel.CollectionErrors)
+			}
 			for _, entry := range solverModel.PermissionSource.Entries {
 				var sources []string
 				for _, statement := range entry.EffectiveStatements {
