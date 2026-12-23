@@ -150,6 +150,8 @@ func (d *deploymentGroupLister) describe(application string, names []string) err
 				"DeploymentGroupName":       aws.ToString(group.DeploymentGroupName),
 				"TargetInstances":           running,
 				"TargetInstancesNotRunning": notRunning,
+				// Shows that the agent runs on the instances.
+				"HasSuccessfulDeployment": group.LastSuccessfulDeployment != nil,
 			},
 		})
 	}
