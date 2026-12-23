@@ -38,6 +38,7 @@ type AWSGraphModule struct {
 	GraphConfig
 
 	log                   *plugin.Logger
+	codeBuildEnumerator   *enumeration.CodeBuildProjectEnumerator
 	gaadData              *types.AuthorizationAccountDetails
 	resourcesWithPolicies store.Map[output.AWSResource]
 	ec2Instances          store.Map[output.AWSResource]
@@ -58,7 +59,6 @@ type AWSGraphModule struct {
 	identityPools         store.Map[output.AWSResource]
 	relationships         store.Map[output.AWSIAMRelationship]
 	attemptedTypes        []string // resource types that were enumerated
-	codeBuildEnumerator   *enumeration.CodeBuildProjectEnumerator
 }
 
 func (m *AWSGraphModule) ID() string                { return "graph" }

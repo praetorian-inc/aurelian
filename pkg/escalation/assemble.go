@@ -17,6 +17,10 @@ type AssembleInput struct {
 	Resources   store.Map[output.AWSResource]
 	Coverage    *CoverageTracker
 
+	// PlaintextAccessKeys are the FactCodeBuildPlaintextAccessKey facts. They are not
+	// in Resources, because resources must not hold key IDs or secrets.
+	PlaintextAccessKeys []StructuralFact
+
 	// Relationships holds the evaluated IAM permission edges from the analyzer.
 	// Required when PermissionFormat is "evaluated_triples"; ignored otherwise.
 	Relationships store.Map[output.AWSIAMRelationship]
@@ -28,10 +32,6 @@ type AssembleInput struct {
 	// Attacker is the goal.attacker value. Default "*" means all non-admin
 	// principals. A specific ARN pins the solver to one starting principal.
 	Attacker string
-
-	// PlaintextAccessKeys are the CodeBuildPlaintextAccessKey facts. Resources cannot
-	// show them, because it must not hold key IDs or secrets.
-	PlaintextAccessKeys []StructuralFact
 
 	// CollectionCoverage and CollectionErrors are the serialized collector
 	// results used by offline snapshot replay. Live collection uses Coverage
@@ -55,7 +55,7 @@ func Assemble(in AssembleInput) (*Model, error) {
 		Version:          ModelVersion,
 		Principals:       principals,
 		Resources:        CollectResources(in.Resources),
-		StructuralFacts:  append(CollectStructuralFacts(in.GAAD, in.Resources), in.PlaintextAccessKeys...),
+		StructuralFacts:  CollectStructuralFacts(in.GAAD, in.Resources),
 		ResourcePolicies: CollectResourcePolicies(in.Resources),
 		Accounts:         collectAccounts(in.GAAD),
 		Goal: Goal{
@@ -86,6 +86,8 @@ func Assemble(in AssembleInput) (*Model, error) {
 			m.CollectionErrors = append(m.CollectionErrors, errs...)
 		}
 	}
+
+	m.StructuralFacts = append(m.StructuralFacts, in.PlaintextAccessKeys...)
 
 	switch in.PermissionFormat {
 	case "evaluated_triples":

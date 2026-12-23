@@ -593,12 +593,6 @@ func NewCoverageTracker() *CoverageTracker {
 // MarkIAMGAAD marks IAM GAAD as attempted.
 func (ct *CoverageTracker) MarkIAMGAAD() { ct.coverage.IAMGAAD = true }
 
-// MarkCodeBuildEnvironmentVariables marks the search for access keys in CodeBuild
-// variables as attempted.
-func (ct *CoverageTracker) MarkCodeBuildEnvironmentVariables() {
-	ct.coverage.CodeBuildEnvironmentVariables = true
-}
-
 // MarkAttempted marks a resource type as attempted. Call this for every type
 // the enumerator tried, regardless of whether it found results.
 func (ct *CoverageTracker) MarkAttempted(resourceType string) {
@@ -621,6 +615,12 @@ func (ct *CoverageTracker) MarkAttempted(resourceType string) {
 	case "AWS::KMS::Key":
 		ct.coverage.KMSKeyPolicies = true
 	}
+}
+
+// MarkCodeBuildEnvironmentVariables marks the search for access keys in CodeBuild
+// variables as attempted.
+func (ct *CoverageTracker) MarkCodeBuildEnvironmentVariables() {
+	ct.coverage.CodeBuildEnvironmentVariables = true
 }
 
 // RecordError records a collection failure for a data source.
