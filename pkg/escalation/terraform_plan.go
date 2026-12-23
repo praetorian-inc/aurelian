@@ -58,6 +58,7 @@ type terraformConfigResource struct {
 	ForEach     terraformExpression            `json:"for_each_expression"`
 	// UnknownVariables are the variables of the module that depend on a resource.
 	UnknownVariables map[string]bool `json:"-"`
+	UnknownRegion    bool            `json:"-"`
 }
 
 type terraformExpression struct {
@@ -214,6 +215,10 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			if resource.Type != mapping.TerraformType {
 				continue
 			}
+			opts, ok := opts.inRegionOf(snapshot, resource, configured[resource.Address])
+			if !ok {
+				continue
+			}
 			name := stringValue(resource.Values, mapping.NameField)
 			resourceARN := stringValue(resource.Values, "arn")
 			if resourceARN == "" && name != "" {
@@ -247,6 +252,10 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 const terraformInstanceIDTag = "aurelian:simulated-instance-id"
 
 func appendTerraformInstance(snapshot *CollectionSnapshot, resource terraformResource, config terraformConfigResource, opts TerraformPlanOptions) {
+	opts, ok := opts.inRegionOf(snapshot, resource, config)
+	if !ok {
+		return
+	}
 	tags, _ := resource.Values["tags"].(map[string]any)
 	id := stringValue(tags, terraformInstanceIDTag)
 	if id == "" {

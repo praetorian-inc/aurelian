@@ -1,0 +1,104 @@
+package escalation
+
+import (
+	"fmt"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// Version 6 of the AWS provider plans the region of each resource. For a region
+// that is not known yet it plans the region of the provider, without a hint. Only
+// the source that the configuration names has no value then.
+func TestTerraformPlanResourceRegion(t *testing.T) {
+	const (
+		source   = `{"address":"terraform_data.r","type":"terraform_data","values":{"input":"eu-west-1"}}`
+		sources  = `{"address":"terraform_data.r[\"a\"]","type":"terraform_data","values":{"input":"eu-west-1"}}`
+		vpc      = `{"address":"aws_vpc.v","type":"aws_vpc","values":{"region":"eu-west-1"}}`
+		vpcs     = `{"address":"aws_vpc.v[\"a\"]","type":"aws_vpc","values":{"region":"eu-west-1"}}`
+		object   = `{"address":"terraform_data.r","type":"terraform_data","values":{"output":{"name":"eu-west-1"}}}`
+		data     = `{"address":"data.aws_region.d","type":"aws_region"}`
+		provider = `"region":"us-east-1",`
+		own      = `"region":"eu-west-1",`
+	)
+	for name, tc := range map[string]struct {
+		region     string // planned
+		expression string // configured
+		forEach    string
+		source     string // planned resource of the root module
+		call       string // region that the module gets, if the resources are in one
+		want       string // empty if unknown
+	}{
+		"older provider":            {want: "us-east-1"},
+		"region of the provider":    {region: provider, want: "us-east-1"},
+		"provider with an alias":    {region: `"region":"us-west-2",`, want: "us-west-2"},
+		"null":                      {region: `"region":null,`, want: "us-east-1"},
+		"own region":                {region: own, expression: `"constant_value":"eu-west-1"`, want: "eu-west-1"},
+		"variable":                  {region: own, expression: `"references":["var.region"]`, want: "eu-west-1"},
+		"local value":               {region: own, expression: `"references":["local.region"]`, want: "eu-west-1"},
+		"data source, already read": {region: own, expression: `"references":["data.aws_region.d.region","data.aws_region.d"]`, want: "eu-west-1"},
+		"each.key":                  {region: own, expression: `"references":["each.key"]`, forEach: `"constant_value":["eu-west-1"]`, want: "eu-west-1"},
+		"region of a VPC":           {region: own, expression: `"references":["aws_vpc.v.region","aws_vpc.v"]`, source: vpc, want: "eu-west-1"},
+		"region of a VPC by key":    {region: own, expression: `"references":["aws_vpc.v","each.key"]`, source: vpcs, want: "eu-west-1"},
+		"region of each VPC":        {region: own, expression: `"references":["each.value.region","each.value"]`, forEach: `"references":["aws_vpc.v"]`, source: vpcs, want: "eu-west-1"},
+		"part of a known value":     {region: own, expression: `"references":["terraform_data.r.output.name","terraform_data.r.output","terraform_data.r"]`, source: object, want: "eu-west-1"},
+		"module":                    {region: own, expression: `"references":["var.region"]`, call: `"constant_value":"eu-west-1"`, want: "eu-west-1"},
+		"module, region of a VPC":   {region: own, expression: `"references":["var.region"]`, call: `"references":["aws_vpc.v.region","aws_vpc.v"]`, source: vpc, want: "eu-west-1"},
+
+		"unknown":                {region: provider, expression: `"references":["terraform_data.r.output","terraform_data.r"]`, source: source},
+		"unknown, left out":      {expression: `"references":["local.region"]`},
+		"unknown by key":         {region: provider, expression: `"references":["terraform_data.r","each.key"]`, source: sources},
+		"unknown by literal key": {region: provider, expression: `"references":["terraform_data.r[\"a\"].output","terraform_data.r[\"a\"]","terraform_data.r"]`, source: sources},
+		"unknown each.value":     {region: provider, expression: `"references":["each.value.output","each.value"]`, forEach: `"references":["terraform_data.r"]`, source: sources},
+		"unknown data source":    {region: provider, expression: `"references":["data.aws_region.d.region","data.aws_region.d"]`, source: data},
+		"module, unknown":        {region: provider, expression: `"references":["var.region"]`, call: `"references":["terraform_data.r.output","terraform_data.r"]`, source: source},
+	} {
+		t.Run(name, func(t *testing.T) {
+			expressions := ""
+			if tc.expression != "" {
+				expressions = `"region":{` + tc.expression + `}`
+			}
+			if tc.source != "" {
+				tc.source = "," + tc.source
+			}
+			prefix := ""
+			if tc.call != "" {
+				prefix = "module.m."
+			}
+			resources := fmt.Sprintf(`{"resources":[
+				{"address":"%[1]saws_instance.i","type":"aws_instance","values":{%[2]s"tags":{"aurelian:simulated-instance-id":"i-1"}}},
+				{"address":"%[1]saws_glue_dev_endpoint.e","type":"aws_glue_dev_endpoint","values":{%[2]s"name":"e","role_arn":"arn:aws:iam::111111111111:role/r"}}]}`, prefix, tc.region)
+			configured := fmt.Sprintf(`{"resources":[
+				{"address":"aws_instance.i","type":"aws_instance","expressions":{%[1]s},"for_each_expression":{%[2]s}},
+				{"address":"aws_glue_dev_endpoint.e","type":"aws_glue_dev_endpoint","expressions":{%[1]s},"for_each_expression":{%[2]s}}]}`, expressions, tc.forEach)
+			if tc.call != "" {
+				configured = `{"module_calls":{"m":{"expressions":{"region":{` + tc.call + `}},"module":` + configured + `}}}`
+			}
+			snapshot, err := CollectionSnapshotFromTerraformPlan(fmt.Appendf(nil,
+				`{"format_version":"1.2","planned_values":{"root_module":{"resources":[
+					{"address":"aws_iam_user.u","type":"aws_iam_user","values":{"name":"u"}}%s],"child_modules":[%s]}},"configuration":{"root_module":%s}}`, tc.source, resources, configured),
+				TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"})
+			require.NoError(t, err)
+
+			_, err = snapshot.Assemble()
+			if tc.want == "" {
+				assert.ErrorContains(t, err, prefix+"aws_instance.i.region:")
+				require.Len(t, snapshot.Unknowns, 2)
+				assert.Equal(t, prefix+"aws_glue_dev_endpoint.e", snapshot.Unknowns[1].Address)
+				assert.Equal(t, "region", snapshot.Unknowns[1].Field)
+				return
+			}
+			require.NoError(t, err)
+			var arns []string
+			for _, resource := range snapshot.Resources {
+				arns = append(arns, resource.ARN)
+				assert.Equal(t, tc.want, resource.Region)
+			}
+			assert.ElementsMatch(t, []string{
+				"arn:aws:ec2:" + tc.want + ":111111111111:instance/i-1",
+				"arn:aws:glue:" + tc.want + ":111111111111:devEndpoint/e",
+			}, arns)
+		})
+	}
+}

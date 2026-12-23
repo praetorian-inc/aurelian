@@ -21,12 +21,20 @@ var (
 // instance stay within its instance of the module.
 func configurationOfPlannedResources(root terraformConfigModule, planned []terraformResource) map[string]terraformConfigResource {
 	configured := flattenTerraformConfigResources(root, "")
-	unknown := unknownTerraformVariables(root, "", nil)
+	unknown := unknownTerraformVariables(root, "", nil, func(_ string, expression, forEach terraformExpression, unknown map[string]bool) bool {
+		return knownAtPlan(expression, forEach, unknown)
+	})
+	values := newPlannedValues(planned)
+	unknownRegions := unknownTerraformVariables(root, "", nil, values.knownRegion)
 	result := make(map[string]terraformConfigResource)
 	for _, resource := range planned {
 		if config, ok := configured[terraformIndexes.ReplaceAllString(resource.Address, "")]; ok {
 			config.ModulePath = terraformModulePath.FindString(resource.Address)
-			config.UnknownVariables = unknown[terraformIndexes.ReplaceAllString(config.ModulePath, "")]
+			module := terraformIndexes.ReplaceAllString(config.ModulePath, "")
+			config.UnknownVariables = unknown[module]
+			region, isConfigured := config.Expressions["region"]
+			_, isPlanned := resource.Values["region"]
+			config.UnknownRegion = isConfigured && (!isPlanned || !values.knownRegion(module, region, config.ForEach, unknownRegions[module]))
 			result[resource.Address] = config
 		}
 	}
@@ -34,16 +42,16 @@ func configurationOfPlannedResources(root terraformConfigModule, planned []terra
 }
 
 // unknownTerraformVariables returns, by module path, the variables whose value
-// can depend on a resource. unknown are those of the module itself. The variables
-// of the root module are inputs of the plan, so all of them are known.
-func unknownTerraformVariables(module terraformConfigModule, path string, unknown map[string]bool) map[string]map[string]bool {
+// is not known at plan. unknown are those of the module itself. The variables of
+// the root module are inputs of the plan, so all of them are known.
+func unknownTerraformVariables(module terraformConfigModule, path string, unknown map[string]bool, known func(module string, expression, forEach terraformExpression, unknown map[string]bool) bool) map[string]map[string]bool {
 	result := map[string]map[string]bool{path: unknown}
 	for name, call := range module.ModuleCalls {
 		passed := make(map[string]bool)
 		for variable, expression := range call.Expressions {
-			passed[variable] = !knownAtPlan(expression, call.ForEach, unknown)
+			passed[variable] = !known(path, expression, call.ForEach, unknown)
 		}
-		maps.Copy(result, unknownTerraformVariables(call.Module, path+"module."+name+".", passed))
+		maps.Copy(result, unknownTerraformVariables(call.Module, path+"module."+name+".", passed, known))
 	}
 	return result
 }
@@ -52,6 +60,12 @@ func unknownTerraformVariables(module terraformConfigModule, path string, unknow
 // it applies the plan. If the plan still leaves the value out, it is null.
 // forEach is what each.key and each.value come from.
 func knownAtPlan(expression, forEach terraformExpression, unknownVariables map[string]bool) bool {
+	return allKnown(expression, forEach, unknownVariables, func(string, []string) bool { return false })
+}
+
+// allKnown reports whether every reference of an expression is known. isKnown
+// decides about a resource, a data source, a module output or a local value.
+func allKnown(expression, forEach terraformExpression, unknownVariables map[string]bool, isKnown func(reference string, references []string) bool) bool {
 	for _, reference := range expression.References {
 		kind, name, _ := strings.Cut(reference, ".")
 		if end := strings.IndexAny(name, ".["); end >= 0 {
@@ -64,11 +78,13 @@ func knownAtPlan(expression, forEach terraformExpression, unknownVariables map[s
 				return false
 			}
 		case "each":
-			if !knownAtPlan(forEach, terraformExpression{}, unknownVariables) {
+			if !allKnown(forEach, terraformExpression{}, unknownVariables, isKnown) {
 				return false
 			}
-		default: // a resource, a data source, a module output or a local value
-			return false
+		default:
+			if !isKnown(reference, expression.References) {
+				return false
+			}
 		}
 	}
 	return true
