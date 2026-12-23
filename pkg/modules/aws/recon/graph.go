@@ -232,6 +232,19 @@ func (m *AWSGraphModule) collectInputs() error {
 		return true
 	})
 
+	// Relationships, output files and Neo4j nodes all carry the properties of these
+	// resources, so remove the secrets before the analysis.
+	taskDefinitions := map[string]output.AWSResource{}
+	m.resourcesWithPolicies.Range(func(key string, r output.AWSResource) bool {
+		if r.ResourceType == "AWS::ECS::TaskDefinition" {
+			taskDefinitions[key] = enumeration.WithoutEnvironmentValues(r)
+		}
+		return true
+	})
+	for key, r := range taskDefinitions {
+		m.resourcesWithPolicies.Set(key, r)
+	}
+
 	return nil
 }
 
