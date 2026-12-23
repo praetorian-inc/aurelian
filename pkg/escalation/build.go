@@ -97,6 +97,13 @@ func serviceTrustFacts(role types.RoleDetail) []StructuralFact {
 	return facts
 }
 
+// isDeletedRole reports whether an unknown role would have to be in the account
+// that was read. A resource can keep the ARN of a role that no longer exists.
+func isDeletedRole(gaad *types.AuthorizationAccountDetails, roleARN string) bool {
+	role, err := arn.Parse(roleARN)
+	return err == nil && role.AccountID == gaad.AccountID && gaad.Roles.Len() > 0
+}
+
 // appendRuntimeRoleFact links a resource to the role that service runs it with,
 // as far as the role trusts that service. The role in a resource's configuration
 // is only a reference: AWS gives out no credentials for a role that does not.
@@ -107,6 +114,8 @@ func appendRuntimeRoleFact(facts []StructuralFact, gaad *types.AuthorizationAcco
 	confidence := unconfirmedServiceTrust
 	if role, ok := gaad.Roles.Get(roleARN); ok {
 		confidence = serviceTrustConfidence(role, service)
+	} else if isDeletedRole(gaad, roleARN) {
+		return facts
 	}
 	if confidence == 0 {
 		return facts

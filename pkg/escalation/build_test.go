@@ -456,7 +456,7 @@ func TestCollectStructuralFacts_ProfileNameIndexDoesNotAliasARNIndex(t *testing.
 			{Arn: profileARN, InstanceProfileName: "first-name", Roles: []types.InstanceProfileRole{{Arn: roleA}}},
 			{Arn: profileARN, InstanceProfileName: "second-name", Roles: []types.InstanceProfileRole{{Arn: roleB}}},
 		},
-	}}, nil)
+	}, {Arn: roleB}}, nil)
 	resources := store.NewMap[output.AWSResource]()
 	resources.Set("instance", output.AWSResource{
 		ResourceType: "AWS::EC2::Instance",
