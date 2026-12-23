@@ -60,6 +60,7 @@ type AWSGraphModule struct {
 	attemptedTypes        []string // resource types that were enumerated
 	oidcProviders         []types.OIDCProvider
 	oidcProvidersErr      error
+	identityPoolsUnread   bool // some Cognito identity pools could not be read
 }
 
 func (m *AWSGraphModule) ID() string                { return "graph" }
@@ -150,6 +151,9 @@ func (m *AWSGraphModule) collectInputs() error {
 	if err := eg.Wait(); err != nil {
 		return err
 	}
+	m.identityPoolsUnread = slices.ContainsFunc(skipReport.Snapshot(), func(op enumeration.SkippedOp) bool {
+		return op.Service == "cognito-identity" && op.ErrorCode != "RegionUnsupported" && op.ErrorCode != "OptInRequired"
+	})
 
 	// EC2 instances carry no resource policy, so they are collected separately from
 	// the policy-bearing types. Merge them into the resource set the analyzer sees
@@ -530,6 +534,8 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 		PermissionFormat: m.PermissionFormat,
 		Attacker:         m.Attacker,
 		OIDCProviders:    m.oidcProviders,
+
+		IdentityPoolsUnread: m.identityPoolsUnread,
 	})
 	if err != nil {
 		return fmt.Errorf("assembling escalation model: %w", err)

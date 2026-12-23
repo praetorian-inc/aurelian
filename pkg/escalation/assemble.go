@@ -33,6 +33,9 @@ type AssembleInput struct {
 	// were not collected.
 	OIDCProviders []types.OIDCProvider
 
+	// IdentityPoolsUnread is set if not all Cognito identity pools could be read.
+	IdentityPoolsUnread bool
+
 	// CollectionCoverage and CollectionErrors are the serialized collector
 	// results used by offline snapshot replay. Live collection uses Coverage
 	// instead; setting both is an error.
@@ -50,6 +53,9 @@ func Assemble(in AssembleInput) (*Model, error) {
 	}
 
 	outsiders, webIdentityTrust := CollectWebIdentityTrust(in.GAAD, in.OIDCProviders)
+	poolOutsiders, poolTrust := CollectIdentityPoolTrust(in.GAAD, in.Resources, in.IdentityPoolsUnread)
+	outsiders = append(outsiders, poolOutsiders...)
+	webIdentityTrust = append(webIdentityTrust, poolTrust...)
 	warnUnreadScps(in.GAAD.AccountID, in.OrgPolicies)
 
 	m := &Model{
