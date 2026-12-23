@@ -126,6 +126,24 @@ func TestFlattenStatements_NotResource_DenyMultipleDropped(t *testing.T) {
 	require.Len(t, result, 0, "Deny+NotResource should be dropped entirely")
 }
 
+func TestCollectPolicySummary_IdentityDenyWithNotResource(t *testing.T) {
+	// The Deny leaves the approved role usable, so it must not become a Deny on "*".
+	allow := types.PolicyStatement{Effect: "Allow", Action: &types.DynaString{"iam:PassRole"}, Resource: &types.DynaString{"*"}}
+	deny := types.PolicyStatement{Effect: "Deny", Action: &types.DynaString{"iam:PassRole"}, NotResource: &types.DynaString{"arn:aws:iam::111111111111:role/approved"}}
+	policies := []types.InlinePolicy{{PolicyName: "p", PolicyDocument: types.Policy{Statement: &types.PolicyStatementList{allow, deny}}}}
+	gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
+
+	for kind, stmts := range map[string][]PolicyStatement{
+		"user":  collectUserEffectiveStatements(types.UserDetail{UserName: "dev", UserPolicyList: policies}, gaad, nil),
+		"role":  collectRoleEffectiveStatements(types.RoleDetail{RoleName: "dev", RolePolicyList: policies}, gaad),
+		"group": collectGroupEffectiveStatements(types.GroupDetail{GroupName: "dev", GroupPolicyList: policies}, gaad),
+	} {
+		if assert.Len(t, stmts, 1, kind) {
+			assert.Equal(t, "Allow", stmts[0].Effect, kind)
+		}
+	}
+}
+
 func TestFlattenStatements_MultipleActionsAndResources(t *testing.T) {
 	stmts := types.PolicyStatementList{
 		{

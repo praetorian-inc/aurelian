@@ -183,21 +183,7 @@ func collectRoleEffectiveStatements(role types.RoleDetail, gaad *types.Authoriza
 func walkToFlatStatements(walk func(visit StatementVisitor)) []PolicyStatement {
 	var stmts []PolicyStatement
 	walk(func(origin PolicyOrigin, s types.PolicyStatement) {
-		source := originToSource(origin)
-		actions := expandStmtActions(&s)
-		resources := expandStmtResources(&s)
-		conditions := convertConditions(s.Condition)
-		for _, action := range actions {
-			for _, resource := range resources {
-				stmts = append(stmts, PolicyStatement{
-					Effect:     normalizeEffect(s.Effect),
-					Action:     action,
-					Resource:   resource,
-					Source:     source,
-					Conditions: conditions,
-				})
-			}
-		}
+		stmts = append(stmts, flattenStatements(&types.PolicyStatementList{s}, originToSource(origin))...)
 	})
 	return stmts
 }
