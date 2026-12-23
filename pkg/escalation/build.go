@@ -1,6 +1,7 @@
 package escalation
 
 import (
+	"reflect"
 	"slices"
 	"strings"
 
@@ -628,18 +629,38 @@ func (ct *CoverageTracker) RecordError(source, errMsg string, regions ...string)
 	})
 }
 
+// globalCoverageFlags names, by JSON name, the coverage flags of sources that AWS
+// serves once per account. A scan of a few regions reads them completely. A flag
+// that is not listed counts as regional. S3 is regional here, because the buckets
+// are listed per scanned region.
+var globalCoverageFlags = []string{
+	"iam_gaad",               // iam:GetAccountAuthorizationDetails
+	"role_instance_profiles", // the same call, InstanceProfileList of each role
+}
+
 // MarkPartialScan records that the scan may have left out regions of the account.
-// Build then reports only the sources that have no regions, whatever was marked: a
+// Build then reports only the flags in globalCoverageFlags, whatever was marked: a
 // flag for a regional source would hide that data of the other regions is missing.
 func (ct *CoverageTracker) MarkPartialScan() { ct.partialScan = true }
 
 // Build returns the current coverage state.
 func (ct *CoverageTracker) Build() *CollectionCoverage {
-	if ct.partialScan {
-		// IAM is global. S3 buckets are listed per region, so they do not belong here.
-		return &CollectionCoverage{IAMGAAD: ct.coverage.IAMGAAD}
+	if !ct.partialScan {
+		return &ct.coverage
 	}
-	return &ct.coverage
+	reported := ct.coverage
+	flags := reflect.ValueOf(&reported).Elem()
+	for i := range flags.NumField() {
+		if !slices.Contains(globalCoverageFlags, coverageFlagName(flags.Type().Field(i))) {
+			flags.Field(i).SetZero()
+		}
+	}
+	return &reported
+}
+
+func coverageFlagName(field reflect.StructField) string {
+	name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+	return name
 }
 
 // Errors returns any collection errors recorded.
