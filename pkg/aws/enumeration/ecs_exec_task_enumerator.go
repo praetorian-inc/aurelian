@@ -7,6 +7,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
+	ecstypes "github.com/aws/aws-sdk-go-v2/service/ecs/types"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
@@ -132,6 +133,7 @@ func (t *ecsTaskLister) describe(cluster string, arns []string) error {
 				"ClusterArn":        cluster,
 				"TaskDefinitionArn": aws.ToString(task.TaskDefinitionArn),
 				"TaskRoleArn":       role,
+				"ExecAgentStatus":   execAgentStatus(task.Containers),
 			},
 		})
 	}
@@ -165,4 +167,33 @@ func (t *ecsTaskLister) skip(err error, operation string) error {
 		return nil
 	}
 	return fmt.Errorf("%s in %s: %w", operation, t.region, err)
+}
+
+// execAgentStatus returns RUNNING if the ECS Exec agent runs in any container,
+// because all containers have the credentials of the task role. It returns
+// STOPPED only if the agent is stopped in all of them, and is empty if AWS does
+// not report the status of one.
+func execAgentStatus(containers []ecstypes.Container) string {
+	var statuses []string
+	for _, container := range containers {
+		status := ""
+		for _, agent := range container.ManagedAgents {
+			if agent.Name == ecstypes.ManagedAgentNameExecuteCommandAgent {
+				status = aws.ToString(agent.LastStatus)
+			}
+		}
+		statuses = append(statuses, status)
+	}
+	if len(statuses) == 0 {
+		return ""
+	}
+	for _, status := range []string{"RUNNING", ""} {
+		if slices.Contains(statuses, status) {
+			return status
+		}
+	}
+	if i := slices.IndexFunc(statuses, func(s string) bool { return s != "STOPPED" }); i >= 0 {
+		return statuses[i]
+	}
+	return "STOPPED"
 }

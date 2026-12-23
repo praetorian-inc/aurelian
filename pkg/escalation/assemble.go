@@ -121,6 +121,7 @@ func Assemble(in AssembleInput) (*Model, error) {
 		}
 	}
 
+	m.StructuralFacts = limitExecFacts(m.StructuralFacts, in)
 	return m, nil
 }
 
