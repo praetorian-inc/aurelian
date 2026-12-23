@@ -1,6 +1,7 @@
 package escalation
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -795,7 +796,7 @@ func (ct *CoverageTracker) RecordError(source, errMsg string, regions ...string)
 }
 
 // policySources maps each resource type to the source of errors about its
-// resource policies: the coverage key, if there is one.
+// resource policies. Other types are their own source.
 var policySources = map[string]string{
 	"AWS::S3::Bucket":                "s3_bucket_policies",
 	"AWS::Lambda::Function":          "lambda_resource_policies",
@@ -813,7 +814,7 @@ func (ct *CoverageTracker) RecordUnreadPolicy(resource output.AWSResource, err e
 	if id == "" {
 		id = resource.ResourceID
 	}
-	ct.RecordError(policySources[resource.ResourceType], fmt.Sprintf("%s: %v", id, err), resource.Region)
+	ct.RecordError(cmp.Or(policySources[resource.ResourceType], resource.ResourceType), fmt.Sprintf("%s: %v", id, err), resource.Region)
 }
 
 // Build returns the current coverage state.
