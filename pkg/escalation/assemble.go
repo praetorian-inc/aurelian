@@ -83,8 +83,6 @@ func Assemble(in AssembleInput) (*Model, error) {
 		}
 	}
 
-	m.StructuralFacts = limitExecFacts(m.StructuralFacts, in)
-
 	switch in.PermissionFormat {
 	case "evaluated_triples":
 		m.PermissionSource = PermissionSource{
@@ -102,6 +100,7 @@ func Assemble(in AssembleInput) (*Model, error) {
 		}
 	}
 
+	m.StructuralFacts = limitExecFacts(m.StructuralFacts, in)
 	return m, nil
 }
 
