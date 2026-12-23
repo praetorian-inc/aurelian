@@ -44,6 +44,7 @@ type AssembleInput struct {
 // The returned model is ready for JSON serialization.
 // Returns an error if the model would be invalid (e.g., no principals).
 func Assemble(in AssembleInput) (*Model, error) {
+	in.GAAD = withAccountRoots(in.GAAD)
 	principals := CollectPrincipals(in.GAAD)
 	if len(principals) == 0 {
 		return nil, fmt.Errorf("no IAM principals found in GAAD (account: %s); cannot produce a valid model (schema requires at least one principal)", in.GAAD.AccountID)
