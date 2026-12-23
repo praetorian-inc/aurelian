@@ -1,6 +1,7 @@
 package recon
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,36 +25,45 @@ import (
 
 const (
 	fakeTaskDefinitionARN = "arn:aws:ecs:us-east-1:123456789012:task-definition/web:1"
-	fakeVariableName      = "AWS_SECRET_ACCESS_KEY"
+	fakeInstanceID        = "i-0123456789abcdef0"
+	fakeDistributionID    = "EDFDVBD6EXAMPLE"
 	// The example key pair of the AWS documentation, in the form that the scanner knows.
-	fakeSecret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+	fakeSecret   = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+	fakeUserData = "export AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\nexport AWS_SECRET_ACCESS_KEY=" + fakeSecret
 )
 
-// TestEnvironmentValuesReachOnlyFindSecrets runs the commands against a fake AWS
-// endpoint with one ECS task definition that has a secret in its environment.
-func TestEnvironmentValuesReachOnlyFindSecrets(t *testing.T) {
+// TestSecretValuesReachOnlyFindSecrets runs the commands against a fake AWS endpoint.
+// Each resource has the same secret in every field that often holds one.
+func TestSecretValuesReachOnlyFindSecrets(t *testing.T) {
 	startFakeAWS(t)
 	common := plugin.AWSCommonRecon{
 		AWSReconBase: plugin.AWSReconBase{OutputDir: t.TempDir()},
 		Concurrency:  2,
 		Regions:      []string{"us-east-1"},
-		ResourceType: []string{"AWS::ECS::TaskDefinition"},
 	}
+	taskNames := []string{"AWS_SECRET_ACCESS_KEY", "splunk-token", "traefik.auth"}
 
-	t.Run("list-all", func(t *testing.T) {
-		m := &AWSListAllResourcesModule{}
-		m.AWSCommonRecon = common
-		results := collectResults(t, m)
-		require.Len(t, results, 1)
-		assertNameWithoutValue(t, results)
-	})
+	for resourceType, names := range map[string][]string{
+		"AWS::ECS::TaskDefinition":      taskNames,
+		"AWS::EC2::Instance":            {fakeInstanceID, "UserData"},
+		"AWS::CloudFront::Distribution": {fakeDistributionID, "X-Origin-Auth"},
+	} {
+		t.Run("list-all "+resourceType, func(t *testing.T) {
+			m := &AWSListAllResourcesModule{}
+			m.AWSCommonRecon = common
+			m.ResourceType = []string{resourceType}
+			results := collectResults(t, m)
+			require.Len(t, results, 1)
+			assertNamesWithoutValue(t, results, names)
+		})
+	}
 
 	t.Run("graph", func(t *testing.T) {
 		m := &AWSGraphModule{}
 		m.AWSCommonRecon = common
 		m.ResourceType = []string{"all"}
 		results := collectResults(t, m)
-		assertNameWithoutValue(t, results)
+		assertNamesWithoutValue(t, results, taskNames)
 
 		var nodes []any
 		relationships := 0
@@ -68,7 +79,7 @@ func TestEnvironmentValuesReachOnlyFindSecrets(t *testing.T) {
 			}
 		}
 		assert.Positive(t, relationships, "a relationship to the task definition carries its properties too")
-		assertNameWithoutValue(t, nodes)
+		assertNamesWithoutValue(t, nodes, taskNames)
 	})
 
 	t.Run("find-secrets", func(t *testing.T) {
@@ -76,16 +87,23 @@ func TestEnvironmentValuesReachOnlyFindSecrets(t *testing.T) {
 		m.AWSCommonRecon = common
 		m.DBPath = filepath.Join(t.TempDir(), "titus.db")
 		results := collectResults(t, m)
-		require.NotEmpty(t, results)
-		assert.Contains(t, toJSON(t, results), fakeSecret)
+		for _, resource := range []string{fakeTaskDefinitionARN, fakeInstanceID} {
+			assert.True(t, slices.ContainsFunc(results, func(result model.AurelianModel) bool {
+				data := toJSON(t, result)
+				return strings.Contains(data, resource) && strings.Contains(data, fakeSecret)
+			}), resource)
+		}
 	})
 }
 
-func assertNameWithoutValue(t *testing.T, results any) {
+func assertNamesWithoutValue(t *testing.T, results any, names []string) {
 	t.Helper()
 	data := toJSON(t, results)
-	assert.Contains(t, data, fakeVariableName)
+	for _, name := range names {
+		assert.Contains(t, data, name)
+	}
 	assert.NotContains(t, data, fakeSecret)
+	assert.NotContains(t, data, base64.StdEncoding.EncodeToString([]byte(fakeUserData)))
 }
 
 func toJSON(t *testing.T, value any) string {
@@ -110,10 +128,17 @@ func collectResults(t *testing.T, m plugin.Module) []model.AurelianModel {
 }
 
 // startFakeAWS sends all AWS calls of this test to a local server. It knows one user,
-// who may run every task, and one task definition. Everything else is denied.
+// who may run every task, and one resource of each type. Everything else is denied.
 func startFakeAWS(t *testing.T) {
 	t.Helper()
 	policy := url.QueryEscape(`{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"ecs:RunTask","Resource":"*"}]}`)
+	userData := base64.StdEncoding.EncodeToString([]byte(fakeUserData))
+	cloudControl := map[string]map[string]any{
+		"AWS::EC2::Instance": {"InstanceId": fakeInstanceID, "UserData": userData},
+		"AWS::CloudFront::Distribution": {"Id": fakeDistributionID, "DistributionConfig": map[string]any{"Origins": []any{
+			map[string]any{"OriginCustomHeaders": []any{map[string]any{"HeaderName": "X-Origin-Auth", "HeaderValue": fakeSecret}}},
+		}}},
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		_, target, _ := strings.Cut(r.Header.Get("X-Amz-Target"), ".")
@@ -131,8 +156,28 @@ func startFakeAWS(t *testing.T) {
 			_, _ = fmt.Fprintf(w, `{"taskDefinitionArns":[%q]}`, fakeTaskDefinitionARN)
 		case target == "DescribeTaskDefinition":
 			w.Header().Set("Content-Type", "application/x-amz-json-1.1")
-			_, _ = fmt.Fprintf(w, `{"taskDefinition":{"family":"web","taskDefinitionArn":%q,"containerDefinitions":[{"name":"app","environment":[
-				{"name":"AWS_ACCESS_KEY_ID","value":"AKIAIOSFODNN7EXAMPLE"},{"name":%q,"value":%q}]}]}}`, fakeTaskDefinitionARN, fakeVariableName, fakeSecret)
+			_, _ = fmt.Fprint(w, strings.ReplaceAll(`{"taskDefinition":{"family":"web","taskDefinitionArn":"`+fakeTaskDefinitionARN+`","containerDefinitions":[{
+				"name":"app","command":["--key=<value>"],"entryPoint":["<value>"],"healthCheck":{"command":["CMD","<value>"]},
+				"environment":[{"name":"AWS_ACCESS_KEY_ID","value":"AKIAIOSFODNN7EXAMPLE"},{"name":"AWS_SECRET_ACCESS_KEY","value":"<value>"}],
+				"dockerLabels":{"traefik.auth":"<value>"},"logConfiguration":{"logDriver":"splunk","options":{"splunk-token":"<value>"}},
+				"firelensConfiguration":{"type":"fluentbit","options":{"key":"<value>"}}}],
+				"volumes":[{"name":"share","dockerVolumeConfiguration":{"driverOpts":{"o":"<value>"},"labels":{"owner":"<value>"}}}]}}`, "<value>", fakeSecret))
+		case target == "ListResources":
+			var input struct{ TypeName string }
+			_ = json.Unmarshal(body, &input)
+			descriptions := []any{}
+			if resource, ok := cloudControl[input.TypeName]; ok {
+				properties, _ := json.Marshal(resource)
+				id := resource["InstanceId"]
+				if id == nil {
+					id = resource["Id"]
+				}
+				descriptions = append(descriptions, map[string]any{"Identifier": id, "Properties": string(properties)})
+			}
+			w.Header().Set("Content-Type", "application/x-amz-json-1.0")
+			_ = json.NewEncoder(w).Encode(map[string]any{"TypeName": input.TypeName, "ResourceDescriptions": descriptions})
+		case form.Get("Action") == "DescribeInstanceAttribute":
+			_, _ = fmt.Fprintf(w, `<DescribeInstanceAttributeResponse><userData><value>%s</value></userData></DescribeInstanceAttributeResponse>`, userData)
 		case form.Get("Action") != "":
 			w.WriteHeader(http.StatusForbidden)
 			_, _ = fmt.Fprint(w, `<ErrorResponse><Error><Code>AccessDenied</Code><Message>denied</Message></Error></ErrorResponse>`)
