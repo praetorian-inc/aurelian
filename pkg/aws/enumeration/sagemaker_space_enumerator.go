@@ -91,6 +91,22 @@ func (l *SageMakerSpaceEnumerator) listSpacesInRegion(region, accountID string, 
 			if settings := space.SpaceSettingsSummary; settings != nil {
 				remoteAccess = string(settings.RemoteAccess)
 			}
+			properties := map[string]any{
+				"DomainId":      domainID,
+				"SpaceName":     name,
+				"ExecutionRole": role,
+				"SharingType":   sharing,
+				"RemoteAccess":  remoteAccess,
+			}
+			if remoteAccess == string(sagemakertypes.FeatureStatusEnabled) {
+				running, known, err := roles.running(domainID, name)
+				if err != nil {
+					return err
+				}
+				if known {
+					properties["Running"] = running
+				}
+			}
 			out.Send(output.AWSResource{
 				ResourceType: "AWS::SageMaker::Space",
 				ResourceID:   domainID + "/" + name,
@@ -98,13 +114,7 @@ func (l *SageMakerSpaceEnumerator) listSpacesInRegion(region, accountID string, 
 				AccountRef:   accountID,
 				Region:       region,
 				DisplayName:  name,
-				Properties: map[string]any{
-					"DomainId":      domainID,
-					"SpaceName":     name,
-					"ExecutionRole": role,
-					"SharingType":   sharing,
-					"RemoteAccess":  remoteAccess,
-				},
+				Properties:   properties,
 			})
 		}
 	}
@@ -119,6 +129,42 @@ type spaceRoleResolver struct {
 	domains  map[string]*sagemaker.DescribeDomainOutput
 	profiles map[[2]string]*sagemaker.DescribeUserProfileOutput
 	skipped  []SkippedOp
+
+	appsListed  bool
+	runningApps map[[2]string]bool // by domain and space, nil if AWS denied the list
+}
+
+// running reports whether a space runs an app that accepts remote sessions. The
+// apps of the region are listed once. known is false if AWS denied that.
+func (r *spaceRoleResolver) running(domainID, space string) (running, known bool, err error) {
+	if !r.appsListed {
+		r.appsListed = true
+		if r.runningApps, err = r.listRunningApps(); err != nil {
+			return false, false, err
+		}
+	}
+	return r.runningApps[[2]string{domainID, space}], r.runningApps != nil, nil
+}
+
+func (r *spaceRoleResolver) listRunningApps() (map[[2]string]bool, error) {
+	running := make(map[[2]string]bool)
+	paginator := sagemaker.NewListAppsPaginator(r.client, &sagemaker.ListAppsInput{MaxResults: aws.Int32(100)})
+	for paginator.HasMorePages() {
+		page, err := paginator.NextPage(context.Background())
+		if err != nil {
+			if err := r.skip(err, "ListApps"); err != nil {
+				return nil, fmt.Errorf("list apps in %s: %w", r.region, err)
+			}
+			return nil, nil
+		}
+		for _, app := range page.Apps {
+			remote := app.AppType == sagemakertypes.AppTypeJupyterLab || app.AppType == sagemakertypes.AppTypeCodeEditor
+			if remote && app.Status == sagemakertypes.AppStatusInService {
+				running[[2]string{aws.ToString(app.DomainId), aws.ToString(app.SpaceName)}] = true
+			}
+		}
+	}
+	return running, nil
 }
 
 // resolve returns the execution role of a space. A private space runs as its
