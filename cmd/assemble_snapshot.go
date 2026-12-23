@@ -75,7 +75,9 @@ func runAssembleSnapshot(cmd *cobra.Command, _ []string) error {
 		if _, err := os.Stdout.Write(modelData); err != nil {
 			return fmt.Errorf("writing model: %w", err)
 		}
-		fmt.Fprintln(os.Stdout)
+		if _, err := fmt.Fprintln(os.Stdout); err != nil {
+			return fmt.Errorf("writing model: %w", err)
+		}
 		return nil
 	}
 	if err := os.WriteFile(outputPath, modelData, 0600); err != nil {

@@ -47,6 +47,7 @@ type AssembleInput struct {
 // The returned model is ready for JSON serialization.
 // Returns an error if the model would be invalid (e.g., no principals).
 func Assemble(in AssembleInput) (*Model, error) {
+	in.GAAD = withAccountRoots(in.GAAD)
 	principals := CollectPrincipals(in.GAAD)
 	if len(principals) == 0 {
 		return nil, fmt.Errorf("no IAM principals found in GAAD (account: %s); cannot produce a valid model (schema requires at least one principal)", in.GAAD.AccountID)
@@ -94,8 +95,17 @@ func Assemble(in AssembleInput) (*Model, error) {
 		}
 	}
 
+	// All input is from one account. Name it, so that errors stay
+	// distinguishable after MergeModels.
+	for i := range m.CollectionErrors {
+		m.CollectionErrors[i].Account = in.GAAD.AccountID
+	}
+
 	switch in.PermissionFormat {
 	case "evaluated_triples":
+		// The solver looks triples up by exact ARN. A resource that does not exist
+		// yet has none, and finding a name that the policies allow needs the policies.
+		slog.Warn("evaluated_triples does not cover resources that do not exist yet, so paths that create a resource, such as a new Lambda function, are missed. Use policy_summary to find them")
 		m.PermissionSource = PermissionSource{
 			Type:    PermSourceEvaluatedTriples,
 			Triples: collectEvaluatedTriples(in.Relationships),
