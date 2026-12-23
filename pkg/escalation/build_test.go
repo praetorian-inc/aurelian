@@ -502,6 +502,14 @@ func TestCollectResources_EmptyResources(t *testing.T) {
 	assert.Empty(t, result)
 }
 
+func TestCollectStructuralFacts_ECSTaskCluster(t *testing.T) {
+	resources := store.NewMap[output.AWSResource]()
+	resources.Set("from", output.AWSResource{ResourceType: "AWS::ECS::Task", ARN: "from", Properties: map[string]any{"ClusterArn": "to"}})
+	resources.Set("unknown", output.AWSResource{ResourceType: "AWS::ECS::Task", ARN: "unknown"})
+	gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
+	assert.Equal(t, []StructuralFact{{Type: "ecs_task_cluster", From: "from", To: "to", Confidence: 1.0}}, CollectStructuralFacts(gaad, resources))
+}
+
 func TestCollectStructuralFacts_ECSTaskRole(t *testing.T) {
 	gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
 	resources := store.NewMap[output.AWSResource]()
@@ -1226,6 +1234,14 @@ func TestCollectStructuralFacts_BedrockRuntimeMustAcceptIAMRequests(t *testing.T
 		gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
 		assert.Len(t, CollectStructuralFacts(gaad, resources), tc.want, "%+v", tc)
 	}
+}
+
+func TestCollectStructuralFacts_BedrockRuntimeEndpoint(t *testing.T) {
+	resources := store.NewMap[output.AWSResource]()
+	resources.Set("from", output.AWSResource{ResourceType: "AWS::BedrockAgentCore::RuntimeEndpoint", ARN: "from", Properties: map[string]any{"AgentRuntimeArn": "to"}})
+	resources.Set("unknown", output.AWSResource{ResourceType: "AWS::BedrockAgentCore::RuntimeEndpoint", ARN: "unknown"})
+	gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
+	assert.Equal(t, []StructuralFact{{Type: "bedrock_runtime_endpoint", From: "to", To: "from", Confidence: 1.0}}, CollectStructuralFacts(gaad, resources))
 }
 
 func TestCollectStructuralFacts_GlueNotebookBedrockWithoutRole(t *testing.T) {
