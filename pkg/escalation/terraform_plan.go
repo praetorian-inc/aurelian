@@ -242,6 +242,12 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 		}
 	}
 
+	orgPolicies, err := terraformOrgPolicies(planned, configured, opts.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	snapshot.OrgPolicies = orgPolicies
+
 	if replay, ok := plan.PlannedValues.Outputs[terraformReplayOutput]; ok {
 		applyTerraformReplayOutput(snapshot, replay.Value)
 	}
@@ -378,26 +384,32 @@ func appendTerraformInlinePolicy(snapshot *CollectionSnapshot, resource terrafor
 // the resource it references. An expression with any other reference, such as a
 // conditional, stays unresolved.
 func resolveTerraformReference(resource terraformResource, config terraformConfigResource, field string, arns map[string]string) (string, bool) {
+	return resolveTerraformAttribute(resource, config, field, ".arn", arns)
+}
+
+// resolveTerraformAttribute is resolveTerraformReference for references that end
+// in attribute. values holds the attribute's value for each resource address.
+func resolveTerraformAttribute(resource terraformResource, config terraformConfigResource, field, attribute string, values map[string]string) (string, bool) {
 	if value := stringValue(resource.Values, field); value != "" {
 		return value, true
 	}
 	resolved, source := "", ""
 	references := config.Expressions[field].References
 	for _, reference := range references {
-		address := config.ModulePath + strings.TrimSuffix(reference, ".arn")
-		arn, ok := arns[address]
+		address := config.ModulePath + strings.TrimSuffix(reference, attribute)
+		value, ok := values[address]
 		if !ok {
 			continue
 		}
-		if resolved != "" && resolved != arn {
+		if resolved != "" && resolved != value {
 			return "", false
 		}
-		resolved, source = arn, reference
+		resolved, source = value, reference
 	}
 	// Terraform also lists the parts that a reference goes through, such as
 	// aws_iam_role.a for aws_iam_role.a[0].arn. Anything else may be the value.
 	for _, reference := range references {
-		if _, ok := arns[config.ModulePath+strings.TrimSuffix(reference, ".arn")]; !ok && !strings.HasPrefix(source, reference+".") && !strings.HasPrefix(source, reference+"[") {
+		if _, ok := values[config.ModulePath+strings.TrimSuffix(reference, attribute)]; !ok && !strings.HasPrefix(source, reference+".") && !strings.HasPrefix(source, reference+"[") {
 			return "", false
 		}
 	}

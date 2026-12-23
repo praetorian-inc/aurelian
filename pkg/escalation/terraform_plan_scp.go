@@ -1,0 +1,106 @@
+package escalation
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/praetorian-inc/aurelian/pkg/aws/iam/orgpolicies"
+)
+
+// terraformOrgPolicies returns the SCPs that the plan attaches to the account or
+// to the root above it, or nil if there are none. A plan does not show in which
+// organizational unit the account is, so an SCP on a unit has unread targets.
+func terraformOrgPolicies(planned []terraformResource, configured map[string]terraformConfigResource, accountID string) (*orgpolicies.OrgPolicies, error) {
+	// AWS attaches this policy to every target. A plan does not show that.
+	fullAccess := orgpolicies.NewDefaultOrgPolicies().SCPs[0]
+	policies := map[string]*orgpolicies.PolicyData{*fullAccess.PolicySummary.Id: &fullAccess} // by ID or address
+	addresses := make(map[string]string)
+	for _, resource := range planned {
+		switch resource.Type {
+		case "aws_organizations_organization":
+			// Its account is the management account, which SCPs never limit.
+			return nil, nil
+		case "aws_organizations_policy":
+			policy, err := terraformSCP(resource)
+			if err != nil {
+				return nil, err
+			}
+			policies[resource.Address] = policy
+			addresses[resource.Address] = resource.Address
+		}
+	}
+
+	used := []*orgpolicies.PolicyData{&fullAccess}
+	attached := make(map[string][]string) // target -> policy ARNs
+	for _, resource := range planned {
+		if resource.Type != "aws_organizations_policy_attachment" {
+			continue
+		}
+		id, ok := resolveTerraformAttribute(resource, configured[resource.Address], "policy_id", ".id", addresses)
+		if !ok {
+			id = resource.Address
+		}
+		if _, ok := policies[id]; !ok {
+			// The plan does not show the document of this policy.
+			policies[id] = &orgpolicies.PolicyData{PolicySummary: orgpolicies.PolicySummaryRef{Arn: &id}, ContentUnread: true}
+		}
+		policy, target := policies[id], stringValue(resource.Values, "target_id")
+		isAccount := len(target) == 12 && strings.Trim(target, "0123456789") == ""
+		if policy == nil || (isAccount && target != accountID) {
+			continue
+		}
+		if !slices.Contains(used, policy) {
+			used = append(used, policy)
+		}
+		if isAccount || strings.HasPrefix(target, "r-") {
+			attached[target] = append(attached[target], *policy.PolicySummary.Arn)
+		} else if policy != &fullAccess {
+			policy.TargetsUnread = true
+		}
+	}
+	if len(used) == 1 && len(attached) == 0 {
+		return nil, nil
+	}
+
+	level := func(target string) []string {
+		arns := append([]string{*fullAccess.PolicySummary.Arn}, attached[target]...)
+		slices.Sort(arns)
+		return slices.Compact(arns)
+	}
+	scps := orgpolicies.OrgPolicyTargetPolicies{DirectPolicies: level(accountID)}
+	for target := range attached {
+		if target != accountID {
+			scps.ParentPolicies = append(scps.ParentPolicies, orgpolicies.ParentPolicy{ID: target, Policies: level(target)})
+		}
+	}
+	result := &orgpolicies.OrgPolicies{Targets: []orgpolicies.OrgPolicyTarget{{
+		ID: accountID, Type: "ACCOUNT", Account: &orgpolicies.Account{ID: accountID}, SCPs: scps,
+	}}}
+	for _, policy := range used {
+		result.SCPs = append(result.SCPs, *policy)
+	}
+	return result, nil
+}
+
+// terraformSCP reads a planned SCP. It returns nil for another type of policy.
+func terraformSCP(resource terraformResource) (*orgpolicies.PolicyData, error) {
+	kind, content := stringValue(resource.Values, "type"), stringValue(resource.Values, "content")
+	if kind != "" && kind != "SERVICE_CONTROL_POLICY" {
+		return nil, nil
+	}
+	policy := &orgpolicies.PolicyData{
+		PolicySummary: orgpolicies.PolicySummaryRef{Arn: &resource.Address}, ContentUnread: kind == "" || content == "",
+	}
+	if policy.ContentUnread {
+		return policy, nil
+	}
+	if err := json.Unmarshal([]byte(content), &policy.PolicyContent); err != nil {
+		return nil, fmt.Errorf("%s.content: %w", resource.Address, err)
+	}
+	if policy.PolicyContent.Statement == nil {
+		return nil, fmt.Errorf("%s.content: the policy has no statement", resource.Address)
+	}
+	return policy, nil
+}
