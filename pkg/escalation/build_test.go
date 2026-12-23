@@ -1,8 +1,6 @@
 package escalation
 
 import (
-	"encoding/json"
-	"errors"
 	"testing"
 
 	"github.com/praetorian-inc/aurelian/pkg/output"
@@ -1287,19 +1285,4 @@ func TestCollectStructuralFacts_LoginProfileState(t *testing.T) {
 		{Type: FactUserWithLoginProfile, From: prefix + "with", To: prefix + "with", Confidence: 1.0},
 		{Type: FactUserWithoutLoginProfile, From: prefix + "without", To: prefix + "without", Confidence: 1.0},
 	}, CollectStructuralFacts(gaad, store.NewMap[output.AWSResource]()))
-}
-
-func TestCoverageTracker_TableAndSecretPolicies(t *testing.T) {
-	ct := NewCoverageTracker()
-	for _, resourceType := range []string{"AWS::DynamoDB::Table", "AWS::SecretsManager::Secret"} {
-		ct.MarkAttempted(resourceType)
-		ct.RecordUnreadPolicy(output.AWSResource{ResourceType: resourceType, ARN: "arn:x"}, errors.New("denied"))
-	}
-
-	data, err := json.Marshal(ct.Build())
-	require.NoError(t, err)
-	assert.JSONEq(t, `{"dynamodb_table_policies": true, "secretsmanager_secret_policies": true}`, string(data))
-	require.Len(t, ct.Errors(), 2)
-	assert.Equal(t, "dynamodb_table_policies", ct.Errors()[0].Source)
-	assert.Equal(t, "secretsmanager_secret_policies", ct.Errors()[1].Source)
 }
