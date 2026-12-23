@@ -79,7 +79,8 @@ var publicIssuers = map[string]tokenIssuer{
 	"oidc-configuration.audit-log.githubusercontent.com": {public: true, unconfirmed: true, namespace: "https://github.com/", delimiter: "/"},
 	// The former issuer of GitHub Actions. Its metadata now names
 	// token.actions.githubusercontent.com as the issuer, so AWS probably accepts no
-	// new token for it. That is not documented, so it stays unconfirmed.
+	// new token for it. That is not documented, so it stays unconfirmed. That its
+	// subjects look like those of the new issuer is an assumption.
 	// https://vstoken.actions.githubusercontent.com/.well-known/openid-configuration
 	"vstoken.actions.githubusercontent.com": {
 		public: true, unconfirmed: true, namespace: "repo:", delimiter: "/",
@@ -89,7 +90,8 @@ var publicIssuers = map[string]tokenIssuer{
 
 // turbonomicHosts serve the issuers of IBM Turbonomic, one per region, and those
 // of other OpenShift clusters, which have the same subjects. IBM adds regions, so
-// they are not listed one by one.
+// they are not listed one by one. The price is that the start of a namespace name
+// counts as open for those clusters too, although only their owner can create one.
 // https://www.ibm.com/docs/en/tarm/8.17.x?topic=targets-setting-up-aws-iam-role-saas-deployments
 var turbonomicHosts = []string{"oidc.op1.openshiftapps.com/", "rh-oidc.s3.us-east-1.amazonaws.com/"}
 
