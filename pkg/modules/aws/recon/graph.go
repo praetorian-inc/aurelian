@@ -45,6 +45,7 @@ type AWSGraphModule struct {
 
 	log                   *plugin.Logger
 	gaadData              *types.AuthorizationAccountDetails
+	gaadIncomplete        bool // the GAAD file lacks pages of the AWS response
 	resourcesWithPolicies store.Map[output.AWSResource]
 	unreadPolicies        []resourcepolicies.Failure
 	skippedCalls          []enumeration.SkippedOp
@@ -329,13 +330,23 @@ func (m *AWSGraphModule) loadGAADFromFile(path string) error {
 	return nil
 }
 
+// incompleteGAADFile says what is wrong with a GAAD file that lacks pages, and how
+// to get a complete one.
+const incompleteGAADFile = "the GAAD file does not have all pages of the AWS response, so principals and policies are missing; " +
+	"export it again with `aws iam get-account-authorization-details`, without --no-paginate and --max-items"
+
 // warnMissingFromGAADFile names what a GAAD file lacks compared with a live
 // collection, which reads all pages and also looks up each user's console
 // password and access keys.
 func (m *AWSGraphModule) warnMissingFromGAADFile(data []byte, details *types.AuthorizationAccountDetails) {
-	var response struct{ IsTruncated bool }
-	if err := json.Unmarshal(data, &response); err == nil && response.IsTruncated {
-		m.log.Warn("the GAAD file has only one page of the AWS response (IsTruncated), so principals and policies are missing")
+	// The AWS CLI writes IsTruncated with --no-paginate, but only NextToken with --max-items.
+	var response struct {
+		IsTruncated bool
+		NextToken   string
+	}
+	if err := json.Unmarshal(data, &response); err == nil && (response.IsTruncated || response.NextToken != "") {
+		m.gaadIncomplete = true
+		m.log.Warn("%s", incompleteGAADFile)
 	}
 	unknown := 0
 	details.Users.Range(func(_ string, user types.UserDetail) bool {
@@ -674,6 +685,9 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 
 	coverage := escalation.NewCoverageTracker()
 	coverage.MarkIAMGAAD()
+	if m.gaadIncomplete {
+		coverage.RecordError("iam_gaad", incompleteGAADFile)
+	}
 
 	for _, failure := range m.unreadPolicies {
 		coverage.RecordUnreadPolicy(failure.Resource, failure.Err)
