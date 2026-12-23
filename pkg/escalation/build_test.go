@@ -473,6 +473,18 @@ func TestCollectStructuralFacts_ProfileNameIndexDoesNotAliasARNIndex(t *testing.
 	assert.ElementsMatch(t, []string{roleA, roleB}, targets)
 }
 
+func TestCollectResources_ExistingComputeTypes(t *testing.T) {
+	for resourceType, want := range map[string]ResourceType{
+		"AWS::Athena::WorkGroup": "athena_workgroup",
+		"AWS::SageMaker::Space":  "sagemaker_space",
+		"AWS::Glue::Job":         "glue_job",
+	} {
+		resources := store.NewMap[output.AWSResource]()
+		resources.Set("r", output.AWSResource{ResourceType: resourceType, ARN: "r", AccountRef: "111111111111"})
+		assert.Equal(t, []Resource{{ARN: "r", Type: want, Account: "111111111111"}}, CollectResources(resources), resourceType)
+	}
+}
+
 func TestCollectResources_EmptyResources(t *testing.T) {
 	resources := store.NewMap[output.AWSResource]()
 	result := CollectResources(resources)
@@ -622,6 +634,14 @@ func TestCollectStructuralFacts_RuntimeRoleFollowsServiceTrust(t *testing.T) {
 		{"AWS::CodeBuild::Project", "ServiceRole", roleARN, "codebuild.amazonaws.com", FactCodeBuildServiceRole},
 		{"AWS::EC2::Instance", "IamInstanceProfile", profileARN, "ec2.amazonaws.com", FactInstanceProfile},
 		{"AWS::ECS::TaskDefinition", "TaskRoleArn", roleARN, "ecs-tasks.amazonaws.com", FactECSTaskRole},
+		{"AWS::Athena::WorkGroup", "ExecutionRole", roleARN, "athena.amazonaws.com", FactAthenaWorkgroupRole},
+		{"AWS::SageMaker::Space", "ExecutionRole", roleARN, "sagemaker.amazonaws.com", FactSageMakerSpaceRole},
+		{"AWS::SageMaker::Space", "ExecutionRoleArn", roleARN, "sagemaker.amazonaws.com", FactSageMakerSpaceRole},
+		{"AWS::SageMaker::NotebookInstance", "RoleArn", roleARN, "sagemaker.amazonaws.com", FactSageMakerNotebookRole},
+		{"AWS::Glue::DevEndpoint", "RoleArn", roleARN, "glue.amazonaws.com", FactGlueEndpointRole},
+		{"AWS::Glue::Job", "Role", roleARN, "glue.amazonaws.com", FactGlueJobRole},
+		{"AWS::Glue::Job", "Role", "R", "glue.amazonaws.com", FactGlueJobRole}, // AWS accepts a role name too
+		{"AWS::BedrockAgentCore::CodeInterpreter", "ExecutionRoleArn", roleARN, "bedrock-agentcore.amazonaws.com", FactBedrockInterpreterRole},
 	} {
 		for name, tc := range map[string]struct {
 			statements types.PolicyStatementList
@@ -636,7 +656,7 @@ func TestCollectStructuralFacts_RuntimeRoleFollowsServiceTrust(t *testing.T) {
 			"denied with every service":    {types.PolicyStatementList{statement("Allow", nil, assume, runtime.service), statement("Deny", nil, assume, "*")}, 0},
 			"denied under a condition":     {types.PolicyStatementList{statement("Allow", nil, assume, runtime.service), statement("Deny", condition, assume, "*")}, 0.5},
 		} {
-			t.Run(runtime.resourceType+"/"+name, func(t *testing.T) {
+			t.Run(runtime.resourceType+"/"+runtime.property+"="+runtime.value+"/"+name, func(t *testing.T) {
 				gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{
 					Arn: roleARN, RoleName: "R", AssumeRolePolicyDocument: types.Policy{Statement: &tc.statements},
 					InstanceProfileList: []types.InstanceProfile{{
@@ -663,6 +683,16 @@ func TestCollectStructuralFacts_RuntimeRoleFollowsServiceTrust(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestCollectStructuralFacts_GlueJobRoleNameThatWasNotCollected(t *testing.T) {
+	resources := store.NewMap[output.AWSResource]()
+	resources.Set("job", output.AWSResource{
+		ResourceType: "AWS::Glue::Job", ARN: "arn:aws:glue:us-east-1:111111111111:job/j",
+		Properties: map[string]any{"Role": "Missing"},
+	})
+	assert.Empty(t, CollectStructuralFacts(types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil), resources),
+		"a bare name is not the ARN of a role")
 }
 
 func TestCollectStructuralFacts_AthenaWorkGroupRole(t *testing.T) {
