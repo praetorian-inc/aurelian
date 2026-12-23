@@ -1,6 +1,8 @@
 package enumeration
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"strings"
 	"testing"
@@ -29,9 +31,9 @@ func TestCodeDeployDeploymentGroupEnumerator(t *testing.T) {
 			{"Key": "env", "Value": "prod", "Type": "KEY_AND_VALUE"}, {"Key": "canary", "Type": "KEY_ONLY"}]]}`),
 		group("all-tag-groups", `, "ec2TagSet": {"ec2TagSetList": [
 			[{"Key": "env", "Value": "prod", "Type": "KEY_AND_VALUE"}], [{"Value": "web", "Type": "VALUE_ONLY"}]]}`),
-		group("tag-filters", `, "ec2TagFilters": [{"Key": "env", "Value": "dev", "Type": "KEY_AND_VALUE"}]`),
+		group("tag-filters", `, "lastSuccessfulDeployment": {"deploymentId": "d-1", "status": "Succeeded"}, "ec2TagFilters": [{"Key": "env", "Value": "dev", "Type": "KEY_AND_VALUE"}]`),
 		group("scaling-group-and-tag", `, "autoScalingGroups": [{"name": "fleet"}], "ec2TagFilters": [{"Key": "canary", "Type": "KEY_ONLY"}]`),
-		group("nothing-selected", ``),
+		group("nothing-selected", `, "lastAttemptedDeployment": {"deploymentId": "d-2", "status": "Failed"}`),
 		`{"applicationName": "app", "deploymentGroupName": "lambda", "computePlatform": "Lambda"}`,
 	}, ",")+`]}`)
 	instance := func(id string, tags ...string) string {
@@ -57,9 +59,13 @@ func TestCodeDeployDeploymentGroupEnumerator(t *testing.T) {
 	require.NoError(t, err)
 
 	targets := map[string][]string{}
+	var deployed []string
 	for _, r := range resources {
 		assert.Equal(t, "AWS::CodeDeploy::DeploymentGroup", r.ResourceType)
 		name := strings.TrimPrefix(r.ARN, "arn:aws:codedeploy:us-east-1:123456789012:deploymentgroup:app/")
+		if r.Properties["HasSuccessfulDeployment"] == true {
+			deployed = append(deployed, name)
+		}
 		for _, arn := range r.Properties["TargetInstances"].([]string) {
 			targets[name] = append(targets[name], strings.TrimPrefix(arn, "arn:aws:ec2:us-east-1:123456789012:instance/"))
 		}
@@ -71,7 +77,31 @@ func TestCodeDeployDeploymentGroupEnumerator(t *testing.T) {
 		"tag-filters":           {"i-canary"},
 		"scaling-group-and-tag": {"i-canary", "i-fleet"},
 	}, targets)
+	assert.Equal(t, []string{"tag-filters"}, deployed)
 	assert.Len(t, fake.requests("DescribeInstances"), 1, "instances are listed once per region")
 	assert.Contains(t, fake.requests("DescribeInstances")[0], "running", "only running instances can be deployed to")
 	assert.Equal(t, 1, skipReport.Len(), "the denied application is reported, not fatal")
+}
+
+func TestCodeDeployWarnsIfInstancesCannotBeListed(t *testing.T) {
+	var log bytes.Buffer
+	restore := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(restore) })
+
+	fake := newFakeAWS(t)
+	fake.reply("ListApplications", `{"applications": ["app"]}`)
+	fake.reply("ListDeploymentGroups", `{"applicationName": "app", "deploymentGroups": ["group"]}`)
+	fake.reply("BatchGetDeploymentGroups", `{"deploymentGroupsInfo": [{"applicationName": "app", "deploymentGroupName": "group", "computePlatform": "Server"}]}`)
+	fake.fail("DescribeInstances", http.StatusForbidden, `<Response><Errors><Error><Code>UnauthorizedOperation</Code></Error></Errors></Response>`)
+	skipReport := NewSkipReport()
+	provider := newFakeProvider(fake, "us-east-1")
+
+	resources, err := collectFakeResources(t, func(out *pipeline.P[output.AWSResource]) error {
+		return NewCodeDeployDeploymentGroupEnumerator(provider.AWSCommonRecon, provider, skipReport).EnumerateAll(out)
+	})
+	require.NoError(t, err)
+	assert.Len(t, resources, 1)
+	assert.Equal(t, 1, skipReport.Len())
+	assert.Contains(t, log.String(), "targets of CodeDeploy deployment groups are missing")
 }
