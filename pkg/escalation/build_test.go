@@ -671,7 +671,7 @@ func TestCollectStructuralFacts_RuntimeRoleFollowsServiceTrust(t *testing.T) {
 				resources := store.NewMap[output.AWSResource]()
 				resources.Set(resourceARN, output.AWSResource{
 					ResourceType: runtime.resourceType, ARN: resourceARN,
-					Properties: map[string]any{runtime.property: runtime.value},
+					Properties: map[string]any{runtime.property: runtime.value, "SharingType": "Private", "RemoteAccess": "ENABLED"},
 				})
 
 				var role, trust float64
