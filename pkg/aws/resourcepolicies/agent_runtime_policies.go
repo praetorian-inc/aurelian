@@ -14,7 +14,8 @@ import (
 )
 
 // CollectAgentRuntime sends a Bedrock AgentCore runtime and each of its
-// endpoints if it has a resource policy. AWS checks both policies: to invoke a
+// endpoints if it has a resource policy, or also without one if
+// EmitEmptyPolicies is set. AWS checks both policies: to invoke a
 // runtime from another account, both must allow it.
 func (c *ResourcePolicyCollector) CollectAgentRuntime(runtime output.AWSResource, out *pipeline.P[output.AWSResource]) error {
 	return c.crossRegionActor.ActInRegion(runtime.Region, func() error {
@@ -47,10 +48,7 @@ func (c *ResourcePolicyCollector) CollectAgentRuntime(runtime output.AWSResource
 				c.recordFailure(r, err)
 				continue
 			}
-			if policy != nil {
-				r.ResourcePolicy = policy
-				out.Send(r)
-			}
+			c.sendPolicy(r, policy, out)
 		}
 		return nil
 	})

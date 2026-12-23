@@ -21,6 +21,7 @@ import (
 func TestGraphCollectsAgentRuntimePolicies(t *testing.T) {
 	const runtime = "arn:aws:bedrock-agentcore:us-east-1:111111111111:runtime/agent-1"
 	const endpoint = runtime + "/runtime-endpoint/DEFAULT"
+	const plain = runtime + "/runtime-endpoint/plain"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, _ := io.ReadAll(r.Body)
 		body := string(data)
@@ -34,7 +35,10 @@ func TestGraphCollectsAgentRuntimePolicies(t *testing.T) {
 		case r.URL.Path == "/runtimes/agent-1/":
 			_, _ = fmt.Fprintf(w, `{"agentRuntimeId": "agent-1", "agentRuntimeArn": %q, "roleArn": "arn:aws:iam::111111111111:role/agent"}`, runtime)
 		case r.URL.Path == "/runtimes/agent-1/runtime-endpoints/":
-			_, _ = fmt.Fprintf(w, `{"runtimeEndpoints": [{"name": "DEFAULT", "agentRuntimeEndpointArn": %q}]}`, endpoint)
+			_, _ = fmt.Fprintf(w, `{"runtimeEndpoints": [{"name": "DEFAULT", "agentRuntimeEndpointArn": %q}, {"name": "plain", "agentRuntimeEndpointArn": %q}]}`, endpoint, plain)
+		case r.URL.Path == "/resourcepolicy/"+plain:
+			w.Header().Set("X-Amzn-ErrorType", "ResourceNotFoundException")
+			w.WriteHeader(http.StatusNotFound)
 		case r.URL.Path == "/resourcepolicy/"+runtime:
 			_, _ = fmt.Fprint(w, `{"policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"222222222222\"}, \"Action\": \"*\", \"Resource\": \"*\"}]}"}`)
 		default:
@@ -74,8 +78,15 @@ func TestGraphCollectsAgentRuntimePolicies(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	require.Len(t, got.ResourcePolicies, 1)
-	assert.Equal(t, runtime, got.ResourcePolicies[0].Resource)
+	policies := map[string]string{}
+	for _, p := range got.ResourcePolicies {
+		policy, err := json.Marshal(p.Policy)
+		require.NoError(t, err)
+		policies[p.Resource] = string(policy)
+	}
+	require.Len(t, policies, 2, "none for the endpoint whose policy was denied")
+	assert.Contains(t, policies[runtime], "222222222222")
+	assert.JSONEq(t, `{"Version": "2012-10-17", "Statement": []}`, policies[plain])
 	assert.Contains(t, got.Resources, escalation.Resource{ARN: runtime, Type: "bedrock_agentcore_runtime", Account: "111111111111"})
 	coverage, err := json.Marshal(got.CollectionCoverage)
 	require.NoError(t, err)
