@@ -364,3 +364,26 @@ func TestSkipReport_WriteDetailFile_Empty(t *testing.T) {
 	_, err := os.Stat(path)
 	assert.True(t, os.IsNotExist(err), "empty report should not create a file")
 }
+
+func TestSkipReport_Retryable_ExcludesDenialsAndMissingResources(t *testing.T) {
+	r := NewSkipReport()
+	r.RecordBatch([]SkippedOp{
+		{Region: "us-east-1", Service: "lambda", Operation: "GetFunction", ErrorCode: "AccessDeniedException"},
+		{Region: "us-west-2", Service: "cloudcontrol", Operation: "GetResource", ErrorCode: "ResourceNotFoundException"},
+		{Region: "us-east-2", Service: "cloudcontrol", Operation: "GetResource", ErrorCode: "ThrottlingException"},
+		{Region: "eu-west-1", Service: "ec2", Operation: "DescribeInstances", ErrorCode: "RegionUnsupported"},
+	})
+
+	retryable := r.Retryable()
+
+	require.Equal(t, 1, retryable.Len())
+	assert.Equal(t, "ThrottlingException", retryable.Snapshot()[0].ErrorCode)
+	assert.Equal(t, 4, r.Len(), "Retryable must not drop ops from the full report")
+}
+
+func TestSkipReport_Retryable_EmptyWhenOnlyDenials(t *testing.T) {
+	r := NewSkipReport()
+	r.Record(SkippedOp{Region: "us-east-1", Service: "lambda", Operation: "GetFunction", ErrorCode: "AccessDeniedException"})
+
+	assert.Equal(t, 0, r.Retryable().Len())
+}

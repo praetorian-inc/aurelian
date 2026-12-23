@@ -69,7 +69,13 @@ func extractLogs(ctx extractContext, r output.AWSResource, out *pipeline.P[outpu
 
 	for _, streamName := range streamNames {
 		g.Go(func() error {
-			return extractLogStream(gctx, client, r, out, maxPerStream, streamName, logGroupName, startTime)
+			err := extractLogStream(gctx, client, r, out, maxPerStream, streamName, logGroupName, startTime)
+			// A stream deleted or denied mid-scan must not cancel the shared
+			// context: the other streams of this log group still need reading.
+			if ctx.tolerate(r, "logs", "FilterLogEvents", err) {
+				return nil
+			}
+			return err
 		})
 	}
 
