@@ -443,6 +443,10 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	// ECS task roles: from resource properties.
 	resources.Range(func(_ string, r output.AWSResource) bool {
 		switch r.ResourceType {
+		case "AWS::CodeDeploy::DeploymentGroup":
+			for _, instanceARN := range extractStrings(r, "TargetInstances") {
+				facts = append(facts, StructuralFact{Type: FactCodeDeployTarget, From: r.ARN, To: instanceARN, Confidence: 1.0})
+			}
 		case "AWS::Lambda::Function":
 			if roleARN, ok := extractProperty(r, "Role"); ok {
 				facts = appendRuntimeRoleFact(facts, gaad, FactLambdaExecutionRole, r.ARN, roleARN, "lambda.amazonaws.com")
@@ -621,6 +625,23 @@ func extractProperty(r output.AWSResource, key string) (string, bool) {
 	}
 	s, ok := v.(string)
 	return s, ok
+}
+
+// extractStrings reads a list property. It is []any after a JSON round trip.
+func extractStrings(r output.AWSResource, key string) []string {
+	switch values := r.Properties[key].(type) {
+	case []string:
+		return values
+	case []any:
+		var result []string
+		for _, value := range values {
+			if s, ok := value.(string); ok {
+				result = append(result, s)
+			}
+		}
+		return result
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------

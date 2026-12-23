@@ -46,6 +46,7 @@ type AWSGraphModule struct {
 	batchJobDefs          store.Map[output.AWSResource]
 	codeInterpreters      store.Map[output.AWSResource]
 	codeBuildProjects     store.Map[output.AWSResource]
+	deploymentGroups      store.Map[output.AWSResource]
 	glueJobs              store.Map[output.AWSResource]
 	glueDevEndpoints      store.Map[output.AWSResource]
 	appRunnerServices     store.Map[output.AWSResource]
@@ -135,6 +136,9 @@ func (m *AWSGraphModule) collectInputs() error {
 	m.collectBatchJobDefinitions(&eg, m.GraphConfig, provider, skipReport)
 	m.collectCodeInterpreters(&eg, m.GraphConfig, provider, skipReport)
 	m.collectCodeBuildProjects(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectDeploymentGroups(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectGlueJobs(&eg, m.GraphConfig, provider, skipReport)
 	m.collectGlueDevEndpoints(&eg, m.GraphConfig, provider, skipReport)
 	m.collectAppRunnerServices(&eg, m.GraphConfig, provider, skipReport)
@@ -203,6 +207,7 @@ func (m *AWSGraphModule) collectInputs() error {
 	for _, collected := range []store.Map[output.AWSResource]{
 		m.cfnStackSets,
 		m.codeBuildProjects,
+		m.deploymentGroups,
 		m.glueJobs,
 		m.glueDevEndpoints,
 		m.appRunnerServices,
@@ -413,6 +418,12 @@ func (m *AWSGraphModule) collectCodeBuildProjects(eg *errgroup.Group, c GraphCon
 	m.collectResources(eg, c, "CodeBuild projects", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewCodeBuildProjectEnumerator(o, p, s)
 	}, &m.codeBuildProjects)
+}
+
+func (m *AWSGraphModule) collectDeploymentGroups(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "CodeDeploy deployment groups", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewCodeDeployDeploymentGroupEnumerator(o, p, s)
+	}, &m.deploymentGroups)
 }
 
 func (m *AWSGraphModule) collectGlueJobs(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {

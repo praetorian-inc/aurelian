@@ -219,6 +219,8 @@ type StructuralFactType string
 const (
 	FactLambdaExecutionRole    StructuralFactType = "lambda_execution_role"
 	FactInstanceProfile        StructuralFactType = "instance_profile"
+	// Deployment group to an instance that runs the scripts of its deployments.
+	FactCodeDeployTarget StructuralFactType = "codedeploy_deployment_target"
 	FactTrustRelationship      StructuralFactType = "trust_relationship"
 	FactServiceTrust           StructuralFactType = "service_trust"
 	FactCodeBuildServiceRole   StructuralFactType = "codebuild_service_role"

@@ -1253,3 +1253,20 @@ func TestCollectStructuralFacts_LoginProfileState(t *testing.T) {
 		{Type: FactUserWithoutLoginProfile, From: prefix + "without", To: prefix + "without", Confidence: 1.0},
 	}, CollectStructuralFacts(gaad, store.NewMap[output.AWSResource]()))
 }
+
+func TestCollectStructuralFacts_CodeDeployTargets(t *testing.T) {
+	// A replayed snapshot holds []any, a live scan []string.
+	for _, instances := range []any{[]string{"i-1", "i-2"}, []any{"i-1", "i-2"}} {
+		resources := store.NewMap[output.AWSResource]()
+		resources.Set("group", output.AWSResource{
+			ResourceType: "AWS::CodeDeploy::DeploymentGroup",
+			ARN:          "group",
+			Properties:   map[string]any{"TargetInstances": instances},
+		})
+		gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
+		assert.Equal(t, []StructuralFact{
+			{Type: "codedeploy_deployment_target", From: "group", To: "i-1", Confidence: 1.0},
+			{Type: "codedeploy_deployment_target", From: "group", To: "i-2", Confidence: 1.0},
+		}, CollectStructuralFacts(gaad, resources))
+	}
+}
