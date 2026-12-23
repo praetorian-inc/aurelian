@@ -1,6 +1,7 @@
 package escalation
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
@@ -670,6 +671,28 @@ func (ct *CoverageTracker) RecordError(source, errMsg string, regions ...string)
 		Error:   errMsg,
 		Regions: regions,
 	})
+}
+
+// policySources maps each resource type to the source of errors about its
+// resource policies: the coverage key, if there is one.
+var policySources = map[string]string{
+	"AWS::S3::Bucket":                "s3_bucket_policies",
+	"AWS::Lambda::Function":          "lambda_resource_policies",
+	"AWS::SQS::Queue":                "sqs_queue_policies",
+	"AWS::SNS::Topic":                "sns_topic_policies",
+	"AWS::EFS::FileSystem":           "efs_file_system_policies",
+	"AWS::OpenSearchService::Domain": "opensearch_domain_policies",
+	"AWS::Elasticsearch::Domain":     "elasticsearch_domain_policies",
+}
+
+// RecordUnreadPolicy records that the resource policy of a resource could not be
+// read. Without it, the resource looks as if it had no policy.
+func (ct *CoverageTracker) RecordUnreadPolicy(resource output.AWSResource, err error) {
+	id := resource.ARN
+	if id == "" {
+		id = resource.ResourceID
+	}
+	ct.RecordError(policySources[resource.ResourceType], fmt.Sprintf("%s: %v", id, err), resource.Region)
 }
 
 // Build returns the current coverage state.
