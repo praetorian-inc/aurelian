@@ -29,7 +29,8 @@ type AWSCommonRecon struct {
 	// AllRegions is true if AWS returned Regions as all enabled regions of the account.
 	// It is false for a list from the user and for the built-in list that is used if
 	// AWS denies the lookup. Both may leave some out.
-	AllRegions bool `param:"-"`
+	AllRegions bool     `param:"-"`
+	resolved   []string // the list that PostBind put into Regions
 }
 
 func (c *AWSCommonRecon) PostBind(_ Config, _ Module) error {
@@ -39,10 +40,21 @@ func (c *AWSCommonRecon) PostBind(_ Config, _ Module) error {
 			return fmt.Errorf("resolving regions: %w", err)
 		}
 		c.Regions, c.AllRegions = resolved, source != output.SourceStaticFallback
+		c.resolved = resolved
+	} else if !isSameSlice(c.Regions, c.resolved) {
+		// A module can run again with other regions.
+		c.AllRegions = false
 	}
-	
+
 	c.Concurrency = max(1, c.Concurrency)
 	return nil
+}
+
+// isSameSlice reports whether both are the very same list. Equal contents are not
+// enough, because a second run can name the same regions for another account.
+// PostBind needs this, because it can run twice in a row for one module.
+func isSameSlice(a, b []string) bool {
+	return len(a) == len(b) && len(a) > 0 && &a[0] == &b[0]
 }
 
 type OrgPoliciesParam struct {
