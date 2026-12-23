@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	awsarn "github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/aws/aws-sdk-go-v2/service/codebuild"
@@ -101,18 +102,15 @@ func (l *CodeBuildEnumerator) listInRegion(region string, out *pipeline.P[output
 	}
 
 	// Step 2: batch get project details (max 100 per call)
-	for i := 0; i < len(projectNames); i += 100 {
-		end := i + 100
-		if end > len(projectNames) {
-			end = len(projectNames)
-		}
-		batch := projectNames[i:end]
-
+	for batch := range slices.Chunk(projectNames, 100) {
 		resp, err := client.BatchGetProjects(context.Background(), &codebuild.BatchGetProjectsInput{
 			Names: batch,
 		})
 		if err != nil {
-			return l.skip("BatchGetProjects", region, err)
+			if err := l.skip("BatchGetProjects", region, err); err != nil {
+				return err
+			}
+			continue // one failed batch says nothing about the others
 		}
 
 		for _, project := range resp.Projects {
