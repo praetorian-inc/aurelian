@@ -192,6 +192,8 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			if err := appendTerraformInlinePolicy(snapshot, resource, "role"); err != nil {
 				return nil, err
 			}
+		case "aws_bedrockagentcore_code_interpreter":
+			appendTerraformCodeInterpreter(snapshot, resource, configured[resource.Address], arnsByAddress, opts)
 		case "aws_iam_group_policy":
 			if err := appendTerraformInlinePolicy(snapshot, resource, "group"); err != nil {
 				return nil, err
