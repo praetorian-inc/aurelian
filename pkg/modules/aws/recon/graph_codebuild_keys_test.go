@@ -46,6 +46,14 @@ var projectVariables = map[string]string{
 	"empty":    "",
 }
 
+// unknownKeys is the error for projects with a key that belongs to no known user.
+func unknownKeys(projects ...string) string {
+	for i, name := range projects {
+		projects[i] = "arn:aws:codebuild:us-east-1:123456789012:project/" + name
+	}
+	return unknownKeyReason + strings.Join(projects, ", ") + " []"
+}
+
 func TestGraphLinksProjectsToTheOwnersOfPlaintextKeys(t *testing.T) {
 	fact := func(project string, confidence float64) escalation.StructuralFact {
 		return escalation.StructuralFact{
@@ -62,7 +70,7 @@ func TestGraphLinksProjectsToTheOwnersOfPlaintextKeys(t *testing.T) {
 		facts  []escalation.StructuralFact
 		errors []string
 	}{
-		"everything was read": {facts: found},
+		"everything was read": {facts: found, errors: []string{unknownKeys("unknown")}},
 		"projects were not listed": {denied: "ListProjects", errors: []string{
 			"codebuild:ListProjects: AccessDeniedException [us-east-1]",
 		}},
@@ -71,6 +79,7 @@ func TestGraphLinksProjectsToTheOwnersOfPlaintextKeys(t *testing.T) {
 		}},
 		"the keys of the users were not read": {denied: "ListAccessKeys", errors: []string{
 			"iam:ListAccessKeys failed for 2 of 2 users []",
+			unknownKeys("both", "inactive", "prefixed", "standard", "unknown"),
 		}},
 	} {
 		t.Run(name, func(t *testing.T) {

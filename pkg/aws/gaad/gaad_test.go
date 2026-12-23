@@ -55,7 +55,7 @@ func noSuchEntityGeneric() error {
 	return &smithy.GenericAPIError{Code: "NoSuchEntity", Message: "no login profile"}
 }
 
-func TestActiveAccessKeyIDs(t *testing.T) {
+func TestAccessKeyIDs(t *testing.T) {
 	ctx := context.Background()
 	tests := []struct {
 		name     string
@@ -103,7 +103,11 @@ func TestActiveAccessKeyIDs(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			client := &mockIAMClient{listKeysOut: tt.out, listKeysErr: tt.err}
-			assert.Equal(t, tt.want, activeAccessKeyIDs(ctx, client, tt.userName))
+			active, inactive := accessKeyIDs(ctx, client, tt.userName)
+			assert.Equal(t, tt.want, active)
+			if tt.out != nil {
+				assert.Len(t, inactive, len(tt.out.AccessKeyMetadata)-len(active))
+			}
 		})
 	}
 }

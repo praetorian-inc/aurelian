@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/praetorian-inc/aurelian/pkg/aws/enumeration"
 	"github.com/praetorian-inc/aurelian/pkg/escalation"
@@ -19,9 +20,13 @@ const codeBuildVariablesSource = "codebuild_environment_variables"
 // that AWS tools read. The project may then use the key for something else.
 const prefixedNames = 0.5
 
+// unknownKeyReason starts the error for projects with a key that no path can use. AWS
+// does not list the key IDs of the root user, so the scan cannot tell these cases apart.
+const unknownKeyReason = "plain text access key of no known IAM user. It may belong to the root user of the account, " +
+	"which would give full access, or to another account, or it may be deleted. Check these projects: "
+
 // plaintextAccessKeys links each CodeBuild project to the users whose active access
-// key it holds in plain text, and records what could not be read. Keys of unknown
-// users are left out.
+// key it holds in plain text, and records what could not be read or linked.
 func (m *AWSGraphModule) plaintextAccessKeys(coverage *escalation.CoverageTracker) []escalation.StructuralFact {
 	owners := m.gaadData.AccessKeyOwners
 	if m.codeBuildEnumerator == nil || owners == nil {
@@ -32,9 +37,13 @@ func (m *AWSGraphModule) plaintextAccessKeys(coverage *escalation.CoverageTracke
 
 	type link struct{ project, user string }
 	confidence := map[link]float64{}
+	var withUnknownKey []string // projects
 	for _, key := range m.codeBuildEnumerator.AccessKeys() {
 		user, known := owners[key.KeyID()]
 		if !known {
+			withUnknownKey = append(withUnknownKey, key.ProjectARN)
+		}
+		if user == "" { // unknown or inactive
 			continue
 		}
 		value := prefixedNames
@@ -43,6 +52,11 @@ func (m *AWSGraphModule) plaintextAccessKeys(coverage *escalation.CoverageTracke
 		}
 		found := link{key.ProjectARN, user}
 		confidence[found] = max(confidence[found], value)
+	}
+
+	if len(withUnknownKey) > 0 {
+		slices.Sort(withUnknownKey)
+		coverage.RecordError(codeBuildVariablesSource, unknownKeyReason+strings.Join(slices.Compact(withUnknownKey), ", "))
 	}
 
 	var facts []escalation.StructuralFact

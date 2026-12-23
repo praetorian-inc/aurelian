@@ -118,7 +118,7 @@ func (g *GAAD) Get() (*iampkg.AuthorizationAccountDetails, error) {
 // shared "global" IAM region key, so the per-user burst is bounded AND coordinated with
 // the rest of the recon path's IAM calls instead of bursting an isolated errgroup.
 //
-// It returns the owner of each active access key, by key ID.
+// It returns the AccessKeyOwners.
 func enrichUsers(ctx context.Context, client userEnrichClient, users store.Map[iampkg.UserDetail]) map[string]string {
 	var enriched []iampkg.UserDetail
 	users.Range(func(_ string, u iampkg.UserDetail) bool {
@@ -128,14 +128,14 @@ func enrichUsers(ctx context.Context, client userEnrichClient, users store.Map[i
 
 	// Each goroutine writes only its own slice slot, so the parallel ListAccessKeys/
 	// GetLoginProfile calls need no lock; the Set write-back happens sequentially after.
-	keyIDs := make([][]string, len(enriched))
+	keyIDs, inactiveKeyIDs := make([][]string, len(enriched)), make([][]string, len(enriched))
 	actor := ratelimit.NewCrossRegionActor(userEnrichConcurrency)
 	grp := errgroup.Group{}
 	grp.SetLimit(userEnrichConcurrency)
 	for i := range enriched {
 		grp.Go(func() error {
 			return actor.ActInRegion(iamGlobalRegion, func() error {
-				if keyIDs[i] = activeAccessKeyIDs(ctx, client, enriched[i].UserName); keyIDs[i] != nil {
+				if keyIDs[i], inactiveKeyIDs[i] = accessKeyIDs(ctx, client, enriched[i].UserName); keyIDs[i] != nil {
 					enriched[i].AccessKeyCount = aws.Int(len(keyIDs[i]))
 				}
 				enriched[i].HasLoginProfile = hasLoginProfile(ctx, client, enriched[i].UserName)
@@ -151,30 +151,35 @@ func enrichUsers(ctx context.Context, client userEnrichClient, users store.Map[i
 		for _, id := range keyIDs[i] {
 			owners[id] = u.Arn
 		}
+		for _, id := range inactiveKeyIDs[i] {
+			owners[id] = ""
+		}
 	}
 	return owners
 }
 
-// activeAccessKeyIDs returns the IDs of the user's ACTIVE access keys, or nil when
-// they are unknown (empty user name, or the call failed). A user without active keys
-// gets an empty slice, so that callers can tell the two apart.
-func activeAccessKeyIDs(ctx context.Context, client userEnrichClient, userName string) []string {
+// accessKeyIDs returns the IDs of the user's ACTIVE and inactive access keys. active is
+// nil when they are unknown (empty user name, or the call failed). A user without
+// active keys gets an empty slice, so that callers can tell the two apart.
+func accessKeyIDs(ctx context.Context, client userEnrichClient, userName string) (active, inactive []string) {
 	if userName == "" {
-		return nil
+		return nil, nil
 	}
 	out, err := client.ListAccessKeys(ctx, &iam.ListAccessKeysInput{UserName: &userName})
 	if err != nil {
 		slog.Warn("gaad: ListAccessKeys failed; treating access-key count as unknown",
 			"user", userName, "error", err)
-		return nil
+		return nil, nil
 	}
-	ids := []string{}
+	active = []string{}
 	for _, k := range out.AccessKeyMetadata {
 		if k.Status == iamtypes.StatusTypeActive {
-			ids = append(ids, aws.ToString(k.AccessKeyId))
+			active = append(active, aws.ToString(k.AccessKeyId))
+		} else {
+			inactive = append(inactive, aws.ToString(k.AccessKeyId))
 		}
 	}
-	return ids
+	return active, inactive
 }
 
 // hasLoginProfile reports whether the user has a console login profile as a
