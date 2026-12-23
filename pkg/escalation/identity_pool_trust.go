@@ -87,10 +87,11 @@ func CollectIdentityPoolTrust(gaad *types.AuthorizationAccountDetails, resources
 				add(id+"/user", user)
 			}
 		}
-		// It is not known whether these pools let an attacker in.
+		// A pool that was not found can belong to another account, and then an
+		// attacker may get a token from it. If it was deleted, nobody can.
 		for _, id := range namedPools(role) {
 			if _, ok := pools[id]; !ok {
-				add(id, min(trustUnconfirmed, eitherTokenTrust(role, poolToken{pool: id})))
+				add(id+"/not-found", min(trustUnconfirmed, eitherTokenTrust(role, poolToken{pool: id})))
 			}
 		}
 		if unread {

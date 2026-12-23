@@ -194,7 +194,7 @@ func TestCollectIdentityPoolTrust_OtherPools(t *testing.T) {
 		unread     bool
 		want       map[string]float64
 	}{
-		"a pool that was not collected":         {aud("StringEquals", otherPoolID), false, map[string]float64{otherPoolID: 0.5}},
+		"a pool that was not collected":         {aud("StringEquals", otherPoolID), false, map[string]float64{otherPoolID + "/not-found": 0.5}},
 		"the same, but the role denies all":     {aud("StringEquals", otherPoolID) + "," + poolStatement("Deny", ""), false, map[string]float64{}},
 		"the same, for one identity":            {poolStatement("Allow", `"StringEquals":{"cognito-identity.amazonaws.com:aud":"`+otherPoolID+`","cognito-identity.amazonaws.com:sub":"us-east-1:1"}`), false, map[string]float64{}},
 		"any pool, an attacker can create one":  {aud("StringLike", "*"), false, map[string]float64{"any-pool": 1}},
