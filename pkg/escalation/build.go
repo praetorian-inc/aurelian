@@ -138,6 +138,7 @@ var awsResourceTypeToSolver = map[string]ResourceType{
 	"AWS::CodeBuild::Project":                ResourceTypeCodeBuildProject,
 	"AWS::ECS::TaskDefinition":               ResourceTypeECSTask,
 	"AWS::SQS::Queue":                        ResourceTypeSQSQueue,
+	"AWS::EMR::Cluster":                      ResourceTypeEMRCluster,
 	"AWS::SNS::Topic":                        ResourceTypeSNSTopic,
 	"AWS::KMS::Key":                          ResourceTypeKMSKey,
 	"AWS::Athena::WorkGroup":                 ResourceTypeAthenaWorkgroup,
@@ -488,6 +489,8 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 		case "AWS::Glue::DevEndpoint":
 			roleARN, _ := extractProperty(r, "RoleArn")
 			facts = appendRuntimeRoleFact(facts, gaad, FactGlueEndpointRole, r.ARN, roleARN, "glue.amazonaws.com")
+		case "AWS::EMR::Cluster":
+			facts = appendEMRFacts(facts, gaad, r, ipToRoles)
 		case "AWS::Glue::Job":
 			role, _ := extractProperty(r, "Role")
 			facts = appendRuntimeRoleFact(facts, gaad, FactGlueJobRole, r.ARN, roleARNByNameOrARN(gaad, role), "glue.amazonaws.com")

@@ -48,6 +48,7 @@ type AWSGraphModule struct {
 	codeBuildProjects     store.Map[output.AWSResource]
 	glueJobs              store.Map[output.AWSResource]
 	glueDevEndpoints      store.Map[output.AWSResource]
+	emrClusters           store.Map[output.AWSResource]
 	appRunnerServices     store.Map[output.AWSResource]
 	ecsTaskDefinitions    store.Map[output.AWSResource]
 	ecsClusters           store.Map[output.AWSResource]
@@ -137,6 +138,9 @@ func (m *AWSGraphModule) collectInputs() error {
 	m.collectCodeBuildProjects(&eg, m.GraphConfig, provider, skipReport)
 	m.collectGlueJobs(&eg, m.GraphConfig, provider, skipReport)
 	m.collectGlueDevEndpoints(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectEMRClusters(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectAppRunnerServices(&eg, m.GraphConfig, provider, skipReport)
 	m.collectECSTaskDefinitions(&eg, m.GraphConfig, provider, skipReport)
 	m.collectECSClusters(&eg, m.GraphConfig, provider, skipReport)
@@ -205,6 +209,7 @@ func (m *AWSGraphModule) collectInputs() error {
 		m.codeBuildProjects,
 		m.glueJobs,
 		m.glueDevEndpoints,
+		m.emrClusters,
 		m.appRunnerServices,
 		m.ecsTaskDefinitions,
 		m.ecsClusters,
@@ -425,6 +430,12 @@ func (m *AWSGraphModule) collectGlueDevEndpoints(eg *errgroup.Group, c GraphConf
 	m.collectResources(eg, c, "Glue dev endpoints", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewGlueDevEndpointEnumerator(o, p, s)
 	}, &m.glueDevEndpoints)
+}
+
+func (m *AWSGraphModule) collectEMRClusters(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "EMR clusters", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewEMRClusterEnumerator(o, p, s)
+	}, &m.emrClusters)
 }
 
 func (m *AWSGraphModule) collectAppRunnerServices(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
