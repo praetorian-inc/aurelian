@@ -181,6 +181,13 @@ func TestTerraformPlanAcceptsRolesWithoutManagedPolicies(t *testing.T) {
 	}
 }
 
+func TestTerraformPlanRecordsAnUnknownNameOnce(t *testing.T) {
+	for _, resourceType := range []string{"aws_iam_user", "aws_iam_role"} {
+		requireUnknown(t, snapshotFromPlan(t, nil, planPolicy("one", planReadDoc), planResource{address: resourceType + ".x",
+			values: map[string]any{"name": unknownPlanned, "assume_role_policy": planEmptyDoc, "permissions_boundary": planAccount + "policy/one"}}), "name")
+	}
+}
+
 func TestTerraformPlanTellsUnknownFromMissingPrincipals(t *testing.T) {
 	for field, resourceType := range map[string]string{"user": "aws_iam_user_policy_attachment", "role": "aws_iam_role_policy_attachment", "group": "aws_iam_group_policy_attachment"} {
 		for value, reason := range map[string]string{"other": "the plan has no such " + field, unknownPlanned: "the name of the " + field + " is unknown after plan"} {

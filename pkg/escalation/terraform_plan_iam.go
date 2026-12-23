@@ -208,6 +208,9 @@ func editGroup(snapshot *CollectionSnapshot, resource terraformResource, field s
 func appendMissingPrincipal(snapshot *CollectionSnapshot, resource terraformResource, field, kind string) {
 	reason := "the plan has no such " + kind
 	if stringValue(resource.Values, field) == "" {
+		if field == "name" {
+			return // the principal itself: its unknown name is already recorded
+		}
 		reason = "the name of the " + kind + " is unknown after plan"
 	}
 	appendTerraformUnknown(snapshot, resource.Address, field, reason)
