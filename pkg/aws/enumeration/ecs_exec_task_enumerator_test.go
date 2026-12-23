@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	ecstypes "github.com/aws/aws-sdk-go-v2/service/ecs/types"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/stretchr/testify/assert"
@@ -38,7 +40,7 @@ func TestECSExecTaskEnumerator(t *testing.T) {
 			return fakeAWSResponse{http.StatusOK, `{"tasks": [` + task("b", "app:1", `, "enableExecuteCommand": true`) + `]}`}
 		}
 		return fakeAWSResponse{http.StatusOK, `{"tasks": [` + strings.Join([]string{
-			task("a", "app:1", `, "enableExecuteCommand": true`),
+			task("a", "app:1", `, "enableExecuteCommand": true, "containers": [{"managedAgents": [{"name": "ExecuteCommandAgent", "lastStatus": "RUNNING"}]}]`),
 			task("off", "app:1", ``),
 			task("override", "app:1", `, "enableExecuteCommand": true, "overrides": {"taskRoleArn": "arn:role/Override"}`),
 			task("unknown", "denied:1", `, "enableExecuteCommand": true`),
@@ -58,11 +60,12 @@ func TestECSExecTaskEnumerator(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	roles := map[string]any{}
+	roles, agents := map[string]any{}, map[string]any{}
 	for _, r := range resources {
 		assert.Equal(t, "AWS::ECS::Task", r.ResourceType)
 		assert.Equal(t, fakeAccountID, r.AccountRef)
 		roles[r.ARN] = r.Properties["TaskRoleArn"]
+		agents[r.ARN] = r.Properties["ExecAgentStatus"]
 	}
 	assert.Equal(t, map[string]any{
 		taskARN + "a":        "arn:role/App",
@@ -70,6 +73,40 @@ func TestECSExecTaskEnumerator(t *testing.T) {
 		taskARN + "override": "arn:role/Override",
 		taskARN + "unknown":  "",
 	}, roles)
+	assert.Equal(t, map[string]any{taskARN + "a": "RUNNING", taskARN + "b": "", taskARN + "override": "", taskARN + "unknown": ""}, agents)
 	assert.Len(t, fake.requests("DescribeTaskDefinition"), 2, "one lookup per task definition")
 	assert.Equal(t, 2, skipReport.Len(), "denied calls are reported, not fatal")
+}
+
+func TestExecAgentStatus(t *testing.T) {
+	container := func(statuses ...string) ecstypes.Container {
+		c := ecstypes.Container{}
+		for _, status := range statuses {
+			agent := ecstypes.ManagedAgent{Name: ecstypes.ManagedAgentNameExecuteCommandAgent}
+			if status != "" {
+				agent.LastStatus = aws.String(status)
+			}
+			c.ManagedAgents = append(c.ManagedAgents, agent)
+		}
+		return c
+	}
+	tests := map[string]struct {
+		containers []ecstypes.Container
+		want       string
+	}{
+		"runs in one container":  {[]ecstypes.Container{container("STOPPED"), container("PENDING"), container("RUNNING")}, "RUNNING"},
+		"starts in one":          {[]ecstypes.Container{container("STOPPED"), container("PENDING")}, "PENDING"},
+		"stopped in all":         {[]ecstypes.Container{container("STOPPED"), container("STOPPED")}, "STOPPED"},
+		"unknown in one":         {[]ecstypes.Container{container("STOPPED"), container("")}, ""},
+		"not reported for one":   {[]ecstypes.Container{container("STOPPED"), container()}, ""},
+		"no containers reported": {nil, ""},
+		"another agent": {[]ecstypes.Container{{ManagedAgents: []ecstypes.ManagedAgent{
+			{Name: "Other", LastStatus: aws.String("RUNNING")},
+		}}}, ""},
+	}
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tc.want, execAgentStatus(tc.containers))
+		})
+	}
 }
