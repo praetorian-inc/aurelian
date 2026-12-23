@@ -49,6 +49,7 @@ type AWSGraphModule struct {
 	eventSourceMappings   store.Map[output.AWSResource]
 	snsSubscriptions      store.Map[output.AWSResource]
 	codeInterpreters      store.Map[output.AWSResource]
+	bedrockRuntimes       store.Map[output.AWSResource]
 	codeBuildProjects     store.Map[output.AWSResource]
 	glueJobs              store.Map[output.AWSResource]
 	glueDevEndpoints      store.Map[output.AWSResource]
@@ -143,6 +144,9 @@ func (m *AWSGraphModule) collectInputs() error {
 		m.collectSNSSubscriptions(&eg, m.GraphConfig, provider, skipReport)
 	}
 	m.collectCodeInterpreters(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectBedrockRuntimes(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectCodeBuildProjects(&eg, m.GraphConfig, provider, skipReport)
 	m.collectGlueJobs(&eg, m.GraphConfig, provider, skipReport)
 	m.collectGlueDevEndpoints(&eg, m.GraphConfig, provider, skipReport)
@@ -210,6 +214,7 @@ func (m *AWSGraphModule) collectInputs() error {
 	// cluster resource; the ecs_execute_command privesc method then reaches the target via the
 	// task definition's HAS_ROLE.
 	for _, collected := range []store.Map[output.AWSResource]{
+		m.bedrockRuntimes,
 		m.cfnStackSets,
 		m.codeBuildProjects,
 		m.glueJobs,
@@ -433,6 +438,12 @@ func (m *AWSGraphModule) collectCodeInterpreters(eg *errgroup.Group, c GraphConf
 	m.collectResources(eg, c, "Bedrock AgentCore code interpreters", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewBedrockCodeInterpreterEnumerator(o, p, s)
 	}, &m.codeInterpreters)
+}
+
+func (m *AWSGraphModule) collectBedrockRuntimes(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "Bedrock AgentCore runtimes", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewBedrockRuntimeEnumerator(o, p, s)
+	}, &m.bedrockRuntimes)
 }
 
 func (m *AWSGraphModule) collectCloudFormationStackSets(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
