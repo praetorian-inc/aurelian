@@ -33,7 +33,7 @@ type GraphConfig struct {
 	plugin.GraphOutputBase
 	plugin.OrgPoliciesParam
 	Format           string `param:"format" desc:"Output format: json (default) or escalation-solver-v1" default:"json"`
-	PermissionFormat string `param:"permission-format" desc:"Permission source format: policy_summary (default) or evaluated_triples" default:"policy_summary"`
+	PermissionFormat string `param:"permission-format" desc:"Permission source format: policy_summary (default) or evaluated_triples, which misses paths that create a resource" default:"policy_summary"`
 	Attacker         string `param:"attacker" desc:"Attacker principal ARN for escalation-solver goal, or * for all principals" default:"*"`
 	GAADFile         string `param:"gaad-file" desc:"Path to Aurelian or raw AWS GetAccountAuthorizationDetails JSON (skips the live GAAD call)"`
 	Offline          bool   `param:"offline" desc:"Skip all AWS API calls; requires --gaad-file for local-only analysis" default:"false"`
@@ -47,17 +47,21 @@ type AWSGraphModule struct {
 	gaadData              *types.AuthorizationAccountDetails
 	gaadIncomplete        bool // the GAAD file lacks pages of the AWS response
 	resourcesWithPolicies store.Map[output.AWSResource]
+	unreadPolicies        []resourcepolicies.Failure
 	ec2Instances          store.Map[output.AWSResource]
 	cfnStacks             store.Map[output.AWSResource]
 	cfnStackSets          store.Map[output.AWSResource]
 	batchJobDefs          store.Map[output.AWSResource]
 	codeInterpreters      store.Map[output.AWSResource]
+	bedrockRuntimes       store.Map[output.AWSResource]
 	codeBuildProjects     store.Map[output.AWSResource]
+	deploymentGroups      store.Map[output.AWSResource]
 	glueJobs              store.Map[output.AWSResource]
 	glueDevEndpoints      store.Map[output.AWSResource]
 	appRunnerServices     store.Map[output.AWSResource]
 	ecsTaskDefinitions    store.Map[output.AWSResource]
 	ecsClusters           store.Map[output.AWSResource]
+	ecsExecTasks          store.Map[output.AWSResource]
 	sfnStateMachines      store.Map[output.AWSResource]
 	sageMakerNotebooks    store.Map[output.AWSResource]
 	lambdaFunctions       store.Map[output.AWSResource]
@@ -65,6 +69,8 @@ type AWSGraphModule struct {
 	identityPools         store.Map[output.AWSResource]
 	relationships         store.Map[output.AWSIAMRelationship]
 	attemptedTypes        []string // resource types that were enumerated
+	oidcProviders         []types.OIDCProvider
+	oidcProvidersErr      error
 }
 
 func (m *AWSGraphModule) SkipAWSRegionDiscovery() bool { return m.Offline }
@@ -156,12 +162,21 @@ func (m *AWSGraphModule) collectInputs() error {
 	m.collectCloudFormationStackSets(&eg, m.GraphConfig, provider, skipReport)
 	m.collectBatchJobDefinitions(&eg, m.GraphConfig, provider, skipReport)
 	m.collectCodeInterpreters(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectBedrockRuntimes(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectCodeBuildProjects(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectDeploymentGroups(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectGlueJobs(&eg, m.GraphConfig, provider, skipReport)
 	m.collectGlueDevEndpoints(&eg, m.GraphConfig, provider, skipReport)
 	m.collectAppRunnerServices(&eg, m.GraphConfig, provider, skipReport)
 	m.collectECSTaskDefinitions(&eg, m.GraphConfig, provider, skipReport)
 	m.collectECSClusters(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectECSExecTasks(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectSFNStateMachines(&eg, m.GraphConfig, provider, skipReport)
 	m.collectSageMakerNotebookInstances(&eg, m.GraphConfig, provider, skipReport)
 	m.collectLambdaFunctions(&eg, m.GraphConfig, provider, skipReport)
@@ -223,13 +238,16 @@ func (m *AWSGraphModule) collectInputs() error {
 	// cluster resource; the ecs_execute_command privesc method then reaches the target via the
 	// task definition's HAS_ROLE.
 	for _, collected := range []store.Map[output.AWSResource]{
+		m.bedrockRuntimes,
 		m.cfnStackSets,
 		m.codeBuildProjects,
+		m.deploymentGroups,
 		m.glueJobs,
 		m.glueDevEndpoints,
 		m.appRunnerServices,
 		m.ecsTaskDefinitions,
 		m.ecsClusters,
+		m.ecsExecTasks,
 		m.sfnStateMachines,
 		m.sageMakerNotebooks,
 		m.launchTemplates,
@@ -240,6 +258,8 @@ func (m *AWSGraphModule) collectInputs() error {
 			return true
 		})
 	}
+
+	m.unreadPolicies = policyCollector.Failures()
 
 	// Lambda functions are collected independently of any resource policy so plain
 	// functions (no function policy) still get a node + HAS_ROLE for the
@@ -271,6 +291,15 @@ func (m *AWSGraphModule) collectAccountAuthorizationDetails(eg *errgroup.Group, 
 		m.log.Success("GAAD collected (account: %s, users: %d, roles: %d, groups: %d)",
 			gaadData.AccountID, gaadData.Users.Len(), gaadData.Roles.Len(), gaadData.Groups.Len())
 		m.gaadData = gaadData
+
+		// Only the solver format reads these. Without them, web identity trust is
+		// still reported, as unconfirmed, so a failure does not stop the scan.
+		if c.Format == "escalation-solver-v1" {
+			m.oidcProviders, m.oidcProvidersErr = g.OIDCProviders()
+			if m.oidcProvidersErr != nil {
+				m.log.Warn("OIDC providers not collected: %v", m.oidcProvidersErr)
+			}
+		}
 		return nil
 	})
 }
@@ -431,7 +460,7 @@ func (m *AWSGraphModule) collectResourcesWithPolicies(eg *errgroup.Group, c Grap
 				if key == "" {
 					key = r.ResourceID
 				}
-				results.Set(key, r) // enriched copy arrives after its base, overwriting it
+				results.Set(key, enumeration.WithoutEnvironmentValues(r)) // enriched copy arrives after its base, overwriting it
 			}
 			if err := collected.Wait(); err != nil {
 				return fmt.Errorf("collecting resource policies: %w", err)
@@ -451,7 +480,7 @@ func (m *AWSGraphModule) collectResourcesWithPolicies(eg *errgroup.Group, c Grap
 			if key == "" {
 				key = r.ResourceID
 			}
-			results.Set(key, r)
+			results.Set(key, enumeration.WithoutEnvironmentValues(r))
 		}
 		if err := collected.Wait(); err != nil {
 			return fmt.Errorf("collecting resources with policies: %w", err)
@@ -493,7 +522,8 @@ func (m *AWSGraphModule) collectResources(eg *errgroup.Group, c GraphConfig, lab
 
 		results := store.NewMap[output.AWSResource]()
 		for r := range collected.Range() {
-			results.Set(r.ARN, r)
+			// The store can be a file on disk, so remove the secrets first.
+			results.Set(r.ARN, enumeration.WithoutEnvironmentValues(r))
 		}
 		if enumErr != nil {
 			return fmt.Errorf("enumerating %s: %w", label, enumErr)
@@ -529,6 +559,12 @@ func (m *AWSGraphModule) collectCodeInterpreters(eg *errgroup.Group, c GraphConf
 	}, &m.codeInterpreters)
 }
 
+func (m *AWSGraphModule) collectBedrockRuntimes(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "Bedrock AgentCore runtimes", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewBedrockRuntimeEnumerator(o, p, s)
+	}, &m.bedrockRuntimes)
+}
+
 func (m *AWSGraphModule) collectCloudFormationStackSets(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "CloudFormation stack sets", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewCloudFormationStackSetEnumerator(o, p, s)
@@ -539,6 +575,12 @@ func (m *AWSGraphModule) collectCodeBuildProjects(eg *errgroup.Group, c GraphCon
 	m.collectResources(eg, c, "CodeBuild projects", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewCodeBuildProjectEnumerator(o, p, s)
 	}, &m.codeBuildProjects)
+}
+
+func (m *AWSGraphModule) collectDeploymentGroups(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "CodeDeploy deployment groups", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewCodeDeployDeploymentGroupEnumerator(o, p, s)
+	}, &m.deploymentGroups)
 }
 
 func (m *AWSGraphModule) collectGlueJobs(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
@@ -569,6 +611,12 @@ func (m *AWSGraphModule) collectECSClusters(eg *errgroup.Group, c GraphConfig, p
 	m.collectResources(eg, c, "ECS clusters", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewECSClusterEnumerator(o, p, s)
 	}, &m.ecsClusters)
+}
+
+func (m *AWSGraphModule) collectECSExecTasks(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "ECS tasks with ECS Exec", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewECSExecTaskEnumerator(o, p, s)
+	}, &m.ecsExecTasks)
 }
 
 func (m *AWSGraphModule) collectSFNStateMachines(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
@@ -633,9 +681,16 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 		coverage.RecordError("iam_gaad", incompleteGAADFile)
 	}
 
+	for _, failure := range m.unreadPolicies {
+		coverage.RecordUnreadPolicy(failure.Resource, failure.Err)
+	}
 	// Mark all attempted resource types (even if zero results).
 	for _, rt := range m.attemptedTypes {
 		coverage.MarkAttempted(rt)
+	}
+
+	if m.oidcProvidersErr != nil {
+		coverage.RecordError("oidc_providers", m.oidcProvidersErr.Error())
 	}
 
 	solverModel, err := escalation.Assemble(escalation.AssembleInput{
@@ -646,6 +701,7 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 		Coverage:         coverage,
 		PermissionFormat: m.PermissionFormat,
 		Attacker:         m.Attacker,
+		OIDCProviders:    m.oidcProviders,
 	})
 	if err != nil {
 		return fmt.Errorf("assembling escalation model: %w", err)
