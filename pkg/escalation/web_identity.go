@@ -22,18 +22,27 @@ type tokenIssuer struct {
 	// public issuers give a token to anyone who signs up, for any audience. For
 	// other issuers it is unknown whether an attacker can get a token at all.
 	public bool
+	// unconfirmed is set if it is not known that a customer of a public issuer can
+	// use its token. In most cases only a service of the vendor uses the role.
+	unconfirmed bool
 	// A subject starts with namespace, then the tenant, which ends at delimiter.
 	namespace, delimiter string
 	// tenantClaims are other claims that name the tenant, without a namespace.
 	tenantClaims []string
-	// tenantAudience is set if the audience names the tenant, and is the text
-	// before the name. The issuer gives nobody else a token for that audience.
-	tenantAudience string
+	// tenantAudience is set if the audience names the tenant, after audiencePrefix.
+	// The issuer gives nobody else a token for that audience.
+	tenantAudience bool
+	audiencePrefix string
 }
 
 // publicIssuers are shared by all their customers, so only a claim separates one
-// customer from another. AWS lists more of them, but it is not known yet what the
-// others put into their tokens, so they count as private. See
+// customer from another. These are the issuers on the AWS list, except for
+//   - Amazon Cognito, which AWS has built in: it is no OIDC provider in IAM.
+//   - Microsoft Sentinel (sts.windows.net/33e01921-...), which counts as private. It
+//     names the customer only in sts:RoleSessionName, and it is not documented that
+//     nobody else can choose that name.
+//
+// The formats come from documentation and were not tested with real tokens. See
 // https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_oidc_secure-by-default.html
 var publicIssuers = map[string]tokenIssuer{
 	"token.actions.githubusercontent.com": {
@@ -48,13 +57,41 @@ var publicIssuers = map[string]tokenIssuer{
 	// https://docs.scalr.io/docs/aws
 	"scalr.io": {public: true, namespace: "account:", delimiter: ":"},
 	// https://www.pulumi.com/docs/esc/guides/configuring-oidc/aws/
-	"api.pulumi.com/oidc": {public: true, namespace: "pulumi:environments:org:", delimiter: ":", tenantAudience: "aws:"},
+	"api.pulumi.com/oidc": {public: true, namespace: "pulumi:environments:org:", delimiter: ":", tenantAudience: true, audiencePrefix: "aws:"},
 	// Unlike the first issuer, this one gives a token for any audience.
 	// https://www.pulumi.com/docs/esc/guides/configuring-oidc/
 	"api.pulumi.com/oidc/v2": {public: true, namespace: "pulumi:org:", delimiter: ":"},
 	// https://vercel.com/docs/oidc/reference
-	"oidc.vercel.com": {public: true, namespace: "owner:", delimiter: ":", tenantAudience: "https://vercel.com/"},
+	"oidc.vercel.com": {public: true, namespace: "owner:", delimiter: ":", tenantAudience: true, audiencePrefix: "https://vercel.com/"},
+	// The audience is the name of the organization. Archived page:
+	// https://web.archive.org/web/20260209180800/https://docs.sandboxes.cloud/docs/cloud-resources-setup
+	"sandboxes.cloud": {public: true, tenantAudience: true},
+
+	// https://shisho.dev/docs/g/getting-started/integrate-apps/aws/
+	"tokens.cloud.shisho.dev": {public: true, unconfirmed: true, namespace: "job:", delimiter: ":"},
+	// https://docs.upbound.io/manuals/packages/providers/authentication/
+	"proidc.upbound.io": {public: true, unconfirmed: true, namespace: "mcp:", delimiter: "/"},
+	// Archived page:
+	// https://web.archive.org/web/20250829150814/https://dvc.org/doc/studio/user-guide/openid-connect
+	"studio.datachain.ai/api": {public: true, unconfirmed: true, namespace: "credentials:", delimiter: "/"},
+	// The subject is the URL of the enterprise, also https://<subdomain>.ghe.com.
+	// https://docs.github.com/en/enterprise-cloud@latest/admin/monitoring-activity-in-your-enterprise/reviewing-audit-logs-for-your-enterprise/streaming-the-audit-log-for-your-enterprise
+	"oidc-configuration.audit-log.githubusercontent.com": {public: true, unconfirmed: true, namespace: "https://github.com/", delimiter: "/"},
+	// The former issuer of GitHub Actions. Its metadata now names
+	// token.actions.githubusercontent.com as the issuer, so AWS probably accepts no
+	// new token for it. That is not documented, so it stays unconfirmed.
+	// https://vstoken.actions.githubusercontent.com/.well-known/openid-configuration
+	"vstoken.actions.githubusercontent.com": {
+		public: true, unconfirmed: true, namespace: "repo:", delimiter: "/",
+		tenantClaims: []string{"repository", "repository_id", "repository_owner", "repository_owner_id"},
+	},
 }
+
+// turbonomicHosts serve the issuers of IBM Turbonomic, one per region, and those
+// of other OpenShift clusters, which have the same subjects. IBM adds regions, so
+// they are not listed one by one.
+// https://www.ibm.com/docs/en/tarm/8.17.x?topic=targets-setting-up-aws-iam-role-saas-deployments
+var turbonomicHosts = []string{"oidc.op1.openshiftapps.com/", "rh-oidc.s3.us-east-1.amazonaws.com/"}
 
 const (
 	webIdentityAction = "sts:AssumeRoleWithWebIdentity"
@@ -69,6 +106,9 @@ const (
 func lookupIssuer(name string) tokenIssuer {
 	if issuer, ok := publicIssuers[name]; ok {
 		return issuer
+	}
+	if slices.ContainsFunc(turbonomicHosts, func(host string) bool { return strings.HasPrefix(name, host) }) {
+		return tokenIssuer{public: true, unconfirmed: true, namespace: "system:serviceaccount:", delimiter: ":"}
 	}
 	if strings.HasPrefix(name, "oidc.eks.") {
 		return tokenIssuer{namespace: "system:serviceaccount:", delimiter: ":"}
@@ -138,7 +178,7 @@ func outsiderTrust(role types.RoleDetail, providerARN, issuerName string, provid
 	issuer := lookupIssuer(issuerName)
 	best := trustNever
 	limit := trustAlways
-	if !issuer.public {
+	if !issuer.public || issuer.unconfirmed {
 		limit = trustUnconfirmed
 	}
 
@@ -157,7 +197,7 @@ func outsiderTrust(role types.RoleDetail, providerARN, issuerName string, provid
 		limit = trustUnconfirmed
 	} else if len(audiences) == 0 {
 		return trustNever
-	} else if issuer.tenantAudience != "" {
+	} else if issuer.tenantAudience {
 		return trustNever // the provider accepts only the tenants it names
 	}
 
@@ -314,8 +354,8 @@ func tenantClaim(key string, issuer tokenIssuer, issuerName string) (tokenIssuer
 	if strings.EqualFold(key, issuerName+":sub") {
 		return issuer, true
 	}
-	if issuer.tenantAudience != "" && strings.EqualFold(key, issuerName+":aud") {
-		return tokenIssuer{public: issuer.public, namespace: issuer.tenantAudience, delimiter: "/"}, true
+	if issuer.tenantAudience && strings.EqualFold(key, issuerName+":aud") {
+		return tokenIssuer{public: issuer.public, namespace: issuer.audiencePrefix, delimiter: "/"}, true
 	}
 	for _, claim := range issuer.tenantClaims {
 		if strings.EqualFold(key, issuerName+":"+claim) {

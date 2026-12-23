@@ -169,6 +169,7 @@ func TestAssemble_WebIdentityOutsider(t *testing.T) {
 }
 
 func TestCollectWebIdentityTrust_SharedIssuers(t *testing.T) {
+	const sentinel = "sts.windows.net/33e01921-4d64-4f8c-a055-5bdaffd5e33d/"
 	for name, tc := range map[string]struct {
 		issuer, audience, condition string // no audience: it could not be read
 		want                        float64
@@ -193,6 +194,33 @@ func TestCollectWebIdentityTrust_SharedIssuers(t *testing.T) {
 		"vercel, audience not known, any owner": {"oidc.vercel.com", "", `{"StringLike":{"oidc.vercel.com:sub":"owner:*:project:site:*"}}`, 0.5},
 		"vercel, audience not known, one owner": {"oidc.vercel.com", "", `{"StringLike":{"oidc.vercel.com:sub":"owner:acme:*"}}`, 0},
 		"vercel, issuer of one team":            {"oidc.vercel.com/acme", "https://vercel.com/acme", `{}`, 0.5},
+
+		// Whether a customer can use the token is not known.
+		"shisho, any organization":     {"tokens.cloud.shisho.dev", "sts.amazonaws.com", `{"StringLike":{"tokens.cloud.shisho.dev:sub":"job:*"}}`, 0.5},
+		"shisho, start of a name":      {"tokens.cloud.shisho.dev", "sts.amazonaws.com", `{"StringLike":{"tokens.cloud.shisho.dev:sub":"job:acme*"}}`, 0.5},
+		"shisho, one organization":     {"tokens.cloud.shisho.dev", "sts.amazonaws.com", `{"StringLike":{"tokens.cloud.shisho.dev:sub":"job:acme:*"}}`, 0},
+		"shisho, audience only":        {"tokens.cloud.shisho.dev", "sts.amazonaws.com", `{"StringEquals":{"tokens.cloud.shisho.dev:aud":"sts.amazonaws.com"}}`, 0.5},
+		"upbound, any organization":    {"proidc.upbound.io", "sts.amazonaws.com", `{"StringLike":{"proidc.upbound.io:sub":"mcp:*"}}`, 0.5},
+		"upbound, any, fixed provider": {"proidc.upbound.io", "sts.amazonaws.com", `{"StringLike":{"proidc.upbound.io:sub":"mcp:*/prod:provider:*"}}`, 0.5},
+		"upbound, one organization":    {"proidc.upbound.io", "sts.amazonaws.com", `{"StringLike":{"proidc.upbound.io:sub":"mcp:acme/prod*:provider:provider-aws"}}`, 0},
+		"dvc studio, any owner":        {"studio.datachain.ai/api", "sts.amazonaws.com", `{"StringLike":{"studio.datachain.ai/api:sub":"credentials:*"}}`, 0.5},
+		"dvc studio, one owner":        {"studio.datachain.ai/api", "sts.amazonaws.com", `{"StringLike":{"studio.datachain.ai/api:sub":"credentials:acme/*"}}`, 0},
+		"audit log, any enterprise":    {"oidc-configuration.audit-log.githubusercontent.com", "sts.amazonaws.com", `{"StringLike":{"oidc-configuration.audit-log.githubusercontent.com:sub":"https://github.com/*"}}`, 0.5},
+		"audit log, any subdomain":     {"oidc-configuration.audit-log.githubusercontent.com", "sts.amazonaws.com", `{"StringLike":{"oidc-configuration.audit-log.githubusercontent.com:sub":"https://*.ghe.com"}}`, 0.5},
+		"audit log, one enterprise":    {"oidc-configuration.audit-log.githubusercontent.com", "sts.amazonaws.com", `{"StringEquals":{"oidc-configuration.audit-log.githubusercontent.com:sub":"https://github.com/acme"}}`, 0},
+		"turbonomic, any tenant":       {"oidc.op1.openshiftapps.com/2c51blsaqa9gkjt0o9rt11mle8mmropu", "sts.amazonaws.com", `{"StringLike":{"oidc.op1.openshiftapps.com/2c51blsaqa9gkjt0o9rt11mle8mmropu:sub":"system:serviceaccount:*"}}`, 0.5},
+		"turbonomic, older region":     {"rh-oidc.s3.us-east-1.amazonaws.com/23e3sd27sju1hoou6ohfs68vbno607tr", "sts.amazonaws.com", `{"StringLike":{"rh-oidc.s3.us-east-1.amazonaws.com/23e3sd27sju1hoou6ohfs68vbno607tr:sub":"system:serviceaccount:*"}}`, 0.5},
+		"turbonomic, one tenant":       {"oidc.op1.openshiftapps.com/2c51blsaqa9gkjt0o9rt11mle8mmropu", "sts.amazonaws.com", `{"StringLike":{"oidc.op1.openshiftapps.com/2c51blsaqa9gkjt0o9rt11mle8mmropu:sub":"system:serviceaccount:acme:*"}}`, 0},
+		"github vstoken, any owner":    {"vstoken.actions.githubusercontent.com", "sts.amazonaws.com", `{"StringLike":{"vstoken.actions.githubusercontent.com:sub":"repo:*"}}`, 0.5},
+		"github vstoken, one owner":    {"vstoken.actions.githubusercontent.com", "sts.amazonaws.com", `{"StringLike":{"vstoken.actions.githubusercontent.com:sub":"repo:acme/*"}}`, 0},
+		"sentinel, audience only":      {sentinel, "api://1462b192-27f7-4cb9-8523-0f4ecb54b47e", `{}`, 0.5},
+		"sentinel, one workspace":      {sentinel, "api://1462b192-27f7-4cb9-8523-0f4ecb54b47e", `{"StringEquals":{"sts:RoleSessionName":"MicrosoftSentinel_11111111-2222-3333-4444-555555555555"}}`, 0.5},
+
+		"crafting":                              {"sandboxes.cloud", "acme", `{"StringEquals":{"sandboxes.cloud:aud":"acme"}}`, 0},
+		"crafting, no condition":                {"sandboxes.cloud", "acme", `{}`, 0},
+		"crafting, audience not known":          {"sandboxes.cloud", "", `{}`, 0.5},
+		"crafting, any audience, not known":     {"sandboxes.cloud", "", `{"StringLike":{"sandboxes.cloud:aud":"*"}}`, 0.5},
+		"crafting, the role names the customer": {"sandboxes.cloud", "", `{"StringEquals":{"sandboxes.cloud:aud":"acme"}}`, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			provider := types.OIDCProvider{ARN: "arn:aws:iam::111111111111:oidc-provider/" + tc.issuer}
