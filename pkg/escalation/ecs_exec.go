@@ -1,18 +1,21 @@
 package escalation
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/praetorian-inc/aurelian/pkg/aws/iam"
 	"github.com/praetorian-inc/aurelian/pkg/output"
+	"github.com/praetorian-inc/aurelian/pkg/store"
 	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // ECS Exec opens a Session Manager session to an agent in the container. The
-// agent must run, and it connects with the permissions of the task role. Without
-// both, ExecuteCommand fails for every caller.
+// agent must run, and it connects with the permissions of the task role, or of
+// the instance role if a task on EC2 has none. Without both, ExecuteCommand fails
+// for every caller.
 
 // unconfirmedExec marks a task whose agent or permissions are not fully known.
 const unconfirmedExec = 0.5
@@ -23,6 +26,64 @@ var execAgentActions = []string{
 	"ssmmessages:CreateDataChannel",
 	"ssmmessages:OpenControlChannel",
 	"ssmmessages:OpenDataChannel",
+}
+
+// addExecInstanceRoles links tasks on EC2 to the role of their instance. Their
+// containers can get it from the metadata service of the instance, even if the
+// task has a role of its own.
+func addExecInstanceRoles(facts []StructuralFact, resources store.Map[output.AWSResource]) []StructuralFact {
+	roles := make(map[string][]StructuralFact) // by instance ARN
+	for _, fact := range facts {
+		if fact.Type == FactInstanceProfile {
+			roles[fact.From] = append(roles[fact.From], fact)
+		}
+	}
+	instances := make(map[string]output.AWSResource) // by instance ID
+	resources.Range(func(_ string, r output.AWSResource) bool {
+		if id, _ := extractProperty(r, "InstanceId"); r.ResourceType == "AWS::EC2::Instance" && id != "" {
+			instances[id] = r
+		}
+		return true
+	})
+	resources.Range(func(_ string, task output.AWSResource) bool {
+		if task.ResourceType != "AWS::ECS::Task" {
+			return true
+		}
+		id, _ := extractProperty(task, "InstanceId")
+		instance, ok := instances[id]
+		if !ok {
+			return true // on Fargate, outside AWS, or not collected
+		}
+		taskRole, _ := extractProperty(task, "TaskRoleArn")
+		for _, role := range roles[instance.ARN] {
+			confidence := min(role.Confidence, metadataReachable(task, instance))
+			if confidence > 0 && role.To != taskRole {
+				facts = append(facts, StructuralFact{Type: FactECSExecTaskRole, From: task.ARN, To: role.To, Confidence: confidence})
+			}
+		}
+		return true
+	})
+	return facts
+}
+
+// metadataReachable is how sure it is that the containers of a task reach the
+// metadata service of their instance. In host mode they use the network of the
+// instance. In other modes, settings on the instance that AWS does not show can
+// block them (ECS_AWSVPC_BLOCK_IMDS, iptables).
+func metadataReachable(task, instance output.AWSResource) float64 {
+	mode, _ := extractProperty(task, "NetworkMode")
+	launchType, _ := extractProperty(task, "LaunchType")
+	endpoint, _ := extractProperty(instance, "MetadataHttpEndpoint")
+	tokens, _ := extractProperty(instance, "MetadataHttpTokens")
+	switch {
+	case endpoint == "disabled", mode == "none":
+		return 0
+	case mode == "bridge" && tokens == "required" && fmt.Sprint(instance.Properties["MetadataHopLimit"]) == "1":
+		return 0 // the bridge is a hop, so the token does not get to the container
+	case mode == "host" && endpoint == "enabled" && launchType != "MANAGED_INSTANCES":
+		return 1
+	}
+	return unconfirmedExec
 }
 
 // limitExecFacts lowers the confidence of the ecs_exec_task_role facts to how
@@ -39,7 +100,7 @@ func limitExecFacts(facts []StructuralFact, in AssembleInput) []StructuralFact {
 	for _, fact := range facts {
 		if fact.Type == FactECSExecTaskRole {
 			task := tasks[fact.From]
-			fact.Confidence = min(fact.Confidence, execAgentRuns(task), execAgentAllowed(in, fact.To, task.Region))
+			fact.Confidence = min(fact.Confidence, execAgentRuns(task), execAgentRole(in, task, fact.To))
 			if fact.Confidence == 0 {
 				continue
 			}
@@ -57,6 +118,23 @@ func execAgentRuns(task output.AWSResource) float64 {
 		return 0
 	}
 	return unconfirmedExec
+}
+
+// execAgentRole is how sure it is that the agent has the permissions it needs. It
+// uses the task role, or the instance role if the task has none.
+func execAgentRole(in AssembleInput, task output.AWSResource, instanceRole string) float64 {
+	role, _ := extractProperty(task, "TaskRoleArn")
+	if role == "" {
+		if task.Properties["TaskRoleUnread"] == true {
+			return unconfirmedExec
+		}
+		return execAgentAllowed(in, instanceRole, task.Region)
+	}
+	confidence := execAgentAllowed(in, role, task.Region)
+	if detail, ok := in.GAAD.Roles.Get(role); ok {
+		confidence = min(confidence, serviceTrustConfidence(detail, "ecs-tasks.amazonaws.com"))
+	}
+	return confidence
 }
 
 // execAgentAllowed is how sure it is that the role may do all that the agent

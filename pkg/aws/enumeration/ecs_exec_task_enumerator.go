@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ecs"
@@ -54,11 +55,11 @@ func (l *ECSExecTaskEnumerator) listTasksInRegion(region, accountID string, out 
 		return fmt.Errorf("create ECS client for %s: %w", region, err)
 	}
 	tasks := &ecsTaskLister{
-		client:          ecs.NewFromConfig(*cfg),
-		region:          region,
-		accountID:       accountID,
-		definitionRoles: map[string]string{},
-		out:             out,
+		client:      ecs.NewFromConfig(*cfg),
+		region:      region,
+		accountID:   accountID,
+		definitions: map[string]taskDefinition{},
+		out:         out,
 	}
 	defer func() { l.skipReport.RecordBatch(tasks.skipped) }()
 
@@ -81,7 +82,7 @@ func (l *ECSExecTaskEnumerator) listTasksInRegion(region, accountID string, out 
 type ecsTaskLister struct {
 	client            *ecs.Client
 	region, accountID string
-	definitionRoles   map[string]string
+	definitions       map[string]taskDefinition
 	skipped           []SkippedOp
 	out               *pipeline.P[output.AWSResource]
 }
@@ -108,18 +109,26 @@ func (t *ecsTaskLister) describe(cluster string, arns []string) error {
 	if err != nil {
 		return t.skip(err, "DescribeTasks")
 	}
-	for _, task := range detail.Tasks {
-		if !task.EnableExecuteCommand {
-			continue
-		}
+	tasks := slices.DeleteFunc(detail.Tasks, func(task ecstypes.Task) bool { return !task.EnableExecuteCommand })
+	instances, err := t.instanceIDs(cluster, tasks)
+	if err != nil {
+		return err
+	}
+	for _, task := range tasks {
 		role := ""
 		if task.Overrides != nil {
 			role = aws.ToString(task.Overrides.TaskRoleArn)
 		}
-		if role == "" {
-			if role, err = t.definitionRole(aws.ToString(task.TaskDefinitionArn)); err != nil {
+		// The network mode only matters for tasks on an instance.
+		var definition taskDefinition
+		if role == "" || task.ContainerInstanceArn != nil {
+			if definition, err = t.definition(aws.ToString(task.TaskDefinitionArn)); err != nil {
 				return err
 			}
+		}
+		roleUnread := role == "" && definition.unread
+		if role == "" {
+			role = definition.role
 		}
 		arn := aws.ToString(task.TaskArn)
 		t.out.Send(output.AWSResource{
@@ -133,31 +142,72 @@ func (t *ecsTaskLister) describe(cluster string, arns []string) error {
 				"ClusterArn":        cluster,
 				"TaskDefinitionArn": aws.ToString(task.TaskDefinitionArn),
 				"TaskRoleArn":       role,
+				"TaskRoleUnread":    roleUnread,
 				"ExecAgentStatus":   execAgentStatus(task.Containers),
+				"LaunchType":        string(task.LaunchType),
+				"NetworkMode":       definition.networkMode,
+				"InstanceId":        instances[aws.ToString(task.ContainerInstanceArn)],
 			},
 		})
 	}
 	return nil
 }
 
-// definitionRole returns the task role of a task definition. Running tasks can
-// use a deregistered one, which the task definition enumerator leaves out, so
-// the role is looked up here. It is empty if AWS denies the lookup.
-func (t *ecsTaskLister) definitionRole(definition string) (string, error) {
-	if role, ok := t.definitionRoles[definition]; ok {
-		return role, nil
+// instanceIDs maps the container instances of the tasks to their EC2 instances.
+// It is empty if AWS denies the lookup. There are at most as many container
+// instances as tasks in a batch, and AWS accepts 100 of either per call.
+func (t *ecsTaskLister) instanceIDs(cluster string, tasks []ecstypes.Task) (map[string]string, error) {
+	var arns []string
+	for _, task := range tasks {
+		if arn := aws.ToString(task.ContainerInstanceArn); arn != "" && !slices.Contains(arns, arn) {
+			arns = append(arns, arn)
+		}
 	}
-	role := ""
-	detail, err := t.client.DescribeTaskDefinition(context.Background(), &ecs.DescribeTaskDefinitionInput{TaskDefinition: aws.String(definition)})
+	if len(arns) == 0 {
+		return nil, nil
+	}
+	detail, err := t.client.DescribeContainerInstances(context.Background(), &ecs.DescribeContainerInstancesInput{Cluster: aws.String(cluster), ContainerInstances: arns})
+	if err != nil {
+		return nil, t.skip(err, "DescribeContainerInstances")
+	}
+	ids := make(map[string]string, len(arns))
+	for _, instance := range detail.ContainerInstances {
+		ids[aws.ToString(instance.ContainerInstanceArn)] = aws.ToString(instance.Ec2InstanceId)
+	}
+	return ids, nil
+}
+
+// taskDefinition is what a task takes from its task definition.
+type taskDefinition struct {
+	role, networkMode string
+	unread            bool // AWS denied the lookup
+}
+
+// definition looks up a task definition. Running tasks can use a deregistered
+// one, which the task definition enumerator leaves out.
+func (t *ecsTaskLister) definition(arn string) (taskDefinition, error) {
+	if known, ok := t.definitions[arn]; ok {
+		return known, nil
+	}
+	var result taskDefinition
+	detail, err := t.client.DescribeTaskDefinition(context.Background(), &ecs.DescribeTaskDefinitionInput{TaskDefinition: aws.String(arn)})
 	if err != nil {
 		if err := t.skip(err, "DescribeTaskDefinition"); err != nil {
-			return "", err
+			return taskDefinition{}, err
 		}
-	} else if detail.TaskDefinition != nil {
-		role = aws.ToString(detail.TaskDefinition.TaskRoleArn)
+		result.unread = true
+	} else if definition := detail.TaskDefinition; definition != nil {
+		result.role = aws.ToString(definition.TaskRoleArn)
+		result.networkMode = string(definition.NetworkMode)
+		if result.networkMode == "" { // the default depends on the operating system
+			result.networkMode = "bridge"
+			if platform := definition.RuntimePlatform; platform != nil && strings.HasPrefix(string(platform.OperatingSystemFamily), "WINDOWS") {
+				result.networkMode = "default"
+			}
+		}
 	}
-	t.definitionRoles[definition] = role
-	return role, nil
+	t.definitions[arn] = result
+	return result, nil
 }
 
 // skip records an error that enumeration tolerates and returns any other.

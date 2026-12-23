@@ -110,3 +110,78 @@ func TestExecAgentStatus(t *testing.T) {
 		})
 	}
 }
+
+// Tasks on EC2 are linked to their instance, whose role they can also get.
+func TestECSExecTaskEnumerator_ContainerInstances(t *testing.T) {
+	const (
+		cluster = "arn:aws:ecs:us-east-1:123456789012:cluster/web"
+		taskARN = "arn:aws:ecs:us-east-1:123456789012:task/web/"
+		hostARN = "arn:aws:ecs:us-east-1:123456789012:container-instance/web/"
+		denied  = `{"__type": "AccessDeniedException", "message": "denied"}`
+	)
+	run := func(t *testing.T, instances fakeAWSResponse) (*fakeAWS, map[string]map[string]any, *SkipReport) {
+		fake := newFakeAWS(t)
+		fake.reply("ListClusters", `{"clusterArns": ["`+cluster+`"]}`)
+		fake.reply("ListTasks", `{"taskArns": ["`+taskARN+`host"]}`)
+		task := func(id, definition, more string) string {
+			return `{"taskArn": "` + taskARN + id + `", "taskDefinitionArn": "` + definition + `", ` + more + `}`
+		}
+		fake.reply("DescribeTasks", `{"tasks": [`+strings.Join([]string{
+			task("host", "host:1", `"enableExecuteCommand": true, "launchType": "EC2", "containerInstanceArn": "`+hostARN+`a"`),
+			task("same", "unset:1", `"enableExecuteCommand": true, "launchType": "EC2", "containerInstanceArn": "`+hostARN+`a", "overrides": {"taskRoleArn": "arn:role/Override"}`),
+			task("windows", "windows:1", `"enableExecuteCommand": true, "launchType": "EC2", "containerInstanceArn": "`+hostARN+`b"`),
+			task("denied", "denied:1", `"enableExecuteCommand": true, "launchType": "EC2", "containerInstanceArn": "`+hostARN+`b"`),
+			task("fargate", "host:1", `"enableExecuteCommand": true, "launchType": "FARGATE"`),
+			task("off", "host:1", `"launchType": "EC2", "containerInstanceArn": "`+hostARN+`off"`),
+		}, ",")+`]}`)
+		fake.on("DescribeTaskDefinition", func(body string) fakeAWSResponse {
+			switch {
+			case strings.Contains(body, "host:1"):
+				return fakeAWSResponse{http.StatusOK, `{"taskDefinition": {"networkMode": "host"}}`}
+			case strings.Contains(body, "windows:1"):
+				return fakeAWSResponse{http.StatusOK, `{"taskDefinition": {"runtimePlatform": {"operatingSystemFamily": "WINDOWS_SERVER_2022_CORE"}}}`}
+			case strings.Contains(body, "denied:1"):
+				return fakeAWSResponse{http.StatusBadRequest, denied}
+			}
+			return fakeAWSResponse{http.StatusOK, `{"taskDefinition": {}}`}
+		})
+		fake.on("DescribeContainerInstances", func(string) fakeAWSResponse { return instances })
+		skipReport := NewSkipReport()
+		provider := newFakeProvider(fake, "us-east-1")
+		resources, err := collectFakeResources(t, func(out *pipeline.P[output.AWSResource]) error {
+			return NewECSExecTaskEnumerator(provider.AWSCommonRecon, provider, skipReport).EnumerateAll(out)
+		})
+		require.NoError(t, err)
+		tasks := map[string]map[string]any{}
+		for _, r := range resources {
+			tasks[strings.TrimPrefix(r.ARN, taskARN)] = r.Properties
+		}
+		return fake, tasks, skipReport
+	}
+
+	fake, tasks, skipReport := run(t, fakeAWSResponse{http.StatusOK, `{"containerInstances": [
+		{"containerInstanceArn": "` + hostARN + `a", "ec2InstanceId": "i-a"},
+		{"containerInstanceArn": "` + hostARN + `b", "ec2InstanceId": "i-b"}]}`})
+	require.Len(t, tasks, 5)
+	for id, want := range map[string][]any{ // instance, network mode, launch type, role not read
+		"host":    {"i-a", "host", "EC2", false},
+		"same":    {"i-a", "bridge", "EC2", false},
+		"windows": {"i-b", "default", "EC2", false},
+		"denied":  {"i-b", "", "EC2", true},
+		"fargate": {"", "host", "FARGATE", false},
+	} {
+		p := tasks[id]
+		assert.Equal(t, want, []any{p["InstanceId"], p["NetworkMode"], p["LaunchType"], p["TaskRoleUnread"]}, id)
+	}
+	assert.Equal(t, "arn:role/Override", tasks["same"]["TaskRoleArn"])
+	calls := fake.requests("DescribeContainerInstances")
+	require.Len(t, calls, 1, "one call for all instances")
+	assert.Equal(t, 1, strings.Count(calls[0], hostARN+"a"), "each instance once")
+	assert.NotContains(t, calls[0], hostARN+"off")
+	assert.Equal(t, 1, skipReport.Len(), "only the denied task definition")
+
+	_, tasks, skipReport = run(t, fakeAWSResponse{http.StatusBadRequest, denied})
+	assert.Len(t, tasks, 5, "tasks are kept if their instances cannot be read")
+	assert.Equal(t, "", tasks["host"]["InstanceId"])
+	assert.Equal(t, 2, skipReport.Len(), "the denied call is reported")
+}

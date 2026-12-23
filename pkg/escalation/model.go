@@ -223,7 +223,8 @@ const (
 	FactServiceTrust           StructuralFactType = "service_trust"
 	FactCodeBuildServiceRole   StructuralFactType = "codebuild_service_role"
 	FactECSTaskRole            StructuralFactType = "ecs_task_role"
-	// Running task that accepts ecs:ExecuteCommand to its task role.
+	// Running task that accepts ecs:ExecuteCommand to each role whose credentials
+	// a command can get: its task role and, on EC2, the role of the instance.
 	FactECSExecTaskRole StructuralFactType = "ecs_exec_task_role"
 	FactAthenaWorkgroupRole    StructuralFactType = "athena_workgroup_role"
 	FactSageMakerSpaceRole     StructuralFactType = "sagemaker_space_role"
