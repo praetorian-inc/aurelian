@@ -16,6 +16,7 @@ import (
 
 	"github.com/praetorian-inc/aurelian/pkg/graph/transformers/aws"
 	"github.com/praetorian-inc/aurelian/pkg/model"
+	_ "github.com/praetorian-inc/aurelian/pkg/modules/aws/enrichers"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
@@ -27,6 +28,8 @@ const (
 	fakeTaskDefinitionARN = "arn:aws:ecs:us-east-1:123456789012:task-definition/web:1"
 	fakeInstanceID        = "i-0123456789abcdef0"
 	fakeDistributionID    = "EDFDVBD6EXAMPLE"
+	fakeServiceARN        = "arn:aws:apprunner:us-east-1:123456789012:service/web/8fe1e10304f84fd2b0df550fe98a71fa"
+	fakeGraphQLARN        = "arn:aws:appsync:us-east-1:123456789012:apis/exampleapi"
 	// The example key pair of the AWS documentation, in the form that the scanner knows.
 	fakeSecret   = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 	fakeUserData = "export AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\nexport AWS_SECRET_ACCESS_KEY=" + fakeSecret
@@ -47,6 +50,8 @@ func TestSecretValuesReachOnlyFindSecrets(t *testing.T) {
 		"AWS::ECS::TaskDefinition":      taskNames,
 		"AWS::EC2::Instance":            {fakeInstanceID, "UserData"},
 		"AWS::CloudFront::Distribution": {fakeDistributionID, "X-Origin-Auth"},
+		"AWS::AppRunner::Service":       {fakeServiceARN, "DB_PASSWORD"},
+		"AWS::AppSync::GraphQLApi":      {"exampleapi", "API_TOKEN"},
 	} {
 		t.Run("list-all "+resourceType, func(t *testing.T) {
 			m := &AWSListAllResourcesModule{}
@@ -139,6 +144,18 @@ func startFakeAWS(t *testing.T) {
 			map[string]any{"OriginCustomHeaders": []any{map[string]any{"HeaderName": "X-Origin-Auth", "HeaderValue": fakeSecret}}},
 		}}},
 	}
+	runtime := map[string]any{
+		"StartCommand": fakeSecret, "RuntimeEnvironmentVariables": []any{map[string]any{"Name": "DB_PASSWORD", "Value": fakeSecret}},
+	}
+	// These are listed without their properties. An enricher then reads all of them.
+	enriched := map[string]map[string]any{
+		fakeServiceARN: {"ServiceArn": fakeServiceARN, "SourceConfiguration": map[string]any{
+			"ImageRepository": map[string]any{"ImageConfiguration": runtime},
+			"CodeRepository":  map[string]any{"CodeConfiguration": map[string]any{"CodeConfigurationValues": runtime}},
+		}},
+		fakeGraphQLARN: {"ApiId": "exampleapi", "EnvironmentVariables": map[string]any{"API_TOKEN": fakeSecret}},
+	}
+	listed := map[string]string{"AWS::AppRunner::Service": fakeServiceARN, "AWS::AppSync::GraphQLApi": fakeGraphQLARN}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		_, target, _ := strings.Cut(r.Header.Get("X-Amz-Target"), ".")
@@ -174,8 +191,22 @@ func startFakeAWS(t *testing.T) {
 				}
 				descriptions = append(descriptions, map[string]any{"Identifier": id, "Properties": string(properties)})
 			}
+			if id, ok := listed[input.TypeName]; ok {
+				descriptions = append(descriptions, map[string]any{"Identifier": id, "Properties": "{}"})
+			}
 			w.Header().Set("Content-Type", "application/x-amz-json-1.0")
 			_ = json.NewEncoder(w).Encode(map[string]any{"TypeName": input.TypeName, "ResourceDescriptions": descriptions})
+		case target == "GetResource":
+			var input struct{ TypeName, Identifier string }
+			_ = json.Unmarshal(body, &input)
+			for arn, resource := range enriched {
+				if strings.HasSuffix(arn, input.Identifier) {
+					properties, _ := json.Marshal(resource)
+					w.Header().Set("Content-Type", "application/x-amz-json-1.0")
+					_ = json.NewEncoder(w).Encode(map[string]any{"TypeName": input.TypeName,
+						"ResourceDescription": map[string]any{"Identifier": arn, "Properties": string(properties)}})
+				}
+			}
 		case form.Get("Action") == "DescribeInstanceAttribute":
 			_, _ = fmt.Fprintf(w, `<DescribeInstanceAttributeResponse><userData><value>%s</value></userData></DescribeInstanceAttributeResponse>`, userData)
 		case form.Get("Action") != "":

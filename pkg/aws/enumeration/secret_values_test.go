@@ -38,10 +38,40 @@ func TestWithoutSecretValues(t *testing.T) {
 			  "Volumes": [{"Name": "share", "DockerVolumeConfiguration":
 				{"Driver": "local", "DriverOpts": {"o": "[removed]"}, "Labels": {"owner": "[removed]"}}}]}`,
 		},
+		"App Runner service from an image": {
+			"AWS::AppRunner::Service",
+			`{"ServiceName": "web", "SourceConfiguration": {"ImageRepository": {"ImageIdentifier": "nginx", "ImageConfiguration": {
+				"Port": "80", "StartCommand": "serve --token=secret",
+				"RuntimeEnvironmentVariables": [{"Name": "DB_PASSWORD", "Value": "secret"}],
+				"RuntimeEnvironmentSecrets": [{"Name": "KEY", "Value": "arn:aws:ssm:us-east-1:123456789012:parameter/key"}]}}}}`,
+			`{"ServiceName": "web", "SourceConfiguration": {"ImageRepository": {"ImageIdentifier": "nginx", "ImageConfiguration": {
+				"Port": "80", "StartCommand": "[removed]",
+				"RuntimeEnvironmentVariables": [{"Name": "DB_PASSWORD"}],
+				"RuntimeEnvironmentSecrets": [{"Name": "KEY", "Value": "arn:aws:ssm:us-east-1:123456789012:parameter/key"}]}}}}`,
+		},
+		"App Runner service from code": {
+			"AWS::AppRunner::Service",
+			`{"SourceConfiguration": {"CodeRepository": {"CodeConfiguration": {"CodeConfigurationValues": {"Runtime": "GO_1",
+				"BuildCommand": "secret", "StartCommand": "secret", "RuntimeEnvironmentVariables": [{"Name": "DB_PASSWORD", "Value": "secret"}]}}}}}`,
+			`{"SourceConfiguration": {"CodeRepository": {"CodeConfiguration": {"CodeConfigurationValues": {"Runtime": "GO_1",
+				"BuildCommand": "[removed]", "StartCommand": "[removed]", "RuntimeEnvironmentVariables": [{"Name": "DB_PASSWORD"}]}}}}}`,
+		},
+		"AppSync API": {
+			"AWS::AppSync::GraphQLApi",
+			`{"Name": "api", "EnvironmentVariables": {"TOKEN": "secret"}}`,
+			`{"Name": "api", "EnvironmentVariables": {"TOKEN": "[removed]"}}`,
+		},
+		"properties that are not JSON": {
+			"AWS::S3::Bucket",
+			`{"raw_properties": "password=secret"}`,
+			`{"raw_properties": "[removed]"}`,
+		},
 		"EC2 instance": {
 			"AWS::EC2::Instance",
-			`{"InstanceId": "i-1", "UserData": "c2VjcmV0"}`,
-			`{"InstanceId": "i-1", "UserData": "[removed]"}`,
+			`{"InstanceId": "i-1", "UserData": "c2VjcmV0", "SsmAssociations": [{"DocumentName": "run",
+				"AssociationParameters": [{"Key": "commands", "Value": ["echo secret"]}]}]}`,
+			`{"InstanceId": "i-1", "UserData": "[removed]", "SsmAssociations": [{"DocumentName": "run",
+				"AssociationParameters": [{"Key": "commands"}]}]}`,
 		},
 		"EC2 instance without user data": {"AWS::EC2::Instance", `{"InstanceId": "i-1"}`, `{"InstanceId": "i-1"}`},
 		"CloudFront distribution": {

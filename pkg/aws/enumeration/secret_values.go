@@ -12,10 +12,21 @@ const removedValue = "[removed]"
 // secretFields lists, per resource type, the properties whose values often hold
 // secrets. A path goes through objects and through every element of a list.
 var secretFields = map[string][]string{
+	"AWS::AppRunner::Service": {
+		"SourceConfiguration.CodeRepository.CodeConfiguration.CodeConfigurationValues.BuildCommand",
+		"SourceConfiguration.CodeRepository.CodeConfiguration.CodeConfigurationValues.RuntimeEnvironmentVariables",
+		"SourceConfiguration.CodeRepository.CodeConfiguration.CodeConfigurationValues.StartCommand",
+		"SourceConfiguration.ImageRepository.ImageConfiguration.RuntimeEnvironmentVariables",
+		"SourceConfiguration.ImageRepository.ImageConfiguration.StartCommand",
+	},
+	"AWS::AppSync::GraphQLApi": {
+		"EnvironmentVariables",
+	},
 	"AWS::CloudFront::Distribution": {
 		"DistributionConfig.Origins.OriginCustomHeaders",
 	},
 	"AWS::EC2::Instance": {
+		"SsmAssociations.AssociationParameters",
 		"UserData",
 	},
 	"AWS::ECS::TaskDefinition": {
@@ -31,11 +42,14 @@ var secretFields = map[string][]string{
 	},
 }
 
+// unparsedProperties holds the properties as one text if they are not valid JSON.
+const unparsedProperties = "raw_properties"
+
 // WithoutSecretValues returns the resource without the values of its secretFields.
 // The names of variables, headers, labels and options stay. The input is not
 // modified, because find-secrets needs the values.
 func WithoutSecretValues(r output.AWSResource) output.AWSResource {
-	for _, field := range secretFields[r.ResourceType] {
+	for _, field := range append([]string{unparsedProperties}, secretFields[r.ResourceType]...) {
 		r.Properties, _ = removeValues(r.Properties, strings.Split(field, ".")).(map[string]any)
 	}
 	return r
@@ -82,7 +96,7 @@ func namesOf(value any) any {
 		names := []any{}
 		for _, element := range v {
 			pair, _ := element.(map[string]any)
-			for _, key := range []string{"Name", "HeaderName"} {
+			for _, key := range []string{"Name", "HeaderName", "Key"} {
 				if name, ok := pair[key].(string); ok {
 					names = append(names, map[string]any{key: name})
 				}
