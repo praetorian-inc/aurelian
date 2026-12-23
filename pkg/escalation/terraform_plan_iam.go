@@ -38,19 +38,19 @@ func applyTerraformIAMState(snapshot *CollectionSnapshot, resource terraformReso
 	case "aws_iam_user_policy_attachment":
 		if policy, ok := terraformManagedPolicy(snapshot, resource, config, "policy_arn", arns); ok {
 			editUser(snapshot, resource, "user", func(u *types.UserDetail) {
-				u.AttachedManagedPolicies = append(u.AttachedManagedPolicies, policy)
+				u.AttachedManagedPolicies = appendNew(u.AttachedManagedPolicies, policy)
 			})
 		}
 	case "aws_iam_role_policy_attachment":
 		if policy, ok := terraformManagedPolicy(snapshot, resource, config, "policy_arn", arns); ok {
 			editRole(snapshot, resource, "role", func(r *types.RoleDetail) {
-				r.AttachedManagedPolicies = append(r.AttachedManagedPolicies, policy)
+				r.AttachedManagedPolicies = appendNew(r.AttachedManagedPolicies, policy)
 			})
 		}
 	case "aws_iam_group_policy_attachment":
 		if policy, ok := terraformManagedPolicy(snapshot, resource, config, "policy_arn", arns); ok {
 			editGroup(snapshot, resource, "group", func(g *types.GroupDetail) {
-				g.AttachedManagedPolicies = append(g.AttachedManagedPolicies, policy)
+				g.AttachedManagedPolicies = appendNew(g.AttachedManagedPolicies, policy)
 			})
 		}
 	case "aws_iam_user_group_membership":
@@ -106,7 +106,7 @@ func addTerraformGroupMember(snapshot *CollectionSnapshot, resource terraformRes
 		}
 	}
 	for _, user := range users {
-		if !editNamed(snapshot.GAAD.Users, user, userName, func(u *types.UserDetail) { u.GroupList = append(u.GroupList, groups...) }) {
+		if !editNamed(snapshot.GAAD.Users, user, userName, func(u *types.UserDetail) { u.GroupList = appendNew(u.GroupList, groups...) }) {
 			appendTerraformUnknown(snapshot, resource.Address, "user", "the plan has no such user")
 		}
 	}
@@ -168,6 +168,17 @@ func addTerraformPolicyVersion(gaad *types.AuthorizationAccountDetails, entry ma
 	policy.PolicyVersionList = append(policy.PolicyVersionList, types.PolicyVersion{VersionId: id, Document: document})
 	gaad.Policies.Set(arn, policy)
 	return nil
+}
+
+// appendNew adds only what the list does not have yet. Two Terraform resources may
+// state the same membership or attachment, which exists only once in AWS.
+func appendNew[T comparable](list []T, items ...T) []T {
+	for _, item := range items {
+		if !slices.Contains(list, item) {
+			list = append(list, item)
+		}
+	}
+	return list
 }
 
 func userName(u types.UserDetail) string   { return u.UserName }

@@ -96,6 +96,37 @@ func TestTerraformPlanAttachesManagedPolicies(t *testing.T) {
 	require.Equal(t, want, group.AttachedManagedPolicies)
 }
 
+// Two Terraform resources may state what exists only once in AWS.
+func TestTerraformPlanStatesMembershipsAndAttachmentsOnce(t *testing.T) {
+	policy := planAccount + "policy/shared"
+	resources := []planResource{
+		planUser("attacker"), planPolicy("shared", planReadDoc),
+		{address: "aws_iam_role.worker", values: map[string]any{"name": "worker", "assume_role_policy": planEmptyDoc}},
+		{address: "aws_iam_group.team", values: map[string]any{"name": "team"}},
+		{address: "aws_iam_group.other", values: map[string]any{"name": "other"}},
+		{address: "aws_iam_user_group_membership.m", values: map[string]any{"user": "attacker", "groups": []string{"team", "other"}}},
+		{address: "aws_iam_group_membership.m", values: map[string]any{"group": "team", "users": []string{"attacker"}}},
+	}
+	for _, name := range []string{"a", "b"} {
+		resources = append(resources,
+			planResource{address: "aws_iam_user_policy_attachment." + name, values: map[string]any{"user": "attacker", "policy_arn": policy}},
+			planResource{address: "aws_iam_role_policy_attachment." + name, values: map[string]any{"role": "worker", "policy_arn": policy}},
+			planResource{address: "aws_iam_group_policy_attachment." + name, values: map[string]any{"group": "team", "policy_arn": policy}},
+		)
+	}
+	snapshot := snapshotFromPlan(t, nil, resources...)
+	require.Empty(t, snapshot.Unknowns)
+
+	want := []types.ManagedPolicy{{PolicyName: "shared", PolicyArn: policy}}
+	user, _ := snapshot.GAAD.Users.Get(planAttacker)
+	require.Equal(t, want, user.AttachedManagedPolicies)
+	require.Equal(t, []string{"team", "other"}, user.GroupList)
+	role, _ := snapshot.GAAD.Roles.Get(planAccount + "role/worker")
+	require.Equal(t, want, role.AttachedManagedPolicies)
+	group, _ := snapshot.GAAD.Groups.Get(planAccount + "group/team")
+	require.Equal(t, want, group.AttachedManagedPolicies)
+}
+
 func TestTerraformPlanRecordsUnresolvedIAMState(t *testing.T) {
 	tests := []struct {
 		name, field string
