@@ -19,8 +19,9 @@ type TerraformPlanOptions struct {
 }
 
 type terraformPlan struct {
-	FormatVersion string   `json:"format_version"`
-	PriorState    struct { // includes the data sources that Terraform has read
+	FormatVersion string                       `json:"format_version"`
+	Variables     map[string]terraformVariable `json:"variables"`
+	PriorState    struct {                     // includes the data sources that Terraform has read
 		Values struct {
 			RootModule terraformModule `json:"root_module"`
 		} `json:"values"`
@@ -46,6 +47,10 @@ type terraformResourceChange struct {
 	} `json:"change"`
 }
 
+type terraformVariable struct {
+	Value any `json:"value"`
+}
+
 type terraformModule struct {
 	Resources    []terraformResource `json:"resources"`
 	ChildModules []terraformModule   `json:"child_modules"`
@@ -54,6 +59,7 @@ type terraformModule struct {
 type terraformResource struct {
 	Address string         `json:"address"`
 	Type    string         `json:"type"`
+	Index   any            `json:"index"` // number or string, with count or for_each
 	Values  map[string]any `json:"values"`
 }
 
@@ -75,11 +81,15 @@ type terraformConfigResource struct {
 	UnknownVariables map[string]bool `json:"-"`
 	UnknownRegion    bool            `json:"-"`
 	ProviderKey      string          `json:"provider_config_key"`
+	// RootVariables are the inputs of the plan, for resources of the root module.
+	RootVariables map[string]terraformVariable `json:"-"`
+	Instances     *terraformInstances          `json:"-"`
 }
 
 type terraformExpression struct {
-	References []string                         `json:"references"`
-	Blocks     []map[string]terraformExpression `json:"-"`
+	References    []string                         `json:"references"`
+	ConstantValue any                              `json:"constant_value"`
+	Blocks        []map[string]terraformExpression `json:"-"`
 }
 
 // UnmarshalJSON keeps nested blocks, which Terraform encodes as arrays of
@@ -136,7 +146,8 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	}
 
 	planned := flattenTerraformResources(plan.PlannedValues.RootModule)
-	configured := configurationOfPlannedResources(plan.Configuration.RootModule, planned, plan.providerRegions(planned))
+	instances := newTerraformInstances()
+	configured := configurationOfPlannedResources(plan.Configuration.RootModule, planned, plan.providerRegions(planned), plan.Variables, instances)
 	gaad := types.NewAuthorizationAccountDetails(opts.AccountID, nil, nil, nil, nil)
 	snapshot := &CollectionSnapshot{
 		Version:  CollectionSnapshotVersion,
@@ -299,6 +310,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 
 	coverage := snapshot.CollectionCoverage[opts.AccountID]
 	coverage.SSMManagedInstances = coverage.EC2InstanceProfiles && managedNodesKnown(gaad, snapshot.Resources)
+	instances.warnAboutMatches()
 
 	return snapshot, nil
 }
@@ -444,6 +456,9 @@ func resolveTerraformReference(resource terraformResource, config terraformConfi
 // in attribute. values holds the attribute's value for each resource address.
 func resolveTerraformAttribute(resource terraformResource, config terraformConfigResource, field, attribute string, values map[string]string) (string, bool) {
 	if value := stringValue(resource.Values, field); value != "" {
+		return value, true
+	}
+	if value, ok := resolveTerraformInstance(resource, config, field, attribute, values); ok {
 		return value, true
 	}
 	resolved, source := "", ""

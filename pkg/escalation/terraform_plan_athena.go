@@ -43,10 +43,7 @@ func appendTerraformAthenaWorkgroup(snapshot *CollectionSnapshot, resource terra
 	role := stringValue(block, "execution_role")
 	if _, planned := block["execution_role"]; block != nil && !planned {
 		var ok bool
-		role, ok = resolveTerraformReference(
-			terraformResource{Address: resource.Address, Values: block},
-			terraformConfigResource{Address: resource.Address, Expressions: expressions, ModulePath: config.ModulePath},
-			"execution_role", arns)
+		role, ok = resolveTerraformReference(resource.withValues(block), config.withExpressions(expressions), "execution_role", arns)
 		if !ok {
 			unknown("configuration.execution_role")
 			return
