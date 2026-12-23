@@ -1,7 +1,6 @@
 package escalation
 
 import (
-	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -62,11 +61,10 @@ func appendTerraformDeploymentGroup(snapshot *CollectionSnapshot, resource terra
 		if !ok {
 			return
 		}
-		regionOf := func(r terraformResource) string { return cmp.Or(stringValue(r.Values, "region"), opts.Region) }
 		for _, instance := range planned {
 			tags, _ := instance.Values["tags"].(map[string]any)
 			id := stringValue(tags, terraformInstanceIDTag)
-			if instance.Type != "aws_instance" || id == "" || regionOf(instance) != regionOf(resource) {
+			if instance.Type != "aws_instance" || id == "" || otherRegion(instance, resource) {
 				continue
 			}
 			// These include the default tags of the provider. The plan leaves them
@@ -170,4 +168,11 @@ func tagsAnotherResource(references []string) bool {
 	return len(references) > 0 && !slices.ContainsFunc(references, func(reference string) bool {
 		return !strings.HasPrefix(reference, "aws_") || strings.HasPrefix(reference, "aws_instance.")
 	})
+}
+
+// otherRegion reports whether two planned resources are surely in different
+// regions. Only newer provider versions write the region.
+func otherRegion(a, b terraformResource) bool {
+	regionA, regionB := stringValue(a.Values, "region"), stringValue(b.Values, "region")
+	return regionA != "" && regionB != "" && regionA != regionB
 }

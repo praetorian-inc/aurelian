@@ -54,7 +54,7 @@ func TestTerraformPlanCodeDeployGroup(t *testing.T) {
 			var want []StructuralFact
 			if tc.selected {
 				want = []StructuralFact{{
-					Type: FactCodeDeployTarget, Confidence: 1,
+					Type: FactCodeDeployTarget, Confidence: 0.5, // a plan does not show the agent
 					From: "arn:aws:codedeploy:us-east-1:111111111111:deploymentgroup:shop/prod",
 					To:   "arn:aws:ec2:us-east-1:111111111111:instance/" + instanceID,
 				}}
@@ -93,6 +93,8 @@ func TestTerraformPlanCodeDeployRegionAndExtraTags(t *testing.T) {
 	}{
 		"same region":                      {group: `,"region":"us-east-1"`, instance: `"tags_all":{"Role":"web"},"region":"us-east-1"`, selected: true},
 		"other region":                     {group: `,"region":"us-east-1"`, instance: `"tags_all":{"Role":"web"},"region":"eu-west-1"`},
+		"region of the group unknown":      {instance: `"tags_all":{"Role":"web"},"region":"eu-west-1"`, selected: true},
+		"region of the instance unknown":   {group: `,"region":"eu-west-1"`, instance: `"tags_all":{"Role":"web"}`, selected: true},
 		"region of the options":            {instance: `"tags_all":{"Role":"web"},"region":"us-east-1"`, selected: true},
 		"tag of the instance":              {instance: `"tags_all":{}`, tag: `"key":"Role","value":"web"`, tagConfig: ofInstance, selected: true},
 		"other value for the instance":     {instance: `"tags_all":{}`, tag: `"key":"Role","value":"db"`, tagConfig: ofInstance},
