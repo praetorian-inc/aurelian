@@ -121,3 +121,92 @@ func TestTerraformPlanAutoScalingInstances(t *testing.T) {
 		})
 	}
 }
+
+// Launch templates in different regions can have the same name.
+func TestTerraformPlanAutoScalingTemplateRegion(t *testing.T) {
+	const (
+		east = `"region":"us-east-1",`
+		west = `"region":"eu-west-1",`
+	)
+	for name, tc := range map[string]struct {
+		group, first, second string // regions
+		want                 string // role, empty if unknown
+	}{
+		"first template":            {east, east, west, "first"},
+		"second template":           {west, east, west, "second"},
+		"region of group unknown":   {"", east, west, ""},
+		"region of template absent": {east, "", west, "first"},
+		"both regions absent":       {east, "", "", ""},
+		"other regions":             {`"region":"us-west-2",`, east, west, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			template := func(address, region, profile string) string {
+				return `{"address":"aws_launch_template.` + address + `","type":"aws_launch_template","values":{` + region + `"name":"app","iam_instance_profile":[{"arn":null,"name":"` + profile + `"}],"tag_specifications":[]}},`
+			}
+			snapshot, err := CollectionSnapshotFromTerraformPlan([]byte(`{"format_version":"1.2",
+				"planned_values":{"root_module":{"resources":[`+template("a", tc.first, "first")+template("b", tc.second, "second")+`
+					{"address":"aws_autoscaling_group.g","type":"aws_autoscaling_group","values":{`+tc.group+`"name":"web","desired_capacity":1,"launch_template":[{"id":"unknown","name":"app"}],
+						"tag":[{"key":"aurelian:simulated-instance-id","propagate_at_launch":true,"value":"i-0123456789abcdef0"}]}}]}},
+				"configuration":{"root_module":{"resources":[]}}}`),
+				TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"})
+			require.NoError(t, err)
+			if tc.want == "" {
+				require.Len(t, snapshot.Unknowns, 1)
+				assert.Equal(t, "launch_template", snapshot.Unknowns[0].Field)
+				assert.Empty(t, snapshot.Resources)
+				return
+			}
+			require.Empty(t, snapshot.Unknowns)
+			require.Len(t, snapshot.Resources, 1)
+			assert.Equal(t, tc.want, snapshot.Resources[0].Properties["IamInstanceProfile"])
+		})
+	}
+}
+
+// AWS adds the name of the group to each instance as a tag, which a CodeDeploy
+// filter can name.
+func TestTerraformPlanCodeDeployGroupNameTag(t *testing.T) {
+	const (
+		idTag  = `{"key":"aurelian:simulated-instance-id","propagate_at_launch":true,"value":"i-0123456789abcdef0"},{"key":"Role","propagate_at_launch":true,"value":"web"}`
+		byName = `{"key":"aws:autoscaling:groupName","type":"KEY_AND_VALUE","value":"east"}`
+		byRole = `{"key":"Role","type":"KEY_AND_VALUE","value":"web"}`
+	)
+	for name, tc := range map[string]struct {
+		group, filters string
+		selected       bool
+		unknown        bool
+	}{
+		"same name":                      {group: `"name":"east",`, filters: byName, selected: true},
+		"other name":                     {group: `"name":"west",`, filters: byName},
+		"unknown name":                   {filters: byName, unknown: true},
+		"unknown name, by value":         {filters: `{"key":"","type":"VALUE_ONLY","value":"east"}`, unknown: true},
+		"unknown name, other tag":        {filters: byRole, selected: true},
+		"unknown name, one of two":       {filters: byName + "," + byRole, selected: true},
+		"unknown name, other tag absent": {filters: `{"key":"Stage","type":"KEY_ONLY","value":""}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			snapshot, err := CollectionSnapshotFromTerraformPlan([]byte(`{"format_version":"1.2",
+				"planned_values":{"root_module":{"resources":[
+					{"address":"aws_launch_template.t","type":"aws_launch_template","values":{"name":"lt","iam_instance_profile":[],"tag_specifications":[]}},
+					{"address":"aws_autoscaling_group.g","type":"aws_autoscaling_group","values":{`+tc.group+`"desired_capacity":1,"launch_template":[{"id":"unknown","name":"lt"}],"tag":[`+idTag+`]}},
+					{"address":"aws_codedeploy_deployment_group.d","type":"aws_codedeploy_deployment_group","values":{"app_name":"shop","deployment_group_name":"prod","ec2_tag_set":[],"autoscaling_groups":null,"ec2_tag_filter":[`+tc.filters+`]}}]}},
+				"configuration":{"root_module":{"resources":[]}}}`),
+				TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"})
+			require.NoError(t, err)
+			if tc.unknown {
+				require.Len(t, snapshot.Unknowns, 1)
+				assert.Equal(t, "aws_autoscaling_group.g", snapshot.Unknowns[0].Address)
+				assert.Equal(t, "name", snapshot.Unknowns[0].Field)
+				return
+			}
+			require.Empty(t, snapshot.Unknowns)
+			for _, resource := range snapshot.Resources {
+				if resource.ResourceType == "AWS::CodeDeploy::DeploymentGroup" {
+					assert.Equal(t, tc.selected, len(resource.Properties["TargetInstances"].([]string)) == 1)
+					return
+				}
+			}
+			assert.Fail(t, "no deployment group")
+		})
+	}
+}

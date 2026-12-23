@@ -3,6 +3,9 @@ package escalation
 import (
 	"maps"
 	"slices"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	codedeploytypes "github.com/aws/aws-sdk-go-v2/service/codedeploy/types"
 )
 
 // terraformAutoScalingGroupTag is the tag in which AWS writes the name of the
@@ -15,17 +18,17 @@ const terraformAutoScalingGroupTag = "aws:autoscaling:groupName"
 // the tags that the group passes on. The launch templates in the overrides of a
 // mixed instances policy, and older versions of a template, are not read.
 func instancesOfAutoScalingGroups(snapshot *CollectionSnapshot, planned []terraformResource, configured map[string]terraformConfigResource, arns map[string]string) []terraformResource {
-	launched := make(map[string]terraformResource) // launch templates and configurations by address, name and ID
-	addresses := make(map[string]string)           // for references to them
+	launched := make(map[string][]terraformResource) // launch templates and configurations by address, name and ID
+	addresses := make(map[string]string)             // for references to them
 	for _, resource := range planned {
 		if resource.Type != "aws_launch_template" && resource.Type != "aws_launch_configuration" {
 			continue
 		}
-		launched[resource.Address] = resource
+		launched[resource.Address] = []terraformResource{resource}
 		for _, field := range []string{"name", "id"} {
 			addresses[resource.Address], addresses[resource.Address+"."+field] = resource.Address, resource.Address
 			if value := stringValue(resource.Values, field); value != "" {
-				launched[resource.Type+"/"+value] = resource
+				launched[resource.Type+"/"+value] = append(launched[resource.Type+"/"+value], resource)
 			}
 		}
 	}
@@ -52,7 +55,7 @@ func instancesOfAutoScalingGroups(snapshot *CollectionSnapshot, planned []terraf
 		}
 		source, ok := launchSource(group, config, launched, addresses)
 		if !ok {
-			appendTerraformUnknown(snapshot, group.Address, "launch_template", "no launch template or configuration of the plan matches")
+			appendTerraformUnknown(snapshot, group.Address, "launch_template", "not exactly one launch template or configuration of the plan matches")
 			continue
 		}
 		profile, ok := launchedInstanceProfile(source, configured[source.Address], arns)
@@ -74,6 +77,9 @@ func instancesOfAutoScalingGroups(snapshot *CollectionSnapshot, planned []terraf
 			maps.Copy(all, tags)
 		}
 		maps.Copy(all, passedOn)
+		if name := stringValue(group.Values, "name"); name != "" {
+			all[terraformAutoScalingGroupTag] = name
+		}
 
 		values := map[string]any{
 			"iam_instance_profile": profile,
@@ -133,7 +139,7 @@ func autoScalingTags(group terraformResource) (passedOn map[string]any, id strin
 
 // launchSource returns the planned launch template or launch configuration from
 // which a group launches its instances.
-func launchSource(group terraformResource, config terraformConfigResource, launched map[string]terraformResource, addresses map[string]string) (terraformResource, bool) {
+func launchSource(group terraformResource, config terraformConfigResource, launched map[string][]terraformResource, addresses map[string]string) (terraformResource, bool) {
 	for _, candidate := range []struct {
 		kind         string
 		path, fields []string
@@ -157,11 +163,12 @@ func launchSource(group terraformResource, config terraformConfigResource, launc
 			if !ok {
 				continue
 			}
-			if source, ok := launched[value]; ok && source.Type == candidate.kind {
-				return source, true
-			}
-			if source, ok := launched[candidate.kind+"/"+value]; ok {
-				return source, true
+			// Two regions can use the same name.
+			sources := slices.DeleteFunc(slices.Concat(launched[value], launched[candidate.kind+"/"+value]), func(source terraformResource) bool {
+				return source.Type != candidate.kind || otherRegion(source, group)
+			})
+			if len(sources) == 1 {
+				return sources[0], true
 			}
 		}
 	}
@@ -196,4 +203,14 @@ func inAutoScalingGroup(instance terraformResource, groups []string) bool {
 	tags, _ := instance.Values["tags"].(map[string]any)
 	name := stringValue(tags, terraformAutoScalingGroupTag)
 	return name != "" && slices.Contains(groups, name)
+}
+
+// mayMatchGroupName reports whether the name of the Auto Scaling group that
+// launched an instance is unknown and one of the filters may select it.
+func mayMatchGroupName(instance terraformResource, filters []codedeploytypes.EC2TagFilter) bool {
+	tags, _ := instance.Values["tags"].(map[string]any)
+	name, launched := tags[terraformAutoScalingGroupTag]
+	return launched && name == "" && slices.ContainsFunc(filters, func(f codedeploytypes.EC2TagFilter) bool {
+		return aws.ToString(f.Key) == "" || aws.ToString(f.Key) == terraformAutoScalingGroupTag
+	})
 }

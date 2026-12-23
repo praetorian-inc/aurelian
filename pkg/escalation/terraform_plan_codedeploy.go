@@ -92,6 +92,9 @@ func appendTerraformDeploymentGroup(snapshot *CollectionSnapshot, resource terra
 			}
 			if enumeration.DeploysTo(group, instanceTags) {
 				targets = append(targets, arn)
+			} else if mayMatchGroupName(instance, slices.Concat(append(group.Ec2TagSet.Ec2TagSetList, group.Ec2TagFilters)...)) {
+				unknown(instance.Address, "name")
+				return
 			}
 		}
 	}
