@@ -444,7 +444,7 @@ func (m *AWSGraphModule) collectResourcesWithPolicies(eg *errgroup.Group, c Grap
 				if key == "" {
 					key = r.ResourceID
 				}
-				results.Set(key, r) // enriched copy arrives after its base, overwriting it
+				results.Set(key, enumeration.WithoutEnvironmentValues(r)) // enriched copy arrives after its base, overwriting it
 			}
 			if err := collected.Wait(); err != nil {
 				return fmt.Errorf("collecting resource policies: %w", err)
@@ -464,7 +464,7 @@ func (m *AWSGraphModule) collectResourcesWithPolicies(eg *errgroup.Group, c Grap
 			if key == "" {
 				key = r.ResourceID
 			}
-			results.Set(key, r)
+			results.Set(key, enumeration.WithoutEnvironmentValues(r))
 		}
 		if err := collected.Wait(); err != nil {
 			return fmt.Errorf("collecting resources with policies: %w", err)
@@ -506,7 +506,8 @@ func (m *AWSGraphModule) collectResources(eg *errgroup.Group, c GraphConfig, lab
 
 		results := store.NewMap[output.AWSResource]()
 		for r := range collected.Range() {
-			results.Set(r.ARN, r)
+			// The store can be a file on disk, so remove the secrets first.
+			results.Set(r.ARN, enumeration.WithoutEnvironmentValues(r))
 		}
 		if enumErr != nil {
 			return fmt.Errorf("enumerating %s: %w", label, enumErr)
