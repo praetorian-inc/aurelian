@@ -1256,12 +1256,13 @@ func TestCollectStructuralFacts_CodeDeployTargets(t *testing.T) {
 		resources.Set("group", output.AWSResource{
 			ResourceType: "AWS::CodeDeploy::DeploymentGroup",
 			ARN:          "group",
-			Properties:   map[string]any{"TargetInstances": instances},
+			Properties:   map[string]any{"TargetInstances": instances, "TargetInstancesNotRunning": []any{"i-3"}},
 		})
 		gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
 		assert.Equal(t, []StructuralFact{
 			{Type: "codedeploy_deployment_target", From: "group", To: "i-1", Confidence: 1.0},
 			{Type: "codedeploy_deployment_target", From: "group", To: "i-2", Confidence: 1.0},
+			{Type: "codedeploy_deployment_target", From: "group", To: "i-3", Confidence: 0.5}, // only if it is started
 		}, CollectStructuralFacts(gaad, resources))
 	}
 }

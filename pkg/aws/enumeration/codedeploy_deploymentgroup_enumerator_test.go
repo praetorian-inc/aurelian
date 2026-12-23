@@ -34,19 +34,24 @@ func TestCodeDeployDeploymentGroupEnumerator(t *testing.T) {
 		group("nothing-selected", ``),
 		`{"applicationName": "app", "deploymentGroupName": "lambda", "computePlatform": "Lambda"}`,
 	}, ",")+`]}`)
-	instance := func(id string, tags ...string) string {
-		xml := "<item><instanceId>" + id + "</instanceId><tagSet>"
+	instanceIn := func(state, id string, tags ...string) string {
+		xml := "<item><instanceId>" + id + "</instanceId><instanceState><name>" + state + "</name></instanceState><tagSet>"
 		for i := 0; i < len(tags); i += 2 {
 			xml += "<item><key>" + tags[i] + "</key><value>" + tags[i+1] + "</value></item>"
 		}
 		return xml + "</tagSet></item>"
 	}
+	instance := func(id string, tags ...string) string { return instanceIn("running", id, tags...) }
 	fake.reply("DescribeInstances", `<DescribeInstancesResponse><reservationSet><item><instancesSet>`+
 		instance("i-web", "env", "prod", "role", "web")+
 		instance("i-db", "env", "prod", "role", "db")+
 		instance("i-canary", "env", "dev", "canary", "")+
 		instance("i-fleet", "aws:autoscaling:groupName", "fleet")+
 		instance("i-other", "aws:autoscaling:groupName", "other")+
+		instanceIn("stopped", "i-stopped", "env", "dev")+
+		instanceIn("stopping", "i-stopping", "env", "dev")+
+		instanceIn("pending", "i-pending", "env", "dev")+
+		instanceIn("stopped", "i-stopped-other", "env", "test")+
 		`</instancesSet></item></reservationSet></DescribeInstancesResponse>`)
 	skipReport := NewSkipReport()
 	provider := newFakeProvider(fake, "us-east-1")
@@ -56,12 +61,15 @@ func TestCodeDeployDeploymentGroupEnumerator(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	targets := map[string][]string{}
+	targets, notRunning := map[string][]string{}, map[string][]string{}
 	for _, r := range resources {
 		assert.Equal(t, "AWS::CodeDeploy::DeploymentGroup", r.ResourceType)
 		name := strings.TrimPrefix(r.ARN, "arn:aws:codedeploy:us-east-1:123456789012:deploymentgroup:app/")
 		for _, arn := range r.Properties["TargetInstances"].([]string) {
 			targets[name] = append(targets[name], strings.TrimPrefix(arn, "arn:aws:ec2:us-east-1:123456789012:instance/"))
+		}
+		for _, arn := range r.Properties["TargetInstancesNotRunning"].([]string) {
+			notRunning[name] = append(notRunning[name], strings.TrimPrefix(arn, "arn:aws:ec2:us-east-1:123456789012:instance/"))
 		}
 	}
 	assert.Len(t, resources, 5, "Lambda deployments run no scripts on instances")
@@ -71,7 +79,12 @@ func TestCodeDeployDeploymentGroupEnumerator(t *testing.T) {
 		"tag-filters":           {"i-canary"},
 		"scaling-group-and-tag": {"i-canary", "i-fleet"},
 	}, targets)
+	assert.Equal(t, map[string][]string{"tag-filters": {"i-stopped", "i-stopping", "i-pending"}}, notRunning)
 	assert.Len(t, fake.requests("DescribeInstances"), 1, "instances are listed once per region")
-	assert.Contains(t, fake.requests("DescribeInstances")[0], "running", "only running instances can be deployed to")
+	assert.NotContains(t, fake.requests("DescribeInstances")[0], "terminated", "a terminated instance never starts again")
+	assert.NotContains(t, fake.requests("DescribeInstances")[0], "shutting-down")
+	for _, state := range []string{"running", "pending", "stopping", "stopped"} {
+		assert.Contains(t, fake.requests("DescribeInstances")[0], "="+state)
+	}
 	assert.Equal(t, 1, skipReport.Len(), "the denied application is reported, not fatal")
 }

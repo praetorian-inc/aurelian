@@ -25,8 +25,8 @@ const (
 )
 
 // CodeDeployDeploymentGroupEnumerator enumerates the CodeDeploy deployment
-// groups that deploy to EC2, each with the running instances it selects. A
-// deployment runs the scripts of its revision on those instances.
+// groups that deploy to EC2, each with the instances it selects. A deployment runs
+// the scripts of its revision on those that run.
 type CodeDeployDeploymentGroupEnumerator struct {
 	plugin.AWSCommonRecon
 	provider   *AWSConfigProvider
@@ -125,10 +125,16 @@ func (d *deploymentGroupLister) describe(application string, names []string) err
 		if err := d.listInstances(); err != nil {
 			return err
 		}
-		targets := []string{}
+		running, notRunning := []string{}, []string{}
 		for _, instance := range d.instances {
-			if deploysTo(group, instance.Tags) {
-				targets = append(targets, fmt.Sprintf("arn:aws:ec2:%s:%s:instance/%s", d.region, d.accountID, aws.ToString(instance.InstanceId)))
+			if !deploysTo(group, instance.Tags) {
+				continue
+			}
+			arn := fmt.Sprintf("arn:aws:ec2:%s:%s:instance/%s", d.region, d.accountID, aws.ToString(instance.InstanceId))
+			if instance.State != nil && instance.State.Name == ec2types.InstanceStateNameRunning {
+				running = append(running, arn)
+			} else {
+				notRunning = append(notRunning, arn)
 			}
 		}
 		name := application + "/" + aws.ToString(group.DeploymentGroupName)
@@ -140,24 +146,25 @@ func (d *deploymentGroupLister) describe(application string, names []string) err
 			Region:       d.region,
 			DisplayName:  name,
 			Properties: map[string]any{
-				"ApplicationName":     application,
-				"DeploymentGroupName": aws.ToString(group.DeploymentGroupName),
-				"TargetInstances":     targets,
+				"ApplicationName":           application,
+				"DeploymentGroupName":       aws.ToString(group.DeploymentGroupName),
+				"TargetInstances":           running,
+				"TargetInstancesNotRunning": notRunning,
 			},
 		})
 	}
 	return nil
 }
 
-// listInstances lists the running instances of the region once, and only if a
-// deployment group needs them.
+// listInstances lists the instances of the region that run or can run again. It
+// does so once, and only if a deployment group needs them.
 func (d *deploymentGroupLister) listInstances() error {
 	if d.instancesListed {
 		return nil
 	}
 	d.instancesListed = true
 	paginator := ec2.NewDescribeInstancesPaginator(d.ec2Client, &ec2.DescribeInstancesInput{
-		Filters: []ec2types.Filter{{Name: aws.String("instance-state-name"), Values: []string{"running"}}},
+		Filters: []ec2types.Filter{{Name: aws.String("instance-state-name"), Values: []string{"running", "pending", "stopping", "stopped"}}},
 	})
 	for paginator.HasMorePages() {
 		page, err := paginator.NextPage(context.Background())

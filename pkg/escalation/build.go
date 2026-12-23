@@ -432,6 +432,10 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 			for _, instanceARN := range extractStrings(r, "TargetInstances") {
 				facts = append(facts, StructuralFact{Type: FactCodeDeployTarget, From: r.ARN, To: instanceARN, Confidence: 1.0})
 			}
+			for _, instanceARN := range extractStrings(r, "TargetInstancesNotRunning") {
+				// It must be started first, and may never be.
+				facts = append(facts, StructuralFact{Type: FactCodeDeployTarget, From: r.ARN, To: instanceARN, Confidence: 0.5})
+			}
 		case "AWS::Lambda::Function":
 			if roleARN, ok := extractProperty(r, "Role"); ok {
 				facts = appendRuntimeRoleFact(facts, gaad, FactLambdaExecutionRole, r.ARN, roleARN, "lambda.amazonaws.com")
