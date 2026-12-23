@@ -236,6 +236,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			mapping.Coverage(snapshot.CollectionCoverage[opts.AccountID])
 		}
 	}
+	appendTerraformSageMakerSpaces(snapshot, planned, configured, arnsByAddress, opts)
 
 	if replay, ok := plan.PlannedValues.Outputs[terraformReplayOutput]; ok {
 		applyTerraformReplayOutput(snapshot, replay.Value)
