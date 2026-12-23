@@ -1,8 +1,10 @@
 package escalation
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"testing"
 
@@ -1419,4 +1421,28 @@ func TestMergeModels_EmptyListsAreNotNull(t *testing.T) {
 			assert.NotContains(t, string(data), "null")
 		})
 	}
+}
+
+func TestMergeModels_DuplicateEntriesWithNullListsAreEqual(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	model := func(values []string) *Model {
+		return &Model{Version: ModelVersion, PermissionSource: PermissionSource{Type: PermSourcePolicySummary, Entries: []PolicySummaryEntry{{
+			Principal: "arn:aws:iam::111111111111:user/u",
+			EffectiveStatements: []PolicyStatement{{
+				Effect: "Allow", Action: "s3:GetObject", Resource: "*",
+				Conditions: []Condition{{Operator: "Null", Key: "aws:TokenIssueTime", Values: values}},
+			}},
+		}}}}
+	}
+	_, err := MergeModels([]*Model{model(nil), model(nil)})
+	require.NoError(t, err)
+	assert.NotContains(t, logs.String(), "divergent")
+
+	_, err = MergeModels([]*Model{model(nil), model([]string{"true"})})
+	require.NoError(t, err)
+	assert.Contains(t, logs.String(), "divergent")
 }

@@ -132,7 +132,7 @@ func MergeModels(models []*Model) (*Model, error) {
 			for _, e := range m.PermissionSource.Entries {
 				if seenEntries[e.Principal] {
 					if existing := findEntry(merged.PermissionSource.Entries, e.Principal); existing != nil {
-						if !statementsEqual(existing.EffectiveStatements, e.EffectiveStatements) {
+						if !statementsEqual(existing.EffectiveStatements, deepCopyEntry(e).EffectiveStatements) {
 							slog.Warn("MergeModels: duplicate entry with divergent statements, keeping first-seen",
 								"principal", e.Principal,
 								"first_statements", len(existing.EffectiveStatements),
