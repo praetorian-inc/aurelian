@@ -41,6 +41,7 @@ type AWSGraphModule struct {
 	gaadData              *types.AuthorizationAccountDetails
 	resourcesWithPolicies store.Map[output.AWSResource]
 	unreadPolicies        []resourcepolicies.Failure
+	skippedCalls          []enumeration.SkippedOp
 	ec2Instances          store.Map[output.AWSResource]
 	cfnStacks             store.Map[output.AWSResource]
 	cfnStackSets          store.Map[output.AWSResource]
@@ -242,6 +243,7 @@ func (m *AWSGraphModule) collectInputs() error {
 		}
 	}
 	m.unreadPolicies = policyCollector.Failures()
+	m.skippedCalls = skipReport.Snapshot()
 
 	// Lambda functions are collected independently of any resource policy so plain
 	// functions (no function policy) still get a node + HAS_ROLE for the
@@ -572,6 +574,7 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 	for _, failure := range m.unreadPolicies {
 		coverage.RecordUnreadPolicy(failure.Resource, failure.Err)
 	}
+	recordSkippedCalls(coverage, m.skippedCalls)
 	// Mark all attempted resource types (even if zero results).
 	for _, rt := range m.attemptedTypes {
 		coverage.MarkAttempted(rt)
