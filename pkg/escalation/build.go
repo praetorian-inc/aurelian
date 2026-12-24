@@ -839,6 +839,8 @@ func (ct *CoverageTracker) MarkAttempted(resourceType string) {
 		ct.coverage.DynamoDBTablePolicies = true
 	case "AWS::SecretsManager::Secret":
 		ct.coverage.SecretPolicies = true
+	case "AWS::BedrockAgentCore::Runtime":
+		ct.coverage.AgentRuntimePolicies = true
 	}
 }
 
@@ -863,6 +865,9 @@ var policySources = map[string]string{
 	"AWS::Elasticsearch::Domain":     "elasticsearch_domain_policies",
 	"AWS::DynamoDB::Table":           "dynamodb_table_policies",
 	"AWS::SecretsManager::Secret":    "secretsmanager_secret_policies",
+
+	"AWS::BedrockAgentCore::Runtime":         "bedrock_agentcore_runtime_policies",
+	"AWS::BedrockAgentCore::RuntimeEndpoint": "bedrock_agentcore_runtime_policies",
 }
 
 // RecordUnreadPolicy records that the resource policy of a resource could not be
