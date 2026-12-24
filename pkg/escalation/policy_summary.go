@@ -126,7 +126,7 @@ func indexResourcePolicyGrants(resources store.Map[output.AWSResource]) map[stri
 			if len(principals) == 0 {
 				continue
 			}
-			actions := expandStmtActions(&stmt)
+			actions, notActions := expandStmtActions(&stmt)
 			covered := resourcePolicyScope(r, &stmt)
 			source := fmt.Sprintf("resource_policy:%s", r.ARN)
 
@@ -143,6 +143,7 @@ func indexResourcePolicyGrants(resources store.Map[output.AWSResource]) map[stri
 						grants[principal] = append(grants[principal], PolicyStatement{
 							Effect:     "Allow",
 							Action:     action,
+							NotActions: notActions,
 							Resource:   resource.pattern,
 							Source:     source,
 							Conditions: conditions,
@@ -327,7 +328,7 @@ func flattenStatements(stmts *types.PolicyStatementList, source string) []Policy
 			continue
 		}
 
-		actions := expandStmtActions(&stmt)
+		actions, notActions := expandStmtActions(&stmt)
 		resources := expandStmtResources(&stmt)
 		conditions := convertConditions(stmt.Condition)
 
@@ -336,6 +337,7 @@ func flattenStatements(stmts *types.PolicyStatementList, source string) []Policy
 				result = append(result, PolicyStatement{
 					Effect:     normalizeEffect(stmt.Effect),
 					Action:     action,
+					NotActions: notActions,
 					Resource:   resource,
 					Source:     source,
 					Conditions: conditions,
@@ -346,21 +348,16 @@ func flattenStatements(stmts *types.PolicyStatementList, source string) []Policy
 	return result
 }
 
-// expandStmtActions returns all action patterns from a statement.
-// For NotAction, we emit a special "NotAction:..." prefix that the solver
-// understands as an inverse match.
-func expandStmtActions(stmt *types.PolicyStatement) []string {
+// expandStmtActions returns the action patterns of a statement and the patterns
+// that it excludes from them. A NotAction covers every action except its entries.
+func expandStmtActions(stmt *types.PolicyStatement) (actions, notActions []string) {
 	if stmt.Action != nil {
-		return []string(*stmt.Action)
+		return []string(*stmt.Action), nil
 	}
 	if stmt.NotAction != nil {
-		actions := make([]string, len(*stmt.NotAction))
-		for i, a := range *stmt.NotAction {
-			actions[i] = "NotAction:" + a
-		}
-		return actions
+		return []string{"*"}, []string(*stmt.NotAction)
 	}
-	return []string{"*"}
+	return []string{"*"}, nil
 }
 
 // expandStmtResources returns all resource patterns from a statement.
