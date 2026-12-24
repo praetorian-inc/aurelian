@@ -69,6 +69,19 @@ func (i *terraformInstances) warnAboutMatches() {
 		"count_index", byCount, "each", len(i.matched)-byCount, "resources", resources)
 }
 
+// withValues returns the resource with the values of one of its nested blocks.
+func (r terraformResource) withValues(values map[string]any) terraformResource {
+	r.Values = values
+	return r
+}
+
+// withExpressions returns the configuration with the expressions of one of its
+// nested blocks.
+func (c terraformConfigResource) withExpressions(expressions map[string]terraformExpression) terraformConfigResource {
+	c.Expressions = expressions
+	return c
+}
+
 // resolveTerraformInstance resolves a reference that depends on count.index,
 // each.key or each.value to an attribute of one instance. values are the values
 // of that attribute by address. A plan names only the parts of the expression:

@@ -1,11 +1,15 @@
 package enumeration
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	gluetypes "github.com/aws/aws-sdk-go-v2/service/glue/types"
+	"github.com/praetorian-inc/aurelian/pkg/output"
+	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestBuildGlueJobResource(t *testing.T) {
@@ -52,4 +56,51 @@ func TestBuildGlueJobResourceNilRole(t *testing.T) {
 
 	assert.Equal(t, "arn:aws:glue:eu-west-1:123456789012:job/no-role-job", r.ARN)
 	assert.Equal(t, "", r.Properties["Role"])
+}
+
+func TestGlueJobEnumeratorTriggers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		listTriggers, denied bool
+		want                 map[string]any
+		skipped              int
+	}{
+		"listed":    {listTriggers: true, want: map[string]any{"scheduled": true, "both": true, "chained": nil, "event": nil, "event-both": true, "event-off": false, "manual": false, "none": false}},
+		"denied":    {listTriggers: true, denied: true, want: map[string]any{"scheduled": nil, "both": nil, "chained": nil, "event": nil, "event-both": nil, "event-off": nil, "manual": nil, "none": nil}, skipped: 1},
+		"not asked": {want: map[string]any{"scheduled": nil, "both": nil, "chained": nil, "event": nil, "event-both": nil, "event-off": nil, "manual": nil, "none": nil}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newFakeAWS(t)
+			fake.reply("GetJobs", `{"Jobs": [{"Name": "scheduled"}, {"Name": "both"}, {"Name": "chained"}, {"Name": "event"}, {"Name": "event-both"}, {"Name": "event-off"}, {"Name": "manual"}, {"Name": "none"}]}`)
+			pages := 0
+			fake.on("GetTriggers", func(string) fakeAWSResponse {
+				if tc.denied {
+					return fakeAWSResponse{http.StatusBadRequest, jsonError("AccessDeniedException")}
+				}
+				pages++
+				if pages == 1 {
+					return fakeAWSResponse{http.StatusOK, `{"NextToken": "page2", "Triggers": [
+						{"Type": "SCHEDULED", "State": "ACTIVATED", "Actions": [{"CrawlerName": "none"}, {"JobName": "scheduled"}, {"JobName": "both"}, {"JobName": "event-both"}]},
+						{"Type": "SCHEDULED", "State": "DEACTIVATED", "Actions": [{"JobName": "manual"}]}]}`}
+				}
+				return fakeAWSResponse{http.StatusOK, `{"Triggers": [
+					{"Type": "CONDITIONAL", "State": "ACTIVATED", "Actions": [{"JobName": "chained"}, {"JobName": "both"}]},
+					{"Type": "ON_DEMAND", "State": "CREATED", "Actions": [{"JobName": "manual"}]},
+					{"Type": "EVENT", "State": "CREATED", "Actions": [{"JobName": "event"}, {"JobName": "event-both"}]},
+					{"Type": "EVENT", "State": "DEACTIVATED", "Actions": [{"JobName": "event-off"}]}]}`}
+			})
+			skipReport := NewSkipReport()
+			provider := newFakeProvider(fake, "us-east-1")
+			enumerator := NewGlueJobEnumerator(provider.AWSCommonRecon, provider, skipReport)
+			enumerator.ListTriggers = tc.listTriggers
+
+			resources, err := collectFakeResources(t, func(out *pipeline.P[output.AWSResource]) error { return enumerator.EnumerateAll(out) })
+			require.NoError(t, err)
+			got := map[string]any{}
+			for _, r := range resources {
+				got[r.ResourceID] = r.Properties["HasActiveTrigger"]
+			}
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.skipped, skipReport.Len())
+		})
+	}
 }

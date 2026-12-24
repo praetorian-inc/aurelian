@@ -121,6 +121,46 @@ func TestTerraformPlanReferenceDependsOnInstance(t *testing.T) {
 	}
 }
 
+// The reference is in a nested block, and still belongs to the instance of the resource.
+func TestTerraformPlanReferenceInABlockDependsOnInstance(t *testing.T) {
+	var planned []string
+	for i, key := range []string{"a", "b"} {
+		for kind, values := range map[string]string{
+			"aws_iam_role":             `"name":"r-%[1]s","assume_role_policy":"{\"Statement\":[]}"`,
+			"aws_iam_instance_profile": `"name":"p-%[1]s","role":"r-%[1]s"`,
+			"aws_athena_workgroup":     `"name":"w-%[1]s","configuration":[{"engine_version":[{"selected_engine_version":"PySpark engine version 3"}]}]`,
+			"aws_launch_template":      `"name":"t-%[1]s","iam_instance_profile":[{"name":null}],"tag_specifications":[]`,
+			"aws_autoscaling_group":    `"name":"g-%[1]s","desired_capacity":1,"launch_template":[{"version":"1"}],"tag":[{"key":"aurelian:simulated-instance-id","propagate_at_launch":true,"value":"i-%[2]d"}]`,
+		} {
+			planned = append(planned, fmt.Sprintf(`{"address":"%[3]s.x[\"%[1]s\"]","type":"%[3]s","index":"%[1]s","values":{`+values+`}}`, key, i, kind))
+		}
+	}
+	snapshot, err := CollectionSnapshotFromTerraformPlan([]byte(`{"format_version":"1.2",
+		"planned_values":{"root_module":{"resources":[`+strings.Join(planned, ",")+`]}},
+		"configuration":{"root_module":{"resources":[
+			{"address":"aws_iam_role.x"},
+			{"address":"aws_iam_instance_profile.x"},
+			{"address":"aws_athena_workgroup.x","expressions":{"configuration":[{"execution_role":{"references":["aws_iam_role.x","each.key"]}}]}},
+			{"address":"aws_launch_template.x","expressions":{"iam_instance_profile":[{"arn":{"references":["aws_iam_instance_profile.x","each.key"]}}]}},
+			{"address":"aws_autoscaling_group.x","expressions":{"launch_template":[{"id":{"references":["aws_launch_template.x","each.key"]}}]}}]}}}`),
+		TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"})
+	require.NoError(t, err)
+	require.Empty(t, snapshot.Unknowns)
+	got := make(map[string]any)
+	for _, resource := range snapshot.Resources {
+		switch resource.ResourceType {
+		case "AWS::Athena::WorkGroup":
+			got[resource.ResourceID] = resource.Properties["ExecutionRole"]
+		case "AWS::EC2::Instance":
+			got[resource.ResourceID] = resource.Properties["IamInstanceProfile"]
+		}
+	}
+	assert.Equal(t, map[string]any{
+		"w-a": "arn:aws:iam::111111111111:role/r-a", "i-0": "arn:aws:iam::111111111111:instance-profile/p-a",
+		"w-b": "arn:aws:iam::111111111111:role/r-b", "i-1": "arn:aws:iam::111111111111:instance-profile/p-b",
+	}, got)
+}
+
 // A plan does not show the full expression, so aws_iam_policy.p[(count.index + 1) % 2]
 // looks like aws_iam_policy.p[count.index] and gives the wrong policy. One warning
 // says how many references were matched by key.

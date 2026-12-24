@@ -1,6 +1,7 @@
 package types
 
 import (
+	"cmp"
 	"encoding/json"
 
 	"github.com/praetorian-inc/aurelian/pkg/model"
@@ -108,6 +109,15 @@ func (a *AuthorizationAccountDetails) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// OIDCProvider is an OpenID Connect provider registered in IAM. GAAD does not
+// return providers, so they are collected separately.
+type OIDCProvider struct {
+	ARN string `json:"Arn"`
+	// ClientIDs are the audiences AWS accepts from the provider. nil means that
+	// they could not be read, unlike an empty list, which accepts nothing.
+	ClientIDs []string `json:"ClientIDs"`
+}
+
 type UserDetail struct {
 	Arn                     string          `json:"Arn"`
 	UserName                string          `json:"UserName"`
@@ -203,4 +213,16 @@ func (a *AuthorizationAccountDetails) ResolveManagedPolicyStatements(policyArn s
 		return nil
 	}
 	return doc.Statement
+}
+
+// UnreadBoundary returns the ARN of the permissions boundary of a user or role if
+// the content of the boundary was not read, and "" otherwise.
+func (a *AuthorizationAccountDetails) UnreadBoundary(principalARN string) string {
+	user, _ := a.Users.Get(principalARN)
+	role, _ := a.Roles.Get(principalARN)
+	boundary := cmp.Or(user.PermissionsBoundary.PolicyArn, role.PermissionsBoundary.PolicyArn)
+	if boundary == "" || a.ResolveManagedPolicyStatements(boundary) != nil {
+		return ""
+	}
+	return boundary
 }
