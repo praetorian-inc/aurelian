@@ -2,6 +2,7 @@ package escalation
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -264,13 +265,43 @@ func originToSource(o PolicyOrigin) string {
 }
 
 // boundaryStatements converts a permission boundary into solver-format statements.
+// A boundary that was not read gives one Allow for everything with a condition
+// that nobody can evaluate, because it may block any of the identity policies.
 func boundaryStatements(gaad *types.AuthorizationAccountDetails, boundary types.ManagedPolicy) []PolicyStatement {
 	stmts := gaad.ResolveManagedPolicyStatements(boundary.PolicyArn)
-	if stmts == nil {
-		return nil
-	}
 	source := fmt.Sprintf("boundary:%s", boundary.PolicyArn)
+	if stmts == nil {
+		return []PolicyStatement{{
+			Effect:     "Allow",
+			Action:     "*",
+			Resource:   "*",
+			Source:     source,
+			Conditions: []Condition{{Key: "content of the permissions boundary", Operator: "Unknown", Values: []string{boundary.PolicyArn}}},
+		}}
+	}
 	return flattenStatements(stmts, source)
+}
+
+// unreadBoundaryErrors reports each permissions boundary that a user or role has
+// and whose content was not read.
+func unreadBoundaryErrors(gaad *types.AuthorizationAccountDetails) []CollectionError {
+	unread := map[string]bool{}
+	check := func(boundary types.ManagedPolicy) {
+		if boundary.PolicyArn != "" && gaad.ResolveManagedPolicyStatements(boundary.PolicyArn) == nil {
+			unread[boundary.PolicyArn] = true
+		}
+	}
+	gaad.Users.Range(func(_ string, user types.UserDetail) bool { check(user.PermissionsBoundary); return true })
+	gaad.Roles.Range(func(_ string, role types.RoleDetail) bool { check(role.PermissionsBoundary); return true })
+
+	var errs []CollectionError
+	for _, policyARN := range slices.Sorted(maps.Keys(unread)) {
+		errs = append(errs, CollectionError{
+			Source: "iam_gaad",
+			Error:  fmt.Sprintf("the content of the permissions boundary %s was not read, so it is not known what it blocks", policyARN),
+		})
+	}
+	return errs
 }
 
 // flattenStatements converts AWS PolicyStatements into the solver's flat format.
