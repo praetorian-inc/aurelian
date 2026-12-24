@@ -26,9 +26,17 @@ type terraformPlan struct {
 			Value any `json:"value"`
 		} `json:"outputs"`
 	} `json:"planned_values"`
-	Configuration struct {
+	ResourceChanges []terraformResourceChange `json:"resource_changes"`
+	Configuration   struct {
 		RootModule terraformConfigModule `json:"root_module"`
 	} `json:"configuration"`
+}
+
+type terraformResourceChange struct {
+	Address string `json:"address"`
+	Change  struct {
+		Actions []string `json:"actions"`
+	} `json:"change"`
 }
 
 type terraformModule struct {
@@ -191,9 +199,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 		}
 	}
 
-	if err := appendTerraformECSTaskDefinitions(snapshot, data, planned, configured, arnsByAddress, opts); err != nil {
-		return nil, err
-	}
+	appendTerraformECSTaskDefinitions(snapshot, plan.ResourceChanges, planned, configured, arnsByAddress, opts)
 	for _, resource := range planned {
 		switch resource.Type {
 		case "aws_iam_user_policy":
