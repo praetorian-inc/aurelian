@@ -110,6 +110,7 @@ const (
 	ResourceTypeCodeInterpreter           ResourceType = "bedrock_agentcore_code_interpreter_custom"
 	ResourceTypeEC2LaunchTemplate         ResourceType = "ec2_launch_template"
 	ResourceTypeECSCluster                ResourceType = "ecs_cluster"
+	ResourceTypeECSExecTask               ResourceType = "ecs_exec_task" // a running task that accepts ExecuteCommand
 	ResourceTypeGlueDevEndpoint           ResourceType = "glue_devendpoint"
 	ResourceTypeSageMakerNotebookInstance ResourceType = "sagemaker_notebook_instance"
 	ResourceTypeDynamoDBTable             ResourceType = "dynamodb_table"

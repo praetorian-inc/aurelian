@@ -555,6 +555,8 @@ func TestCollectResources_ExistingComputeTypes(t *testing.T) {
 		"AWS::BedrockAgentCore::RuntimeEndpoint": "bedrock_agentcore_runtime_endpoint",
 		"AWS::CloudFormation::Stack":             "cloudformation_stack",
 		"AWS::EC2::LaunchTemplate":               "ec2_launch_template",
+		"AWS::ECS::Task":                         "ecs_exec_task",
+		"AWS::ECS::TaskDefinition":               "ecs_task",
 		"AWS::Glue::DevEndpoint":                 "glue_devendpoint",
 		"AWS::SageMaker::NotebookInstance":       "sagemaker_notebook_instance",
 		"AWS::DynamoDB::Table":                   "dynamodb_table",
