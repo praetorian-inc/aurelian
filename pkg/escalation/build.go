@@ -1,6 +1,8 @@
 package escalation
 
 import (
+	"cmp"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -63,8 +65,13 @@ func serviceTrustConfidence(role types.RoleDetail, service string) float64 {
 // statement allows or denies. Names are in lower case, without the suffix that
 // some have in the China partition (ec2.amazonaws.com.cn).
 func assumingServices(statement types.PolicyStatement) []string {
-	if statement.Principal == nil || statement.Principal.Service == nil || statement.Action == nil ||
-		!slices.ContainsFunc(*statement.Action, func(a string) bool { return iam.MatchesPattern(a, "sts:AssumeRole") }) {
+	if statement.Principal == nil || statement.Principal.Service == nil {
+		return nil
+	}
+	matches := func(pattern string) bool { return iam.MatchesPattern(pattern, "sts:AssumeRole") }
+	listed := statement.Action != nil && slices.ContainsFunc(*statement.Action, matches)
+	notExcluded := statement.NotAction != nil && !slices.ContainsFunc(*statement.NotAction, matches)
+	if !listed && !notExcluded {
 		return nil
 	}
 	var services []string
@@ -96,6 +103,13 @@ func serviceTrustFacts(role types.RoleDetail) []StructuralFact {
 	return facts
 }
 
+// isDeletedRole reports whether an unknown role would have to be in the account
+// that was read. A resource can keep the ARN of a role that no longer exists.
+func isDeletedRole(gaad *types.AuthorizationAccountDetails, roleARN string) bool {
+	role, err := arn.Parse(roleARN)
+	return err == nil && role.AccountID == gaad.AccountID && gaad.Roles.Len() > 0
+}
+
 // appendRuntimeRoleFact links a resource to the role that service runs it with,
 // as far as the role trusts that service. The role in a resource's configuration
 // is only a reference: AWS gives out no credentials for a role that does not.
@@ -106,6 +120,8 @@ func appendRuntimeRoleFact(facts []StructuralFact, gaad *types.AuthorizationAcco
 	confidence := unconfirmedServiceTrust
 	if role, ok := gaad.Roles.Get(roleARN); ok {
 		confidence = serviceTrustConfidence(role, service)
+	} else if isDeletedRole(gaad, roleARN) {
+		return facts
 	}
 	if confidence == 0 {
 		return facts
@@ -113,17 +129,42 @@ func appendRuntimeRoleFact(facts []StructuralFact, gaad *types.AuthorizationAcco
 	return append(facts, StructuralFact{Type: factType, From: resourceARN, To: roleARN, Confidence: confidence})
 }
 
+// roleARNByNameOrARN resolves a role reference that AWS accepts as a name or an
+// ARN. A name without a collected role has no known ARN and gives "".
+func roleARNByNameOrARN(gaad *types.AuthorizationAccountDetails, role string) string {
+	if role == "" || arn.IsARN(role) {
+		return role
+	}
+	roleARN := ""
+	gaad.Roles.Range(func(_ string, r types.RoleDetail) bool {
+		if r.RoleName == role {
+			roleARN = r.Arn
+		}
+		return roleARN == ""
+	})
+	return roleARN
+}
+
 // awsResourceTypeToSolver maps Aurelian CloudControl resource types to the
 // solver's resource type enum.
 var awsResourceTypeToSolver = map[string]ResourceType{
-	"AWS::Lambda::Function":    ResourceTypeLambdaFunction,
-	"AWS::EC2::Instance":       ResourceTypeEC2Instance,
-	"AWS::S3::Bucket":          ResourceTypeS3Bucket,
-	"AWS::CodeBuild::Project":  ResourceTypeCodeBuildProject,
-	"AWS::ECS::TaskDefinition": ResourceTypeECSTask,
-	"AWS::SQS::Queue":          ResourceTypeSQSQueue,
-	"AWS::SNS::Topic":          ResourceTypeSNSTopic,
-	"AWS::KMS::Key":            ResourceTypeKMSKey,
+	"AWS::Lambda::Function":                  ResourceTypeLambdaFunction,
+	"AWS::EC2::Instance":                     ResourceTypeEC2Instance,
+	"AWS::S3::Bucket":                        ResourceTypeS3Bucket,
+	"AWS::CodeBuild::Project":                ResourceTypeCodeBuildProject,
+	"AWS::ECS::TaskDefinition":               ResourceTypeECSTask,
+	"AWS::SQS::Queue":                        ResourceTypeSQSQueue,
+	"AWS::SNS::Topic":                        ResourceTypeSNSTopic,
+	"AWS::KMS::Key":                          ResourceTypeKMSKey,
+	"AWS::Athena::WorkGroup":                 ResourceTypeAthenaWorkgroup,
+	"AWS::SageMaker::Space":                  ResourceTypeSageMakerSpace,
+	"AWS::Glue::Job":                         ResourceTypeGlueJob,
+	"AWS::AppRunner::Service":                ResourceTypeAppRunnerService,
+	"AWS::BedrockAgentCore::CodeInterpreter": ResourceTypeCodeInterpreter,
+	"AWS::EC2::LaunchTemplate":               ResourceTypeEC2LaunchTemplate,
+	"AWS::Glue::DevEndpoint":                 ResourceTypeGlueDevEndpoint,
+	"AWS::SageMaker::NotebookInstance":       ResourceTypeSageMakerNotebookInstance,
+	"AWS::StepFunctions::StateMachine":       ResourceTypeStateMachine,
 }
 
 // ---------------------------------------------------------------------------
@@ -174,74 +215,19 @@ func CollectPrincipals(gaad *types.AuthorizationAccountDetails) []Principal {
 // isAdminRole returns true if the role has admin-level access.
 // Conservative: false negatives are acceptable.
 func isAdminRole(role types.RoleDetail, gaad *types.AuthorizationAccountDetails) bool {
-	return isAdmin(collectAllRoleStatements(role, gaad)) && boundaryAllowsAdmin(role.PermissionsBoundary, gaad)
+	return isAdminWithin(collectAllRoleStatements(role, gaad), role.PermissionsBoundary, gaad)
 }
 
 // isAdminUser returns true if the user (including group policies) has
 // admin-level access.
 func isAdminUser(user types.UserDetail, gaad *types.AuthorizationAccountDetails, groupsByName map[string]types.GroupDetail) bool {
-	return isAdmin(collectAllUserStatements(user, gaad, groupsByName)) && boundaryAllowsAdmin(user.PermissionsBoundary, gaad)
+	return isAdminWithin(collectAllUserStatements(user, gaad, groupsByName), user.PermissionsBoundary, gaad)
 }
 
 // isAdminGroup returns true if the group's own policies grant admin-level access.
 func isAdminGroup(group types.GroupDetail, gaad *types.AuthorizationAccountDetails) bool {
 	stmts := collectAllGroupStatements(group, gaad)
 	return isAdmin(stmts)
-}
-
-// boundaryAllowsAdmin reports whether a permissions boundary leaves
-// administrative permissions in place. A boundary that was not collected is
-// ignored, as in boundaryStatements.
-func boundaryAllowsAdmin(boundary types.ManagedPolicy, gaad *types.AuthorizationAccountDetails) bool {
-	stmts := gaad.ResolveManagedPolicyStatements(boundary.PolicyArn)
-	return stmts == nil || isAdmin(*stmts)
-}
-
-// isAdmin checks two heuristics from the spec (section 3.3):
-//  1. Allow *:* on * without a restricting deny, OR
-//  2. iam:* on * plus sts:AssumeRole on * (without a restricting deny)
-func isAdmin(stmts []types.PolicyStatement) bool {
-	hasStarAllow := false
-	hasStarDeny := false
-	hasIAMStar := false
-	hasAssumeRoleStar := false
-
-	for _, s := range stmts {
-		starAction := actionMatchesStar(s.Action)
-		starResource := resourceMatchesStar(s.Resource)
-
-		if strings.EqualFold(s.Effect, "Allow") && s.Condition == nil && starResource {
-			if starAction {
-				hasStarAllow = true
-			}
-			if actionMatchesPattern(s.Action, "iam:*") {
-				hasIAMStar = true
-			}
-			if actionMatchesPattern(s.Action, "sts:AssumeRole") {
-				hasAssumeRoleStar = true
-			}
-		}
-		if strings.EqualFold(s.Effect, "Deny") && starAction && starResource {
-			hasStarDeny = true
-		}
-	}
-
-	if hasStarDeny {
-		return false
-	}
-	return hasStarAllow || (hasIAMStar && hasAssumeRoleStar)
-}
-
-func actionMatchesStar(action *types.DynaString) bool {
-	if action == nil {
-		return false
-	}
-	for _, a := range *action {
-		if a == "*" {
-			return true
-		}
-	}
-	return false
 }
 
 // actionMatchesPattern returns true if any action in the list matches the
@@ -389,6 +375,7 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	// Trust relationships: from role being assumed → to principal trusted to assume it
 	gaad.Roles.Range(func(_ string, r types.RoleDetail) bool {
 		facts = append(facts, serviceTrustFacts(r)...)
+		facts = append(facts, unrepresentedTrustFacts(r)...)
 		if r.AssumeRolePolicyDocument.Statement == nil {
 			return true
 		}
@@ -439,17 +426,44 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 		ipToRoles[name] = append([]string(nil), ipToRoles[profileARN]...)
 	}
 
-	// Lambda execution roles, CodeBuild service roles, EC2 instance profiles,
-	// ECS task roles: from resource properties.
+	// Roles that resources run with: from resource properties.
 	resources.Range(func(_ string, r output.AWSResource) bool {
+		facts = appendGlueJobTriggerFact(facts, r)
 		switch r.ResourceType {
+		case "AWS::CodeDeploy::DeploymentGroup":
+			confidence := codeDeployTargetConfidence(r)
+			for _, instanceARN := range extractStrings(r, "TargetInstances") {
+				facts = append(facts, StructuralFact{Type: FactCodeDeployTarget, From: r.ARN, To: instanceARN, Confidence: confidence})
+			}
+			for _, instanceARN := range extractStrings(r, "TargetInstancesNotRunning") {
+				// It must be started first, and may never be.
+				facts = append(facts, StructuralFact{Type: FactCodeDeployTarget, From: r.ARN, To: instanceARN, Confidence: 0.5})
+			}
 		case "AWS::Lambda::Function":
 			if roleARN, ok := extractProperty(r, "Role"); ok {
 				facts = appendRuntimeRoleFact(facts, gaad, FactLambdaExecutionRole, r.ARN, roleARN, "lambda.amazonaws.com")
 			}
+		case "AWS::BedrockAgentCore::RuntimeEndpoint":
+			if runtimeARN, _ := extractProperty(r, "AgentRuntimeArn"); runtimeARN != "" {
+				facts = append(facts, StructuralFact{Type: FactBedrockRuntimeEndpoint, From: runtimeARN, To: r.ARN, Confidence: 1.0})
+			}
+		case "AWS::BedrockAgentCore::Runtime":
+			// A runtime that takes JWTs refuses IAM requests, and AWS refuses all
+			// requests to a runtime without MMDSv2.
+			if r.Properties["InboundAuth"] == "JWT" || r.Properties["RequireMMDSV2"] == false {
+				return true
+			}
+			roleARN, _ := extractProperty(r, "RoleArn")
+			facts = appendRuntimeRoleFact(facts, gaad, FactBedrockRuntimeRole, r.ARN, roleARN, "bedrock-agentcore.amazonaws.com")
 		case "AWS::CodeBuild::Project":
 			if roleARN, ok := extractProperty(r, "ServiceRole"); ok {
 				facts = appendRuntimeRoleFact(facts, gaad, FactCodeBuildServiceRole, r.ARN, roleARN, "codebuild.amazonaws.com")
+			}
+		case "AWS::ECS::Task":
+			roleARN, _ := extractProperty(r, "TaskRoleArn")
+			facts = appendRuntimeRoleFact(facts, gaad, FactECSExecTaskRole, r.ARN, roleARN, "ecs-tasks.amazonaws.com")
+			if clusterARN, _ := extractProperty(r, "ClusterArn"); clusterARN != "" {
+				facts = append(facts, StructuralFact{Type: FactECSTaskCluster, From: r.ARN, To: clusterARN, Confidence: 1.0})
 			}
 		case "AWS::EC2::Instance":
 			if profileRef, ok := extractProperty(r, "IamInstanceProfile"); ok {
@@ -465,59 +479,60 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 					}
 				}
 			}
+		case "AWS::CloudFormation::Stack":
+			if status, _ := extractProperty(r, "StackStatus"); updatableStackStatuses[status] {
+				roleARN, _ := extractProperty(r, "RoleARN")
+				facts = appendRuntimeRoleFact(facts, gaad, FactCloudFormationStackRole, r.ARN, roleARN, "cloudformation.amazonaws.com")
+			}
 		case "AWS::ECS::TaskDefinition":
 			if roleARN, ok := extractProperty(r, "TaskRoleArn"); ok {
 				facts = appendRuntimeRoleFact(facts, gaad, FactECSTaskRole, r.ARN, roleARN, "ecs-tasks.amazonaws.com")
 			}
+		case "AWS::AppRunner::Service":
+			roleARN, _ := extractProperty(r, "InstanceRoleArn")
+			facts = appendRuntimeRoleFact(facts, gaad, FactAppRunnerServiceRole, r.ARN, roleARN, "tasks.apprunner.amazonaws.com")
 		case "AWS::Athena::WorkGroup":
-			if roleARN, ok := extractProperty(r, "ExecutionRole"); ok && roleARN != "" {
-				facts = append(facts, StructuralFact{
-					Type:       FactAthenaWorkgroupRole,
-					From:       r.ARN,
-					To:         roleARN,
-					Confidence: 1.0,
-				})
+			// Only Spark sessions run code as the role; SQL queries do not.
+			if engine, ok := extractProperty(r, "EngineVersion"); ok && engine != "" && !strings.Contains(engine, "Spark") {
+				return true
 			}
+			roleARN, _ := extractProperty(r, "ExecutionRole")
+			facts = appendRuntimeRoleFact(facts, gaad, FactAthenaWorkgroupRole, r.ARN, roleARN, "athena.amazonaws.com")
 		case "AWS::SageMaker::Space":
-			roleARN, ok := extractProperty(r, "ExecutionRole")
+			roleARN, _ := extractProperty(r, "ExecutionRole")
 			if roleARN == "" {
-				roleARN, ok = extractProperty(r, "ExecutionRoleArn")
+				roleARN, _ = extractProperty(r, "ExecutionRoleArn")
 			}
-			if ok && roleARN != "" {
+			for _, fact := range appendRuntimeRoleFact(nil, gaad, FactSageMakerSpaceRole, r.ARN, roleARN, "sagemaker.amazonaws.com") {
+				fact.Confidence = min(fact.Confidence, spaceRoleConfidence(r))
+				facts = append(facts, fact)
+			}
+		case "AWS::SageMaker::NotebookInstance":
+			roleARN, _ := extractProperty(r, "RoleArn")
+			facts = appendRuntimeRoleFact(facts, gaad, FactSageMakerNotebookRole, r.ARN, roleARN, "sagemaker.amazonaws.com")
+			// AWS returns the configuration by name. It is in the notebook's account and region.
+			config, _ := extractProperty(r, "NotebookInstanceLifecycleConfigName")
+			if target, err := arn.Parse(r.ARN); err == nil && config != "" {
+				target.Resource = "notebook-instance-lifecycle-config/" + config
 				facts = append(facts, StructuralFact{
-					Type:       FactSageMakerSpaceRole,
+					Type:       FactSageMakerNotebookLifecycleConfig,
 					From:       r.ARN,
-					To:         roleARN,
+					To:         target.String(),
 					Confidence: 1.0,
 				})
 			}
 		case "AWS::Glue::DevEndpoint":
-			if roleARN, ok := extractProperty(r, "RoleArn"); ok && roleARN != "" {
-				facts = append(facts, StructuralFact{
-					Type:       FactGlueEndpointRole,
-					From:       r.ARN,
-					To:         roleARN,
-					Confidence: 1.0,
-				})
-			}
-		case "AWS::SageMaker::NotebookInstance":
-			if roleARN, ok := extractProperty(r, "RoleArn"); ok && roleARN != "" {
-				facts = append(facts, StructuralFact{
-					Type:       FactSageMakerNotebookRole,
-					From:       r.ARN,
-					To:         roleARN,
-					Confidence: 1.0,
-				})
-			}
+			roleARN, _ := extractProperty(r, "RoleArn")
+			facts = appendRuntimeRoleFact(facts, gaad, FactGlueEndpointRole, r.ARN, roleARN, "glue.amazonaws.com")
+		case "AWS::Glue::Job":
+			role, _ := extractProperty(r, "Role")
+			facts = appendRuntimeRoleFact(facts, gaad, FactGlueJobRole, r.ARN, roleARNByNameOrARN(gaad, role), "glue.amazonaws.com")
 		case "AWS::BedrockAgentCore::CodeInterpreter":
-			if roleARN, ok := extractProperty(r, "ExecutionRoleArn"); ok && roleARN != "" {
-				facts = append(facts, StructuralFact{
-					Type:       FactBedrockInterpreterRole,
-					From:       r.ARN,
-					To:         roleARN,
-					Confidence: 1.0,
-				})
-			}
+			roleARN, _ := extractProperty(r, "ExecutionRoleArn")
+			facts = appendRuntimeRoleFact(facts, gaad, FactBedrockInterpreterRole, r.ARN, roleARN, "bedrock-agentcore.amazonaws.com")
+		case "AWS::StepFunctions::StateMachine":
+			roleARN, _ := extractProperty(r, "RoleArn")
+			facts = appendRuntimeRoleFact(facts, gaad, FactStepFunctionsStateMachineRole, r.ARN, roleARN, "states.amazonaws.com")
 		}
 		return true
 	})
@@ -610,6 +625,19 @@ func isCustomerManagedPolicyARN(policyARN string) bool {
 	return strings.HasPrefix(parsed.Resource, "policy/")
 }
 
+// updatableStackStatuses are the statuses in which CloudFormation accepts an
+// update. An update can also resume a failed create or update, see
+// https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/stack-failure-options.html
+var updatableStackStatuses = map[string]bool{
+	"CREATE_COMPLETE":          true,
+	"CREATE_FAILED":            true,
+	"IMPORT_COMPLETE":          true,
+	"IMPORT_ROLLBACK_COMPLETE": true,
+	"UPDATE_COMPLETE":          true,
+	"UPDATE_FAILED":            true,
+	"UPDATE_ROLLBACK_COMPLETE": true,
+}
+
 // extractProperty returns a string property from an AWSResource's Properties map.
 func extractProperty(r output.AWSResource, key string) (string, bool) {
 	if r.Properties == nil {
@@ -621,6 +649,37 @@ func extractProperty(r output.AWSResource, key string) (string, bool) {
 	}
 	s, ok := v.(string)
 	return s, ok
+}
+
+// appendGlueJobTriggerFact states whether an activated trigger surely starts a
+// Glue job, or surely does not. Otherwise the job gets no fact.
+func appendGlueJobTriggerFact(facts []StructuralFact, r output.AWSResource) []StructuralFact {
+	active, known := r.Properties["HasActiveTrigger"].(bool)
+	if r.ResourceType != "AWS::Glue::Job" || !known {
+		return facts
+	}
+	factType := FactGlueJobWithoutActiveTrigger
+	if active {
+		factType = FactGlueJobWithActiveTrigger
+	}
+	return append(facts, StructuralFact{Type: factType, From: r.ARN, To: r.ARN, Confidence: 1.0})
+}
+
+// extractStrings reads a list property. It is []any after a JSON round trip.
+func extractStrings(r output.AWSResource, key string) []string {
+	switch values := r.Properties[key].(type) {
+	case []string:
+		return values
+	case []any:
+		var result []string
+		for _, value := range values {
+			if s, ok := value.(string); ok {
+				result = append(result, s)
+			}
+		}
+		return result
+	}
+	return nil
 }
 
 // ---------------------------------------------------------------------------
@@ -694,6 +753,28 @@ func (ct *CoverageTracker) RecordError(source, errMsg string, regions ...string)
 		Error:   errMsg,
 		Regions: regions,
 	})
+}
+
+// policySources maps each resource type to the source of errors about its
+// resource policies. Other types are their own source.
+var policySources = map[string]string{
+	"AWS::S3::Bucket":                "s3_bucket_policies",
+	"AWS::Lambda::Function":          "lambda_resource_policies",
+	"AWS::SQS::Queue":                "sqs_queue_policies",
+	"AWS::SNS::Topic":                "sns_topic_policies",
+	"AWS::EFS::FileSystem":           "efs_file_system_policies",
+	"AWS::OpenSearchService::Domain": "opensearch_domain_policies",
+	"AWS::Elasticsearch::Domain":     "elasticsearch_domain_policies",
+}
+
+// RecordUnreadPolicy records that the resource policy of a resource could not be
+// read. Without it, the resource looks as if it had no policy.
+func (ct *CoverageTracker) RecordUnreadPolicy(resource output.AWSResource, err error) {
+	id := resource.ARN
+	if id == "" {
+		id = resource.ResourceID
+	}
+	ct.RecordError(cmp.Or(policySources[resource.ResourceType], resource.ResourceType), fmt.Sprintf("%s: %v", id, err), resource.Region)
 }
 
 // Build returns the current coverage state.
