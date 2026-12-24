@@ -1,6 +1,7 @@
 package escalation
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 
@@ -175,8 +176,10 @@ func TestTerraformPlanCodeDeployGroupNameTag(t *testing.T) {
 		group, filters string
 		selected       bool
 		unknown        bool
+		region         string // of the instance, us-east-1 if empty
 	}{
 		"same name":                      {group: `"name":"east",`, filters: byName, selected: true},
+		"region of the instance":         {group: `"name":"east","region":"eu-west-1",`, filters: byName, selected: true, region: "eu-west-1"},
 		"other name":                     {group: `"name":"west",`, filters: byName},
 		"unknown name":                   {filters: byName, unknown: true},
 		"unknown name, by value":         {filters: `{"key":"","type":"VALUE_ONLY","value":"east"}`, unknown: true},
@@ -202,7 +205,11 @@ func TestTerraformPlanCodeDeployGroupNameTag(t *testing.T) {
 			require.Empty(t, snapshot.Unknowns)
 			for _, resource := range snapshot.Resources {
 				if resource.ResourceType == "AWS::CodeDeploy::DeploymentGroup" {
-					assert.Equal(t, tc.selected, len(resource.Properties["TargetInstances"].([]string)) == 1)
+					want := []string{}
+					if tc.selected {
+						want = append(want, "arn:aws:ec2:"+cmp.Or(tc.region, "us-east-1")+":111111111111:instance/i-0123456789abcdef0")
+					}
+					assert.Equal(t, want, resource.Properties["TargetInstances"])
 					return
 				}
 			}

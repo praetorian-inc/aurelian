@@ -31,7 +31,7 @@ func (m *AWSResourcePoliciesModule) OpsecLevel() string        { return "moderat
 func (m *AWSResourcePoliciesModule) Authors() []string         { return []string{"Praetorian"} }
 
 func (m *AWSResourcePoliciesModule) Description() string {
-	return "Retrieves resource-based policies for AWS resources that support them (S3 buckets, Lambda functions, SNS topics, SQS queues, EFS file systems, OpenSearch/Elasticsearch domains). " +
+	return "Retrieves resource-based policies for AWS resources that support them (S3 buckets, Lambda functions, SNS topics, SQS queues, EFS file systems, OpenSearch/Elasticsearch domains, DynamoDB tables, Secrets Manager secrets). " +
 		"Policies are added to the ResourcePolicy property of each resource."
 }
 

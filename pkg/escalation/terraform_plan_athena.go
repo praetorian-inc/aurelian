@@ -13,6 +13,10 @@ func appendTerraformAthenaWorkgroup(snapshot *CollectionSnapshot, resource terra
 	unknown := func(field string) {
 		appendTerraformUnknown(snapshot, resource.Address, field, "value is unknown after plan")
 	}
+	opts, ok := opts.inRegionOf(snapshot, resource, configured[resource.Address])
+	if !ok {
+		return
+	}
 	name := stringValue(resource.Values, "name")
 	if name == "" {
 		unknown("name")

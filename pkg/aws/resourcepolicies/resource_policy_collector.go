@@ -4,13 +4,18 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
+	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/efs"
 	"github.com/aws/aws-sdk-go-v2/service/elasticsearchservice"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/opensearch"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/praetorian-inc/aurelian/pkg/aws/enumeration"
@@ -29,6 +34,27 @@ type ResourcePolicyCollector struct {
 	opts             plugin.AWSCommonRecon
 	crossRegionActor *ratelimit.CrossRegionActor
 	configProvider   *enumeration.AWSConfigProvider
+
+	mu       sync.Mutex
+	failures []Failure
+}
+
+// Failure is a resource whose policy could not be read. A resource without a
+// policy is not a failure.
+type Failure struct {
+	Resource output.AWSResource
+	Err      error
+}
+
+// policyIdentifiers names the property by which each type's policy is requested.
+// Without it, the fetchers report no policy although they requested none.
+var policyIdentifiers = map[string]string{
+	"AWS::Lambda::Function":          "FunctionName",
+	"AWS::SNS::Topic":                "TopicArn",
+	"AWS::SQS::Queue":                "QueueUrl",
+	"AWS::EFS::FileSystem":           "FileSystemId",
+	"AWS::OpenSearchService::Domain": "DomainName",
+	"AWS::Elasticsearch::Domain":     "DomainName",
 }
 
 // New creates a new ResourcePolicyCollector.
@@ -54,6 +80,8 @@ func (c *ResourcePolicyCollector) registry() map[string]policyMethod {
 		"AWS::EFS::FileSystem":           c.efsPolicy,
 		"AWS::OpenSearchService::Domain": c.openSearchPolicy,
 		"AWS::Elasticsearch::Domain":     c.elasticsearchPolicy,
+		"AWS::DynamoDB::Table":           c.dynamoDBTablePolicy,
+		"AWS::SecretsManager::Secret":    c.secretPolicy,
 	}
 }
 
@@ -65,6 +93,21 @@ func (c *ResourcePolicyCollector) SupportedResourceTypes() []string {
 		out = append(out, rt)
 	}
 	return out
+}
+
+// Failures returns the resources whose policy could not be read so far, by ARN.
+func (c *ResourcePolicyCollector) Failures() []Failure {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	failures := slices.Clone(c.failures)
+	slices.SortStableFunc(failures, func(a, b Failure) int { return strings.Compare(a.Resource.ARN, b.Resource.ARN) })
+	return failures
+}
+
+func (c *ResourcePolicyCollector) recordFailure(resource output.AWSResource, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.failures = append(c.failures, Failure{resource, err})
 }
 
 // Collect fetches the resource policy for a single resource and sends it into
@@ -86,15 +129,22 @@ func (c *ResourcePolicyCollector) Collect(resource output.AWSResource, out *pipe
 		if err != nil {
 			slog.Warn("creating AWS config for resource policies, skipping resource",
 				"resource", resource.ResourceID, "region", resource.Region, "error", err)
+			c.recordFailure(resource, err)
 			return nil
 		}
 
 		policy, err := method(context.Background(), *awsCfg, &resource)
+		if property, ok := policyIdentifiers[resource.ResourceType]; ok && err == nil {
+			if id, _ := resource.Properties[property].(string); id == "" {
+				err = fmt.Errorf("the resource was listed without its %s", property)
+			}
+		}
 		if err != nil {
 			slog.Warn("fetching resource policy, skipping resource",
 				"resource", resource.ResourceID,
 				"type", resource.ResourceType,
 				"error", err)
+			c.recordFailure(resource, err)
 			return nil
 		}
 
@@ -142,4 +192,12 @@ func (c *ResourcePolicyCollector) openSearchPolicy(ctx context.Context, cfg aws.
 func (c *ResourcePolicyCollector) elasticsearchPolicy(ctx context.Context, cfg aws.Config, r *output.AWSResource) (*types.Policy, error) {
 	client := elasticsearchservice.NewFromConfig(cfg)
 	return FetchElasticsearchPolicy(ctx, client, r)
+}
+
+func (c *ResourcePolicyCollector) dynamoDBTablePolicy(ctx context.Context, cfg aws.Config, r *output.AWSResource) (*types.Policy, error) {
+	return FetchDynamoDBTablePolicy(ctx, dynamodb.NewFromConfig(cfg), r)
+}
+
+func (c *ResourcePolicyCollector) secretPolicy(ctx context.Context, cfg aws.Config, r *output.AWSResource) (*types.Policy, error) {
+	return FetchSecretPolicy(ctx, secretsmanager.NewFromConfig(cfg), r)
 }

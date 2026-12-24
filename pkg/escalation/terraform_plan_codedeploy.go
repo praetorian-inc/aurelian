@@ -1,6 +1,7 @@
 package escalation
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -19,6 +20,10 @@ func appendTerraformDeploymentGroup(snapshot *CollectionSnapshot, resource terra
 	config := configured[resource.Address]
 	unknown := func(address, field string) {
 		appendTerraformUnknown(snapshot, address, field, "value is unknown after plan")
+	}
+	opts, ok := opts.inRegionOf(snapshot, resource, config)
+	if !ok {
+		return
 	}
 	names := make(map[string]string)
 	for _, field := range []string{"app_name", "deployment_group_name"} {
@@ -68,7 +73,7 @@ func appendTerraformDeploymentGroup(snapshot *CollectionSnapshot, resource terra
 			if instance.Type != "aws_instance" || id == "" || otherRegion(instance, resource) {
 				continue
 			}
-			arn := fmt.Sprintf("arn:%s:ec2:%s:%s:instance/%s", opts.Partition, opts.Region, opts.AccountID, id)
+			arn := fmt.Sprintf("arn:%s:ec2:%s:%s:instance/%s", opts.Partition, cmp.Or(stringValue(instance.Values, "region"), opts.Region), opts.AccountID, id)
 			if inAutoScalingGroup(instance, autoScalingGroups) {
 				targets = append(targets, arn)
 				continue
