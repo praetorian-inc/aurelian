@@ -283,7 +283,8 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	}
 	addTerraformDelivery(snapshot, planned, configured, opts)
 
-	orgPolicies, err := terraformOrgPolicies(planned, flattenTerraformResources(plan.PriorState.Values.RootModule), configured, opts.AccountID)
+	parents := terraformAccountParents(snapshot, plan.PlannedValues.Outputs[terraformReplayOutput].Value)
+	orgPolicies, err := terraformOrgPolicies(planned, flattenTerraformResources(plan.PriorState.Values.RootModule), configured, opts.AccountID, parents)
 	if err != nil {
 		return nil, err
 	}
