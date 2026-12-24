@@ -677,7 +677,11 @@ func (m *AWSGraphModule) collectLaunchTemplates(eg *errgroup.Group, c GraphConfi
 
 func (m *AWSGraphModule) collectIdentityPools(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "Cognito identity pools", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
-		return enumeration.NewCognitoIdentityPoolEnumerator(o, p, s)
+		pools := enumeration.NewCognitoIdentityPoolEnumerator(o, p, s)
+		if c.Format == "escalation-solver-v1" {
+			pools.WithUserSignUp() // only the solver format uses it
+		}
+		return pools
 	}, &m.identityPools)
 }
 
