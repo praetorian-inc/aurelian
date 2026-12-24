@@ -73,7 +73,9 @@ func NewEnumeratorWithProvider(opts plugin.AWSCommonRecon, provider *AWSConfigPr
 	}
 	// Register built-in enumerators here as they are implemented.
 	e.Register(NewAmplifyAppEnumerator(opts, provider, skipReport))
+	e.Register(NewAthenaWorkGroupEnumerator(opts, provider, skipReport))
 	e.Register(NewS3Enumerator(opts, provider, skipReport))
+	e.Register(NewSageMakerSpaceEnumerator(opts, provider, skipReport))
 
 	iamEnum := NewIAMEnumerator(opts, provider, skipReport)
 	e.Register(iamEnum.RoleEnumerator())

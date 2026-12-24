@@ -3,6 +3,7 @@ package enumeration
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	bedrockcc "github.com/aws/aws-sdk-go-v2/service/bedrockagentcorecontrol"
@@ -108,7 +109,7 @@ func buildCodeInterpreterResource(detail *bedrockcc.GetCodeInterpreterOutput, ac
 	// node still keys cleanly.
 	arn := aws.ToString(detail.CodeInterpreterArn)
 	if arn == "" {
-		arn = fmt.Sprintf("arn:aws:bedrock-agentcore:%s:%s:code-interpreter/%s", region, accountID, id)
+		arn = fmt.Sprintf("arn:%s:bedrock-agentcore:%s:%s:code-interpreter-custom/%s", partitionOfRegion(region), region, accountID, id)
 	}
 
 	return output.AWSResource{
@@ -128,4 +129,15 @@ func buildCodeInterpreterResource(detail *bedrockcc.GetCodeInterpreterOutput, ac
 			"ExecutionRoleArn": aws.ToString(detail.ExecutionRoleArn),
 		},
 	}
+}
+
+// partitionOfRegion returns the ARN partition of a region.
+func partitionOfRegion(region string) string {
+	switch {
+	case strings.HasPrefix(region, "cn-"):
+		return "aws-cn"
+	case strings.HasPrefix(region, "us-gov-"):
+		return "aws-us-gov"
+	}
+	return "aws"
 }
