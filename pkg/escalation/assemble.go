@@ -64,6 +64,7 @@ func Assemble(in AssembleInput) (*Model, error) {
 		Principals:       append(principals, outsiders...),
 		Resources:        CollectResources(in.Resources),
 		StructuralFacts:  append(CollectStructuralFacts(in.GAAD, in.Resources), webIdentityTrust...),
+		ManagedPolicies:  CollectManagedPolicies(in.GAAD, in.OrgPolicies),
 		ResourcePolicies: CollectResourcePolicies(in.Resources),
 		Accounts:         collectAccounts(in.GAAD),
 		Goal: Goal{
