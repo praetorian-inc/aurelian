@@ -37,6 +37,9 @@ func addTerraformDelivery(snapshot *CollectionSnapshot, planned []terraformResou
 		if !isSource && resource.Type != "aws_lambda_function" {
 			continue
 		}
+		if !isSource && configured[resource.Address].UnknownRegion {
+			continue // reported with the role of the function
+		}
 		opts, ok := opts.inRegionOf(snapshot, resource, configured[resource.Address])
 		if !ok {
 			continue

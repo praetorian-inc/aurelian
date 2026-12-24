@@ -36,8 +36,8 @@ func configurationOfPlannedResources(root terraformConfigModule, planned []terra
 			plannedRegion, isPlanned := resource.Values["region"]
 			providerRegion := providerRegions[config.ProviderKey]
 			// The provider plans its own region for an unknown one, so another is known.
-			config.UnknownRegion = isConfigured && (!isPlanned || (providerRegion == "" || plannedRegion == providerRegion) &&
-				!values.knownRegion(module, region, config.ForEach, unknownRegions[module]))
+			config.UnknownRegion = isConfigured && (!isPlanned || ((providerRegion == "" || plannedRegion == providerRegion) &&
+				!values.knownRegion(module, region, config.ForEach, unknownRegions[module])))
 			result[resource.Address] = config
 		}
 	}

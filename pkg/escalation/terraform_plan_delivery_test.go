@@ -224,3 +224,15 @@ func TestTerraformPlanDeliveryUsesTheRegionOfEachResource(t *testing.T) {
 		"arn:aws:sns:us-west-2:111111111111:t": function,
 	}, links)
 }
+
+// Two readers use a function: one for its role, one for its links.
+func TestTerraformPlanReportsAnUnknownFunctionRegionOnce(t *testing.T) {
+	snapshot, err := CollectionSnapshotFromTerraformPlan([]byte(`{"format_version":"1.2","planned_values":{"root_module":{"resources":[
+		{"address":"aws_lambda_function.f","type":"aws_lambda_function","values":{"function_name":"f","role":"arn:aws:iam::111111111111:role/r"}}
+	]}},"configuration":{"root_module":{"resources":[
+		{"address":"aws_lambda_function.f","expressions":{"region":{"references":["terraform_data.r.output","terraform_data.r"]}}}
+	]}}}`), TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"})
+	require.NoError(t, err)
+	require.Len(t, snapshot.Unknowns, 1)
+	assert.Equal(t, "region", snapshot.Unknowns[0].Field)
+}
