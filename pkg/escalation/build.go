@@ -181,6 +181,7 @@ var awsResourceTypeToSolver = map[string]ResourceType{
 	"AWS::S3::Bucket":                        ResourceTypeS3Bucket,
 	"AWS::CodeBuild::Project":                ResourceTypeCodeBuildProject,
 	"AWS::ECS::Cluster":                      ResourceTypeECSCluster,
+	"AWS::ECS::Task":                         ResourceTypeECSExecTask,
 	"AWS::ECS::TaskDefinition":               ResourceTypeECSTask,
 	"AWS::SQS::Queue":                        ResourceTypeSQSQueue,
 	"AWS::EMR::Cluster":                      ResourceTypeEMRCluster,
