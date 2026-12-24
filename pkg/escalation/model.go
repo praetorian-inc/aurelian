@@ -34,8 +34,9 @@ type Model struct {
 // IsSingleObjectOutput marks Model for bare-object JSON serialization.
 func (*Model) IsSingleObjectOutput() {}
 
-// CollectionCoverage flags which data sources were attempted. true = attempted
-// (even if zero results found), false/absent = not attempted. Pair with
+// CollectionCoverage flags which data sources were attempted. true = attempted in
+// every enabled region (even if zero results found), false/absent = not attempted,
+// or only in some regions. Pair with
 // CollectionErrors to distinguish "empty account" from "collection failed".
 type CollectionCoverage struct {
 	IAMGAAD                bool `json:"iam_gaad,omitempty"`
@@ -101,11 +102,15 @@ const (
 	ResourceTypeGlueJob          ResourceType = "glue_job"
 
 	ResourceTypeAppRunnerService          ResourceType = "apprunner_service"
+	ResourceTypeBatchJobQueue             ResourceType = "batch_job_queue"
 	ResourceTypeCodeInterpreter           ResourceType = "bedrock_agentcore_code_interpreter_custom"
 	ResourceTypeEC2LaunchTemplate         ResourceType = "ec2_launch_template"
 	ResourceTypeGlueDevEndpoint           ResourceType = "glue_devendpoint"
 	ResourceTypeSageMakerNotebookInstance ResourceType = "sagemaker_notebook_instance"
 	ResourceTypeStateMachine              ResourceType = "states_statemachine"
+	ResourceTypeAgentRuntime              ResourceType = "bedrock_agentcore_runtime"
+	ResourceTypeAgentRuntimeEndpoint      ResourceType = "bedrock_agentcore_runtime_endpoint"
+	ResourceTypeCloudFormationStack       ResourceType = "cloudformation_stack"
 )
 
 // Resource is a non-IAM resource in the model.
@@ -254,6 +259,10 @@ const (
 	FactECSTaskCluster StructuralFactType = "ecs_task_cluster"
 	FactAthenaWorkgroupRole    StructuralFactType = "athena_workgroup_role"
 	FactSageMakerSpaceRole     StructuralFactType = "sagemaker_space_role"
+	// Launch template to the role that its latest or default version gives to
+	// instances, if an Auto Scaling group launches that version.
+	FactLaunchTemplateLatestRole  StructuralFactType = "launch_template_latest_role"
+	FactLaunchTemplateDefaultRole StructuralFactType = "launch_template_default_role"
 	FactGlueEndpointRole       StructuralFactType = "glue_endpoint_role"
 	FactGlueJobRole            StructuralFactType = "glue_job_role"
 	FactSageMakerNotebookRole  StructuralFactType = "sagemaker_notebook_role"

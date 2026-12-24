@@ -53,12 +53,14 @@ type AWSGraphModule struct {
 	cfnStacks             store.Map[output.AWSResource]
 	cfnStackSets          store.Map[output.AWSResource]
 	batchJobDefs          store.Map[output.AWSResource]
+	batchJobQueues        store.Map[output.AWSResource]
 	codeInterpreters      store.Map[output.AWSResource]
 	bedrockRuntimes       store.Map[output.AWSResource]
 	codeBuildProjects     store.Map[output.AWSResource]
 	deploymentGroups      store.Map[output.AWSResource]
 	glueJobs              store.Map[output.AWSResource]
 	glueDevEndpoints      store.Map[output.AWSResource]
+	emrClusters           store.Map[output.AWSResource]
 	appRunnerServices     store.Map[output.AWSResource]
 	ecsTaskDefinitions    store.Map[output.AWSResource]
 	ecsClusters           store.Map[output.AWSResource]
@@ -163,6 +165,9 @@ func (m *AWSGraphModule) collectInputs() error {
 	m.collectCloudFormationStacks(&eg, m.GraphConfig, provider, skipReport)
 	m.collectCloudFormationStackSets(&eg, m.GraphConfig, provider, skipReport)
 	m.collectBatchJobDefinitions(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectBatchJobQueues(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectCodeInterpreters(&eg, m.GraphConfig, provider, skipReport)
 	if m.Format == "escalation-solver-v1" {
 		m.collectBedrockRuntimes(&eg, m.GraphConfig, provider, skipReport)
@@ -173,6 +178,9 @@ func (m *AWSGraphModule) collectInputs() error {
 	}
 	m.collectGlueJobs(&eg, m.GraphConfig, provider, skipReport)
 	m.collectGlueDevEndpoints(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectEMRClusters(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectAppRunnerServices(&eg, m.GraphConfig, provider, skipReport)
 	m.collectECSTaskDefinitions(&eg, m.GraphConfig, provider, skipReport)
 	m.collectECSClusters(&eg, m.GraphConfig, provider, skipReport)
@@ -249,7 +257,9 @@ func (m *AWSGraphModule) collectInputs() error {
 		m.deploymentGroups,
 		m.glueJobs,
 		m.glueDevEndpoints,
+		m.emrClusters,
 		m.appRunnerServices,
+		m.batchJobQueues,
 		m.ecsTaskDefinitions,
 		m.ecsClusters,
 		m.ecsExecTasks,
@@ -559,6 +569,12 @@ func (m *AWSGraphModule) collectBatchJobDefinitions(eg *errgroup.Group, c GraphC
 	}, &m.batchJobDefs)
 }
 
+func (m *AWSGraphModule) collectBatchJobQueues(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "Batch job queues", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewBatchJobQueueEnumerator(o, p, s)
+	}, &m.batchJobQueues)
+}
+
 func (m *AWSGraphModule) collectCodeInterpreters(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "Bedrock AgentCore code interpreters", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewBedrockCodeInterpreterEnumerator(o, p, s)
@@ -601,6 +617,12 @@ func (m *AWSGraphModule) collectGlueDevEndpoints(eg *errgroup.Group, c GraphConf
 	m.collectResources(eg, c, "Glue dev endpoints", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewGlueDevEndpointEnumerator(o, p, s)
 	}, &m.glueDevEndpoints)
+}
+
+func (m *AWSGraphModule) collectEMRClusters(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "EMR clusters", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewEMRClusterEnumerator(o, p, s)
+	}, &m.emrClusters)
 }
 
 func (m *AWSGraphModule) collectAppRunnerServices(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
@@ -647,7 +669,9 @@ func (m *AWSGraphModule) collectLambdaFunctions(eg *errgroup.Group, c GraphConfi
 
 func (m *AWSGraphModule) collectLaunchTemplates(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "EC2 launch templates", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
-		return enumeration.NewEC2LaunchTemplateEnumerator(o, p, s)
+		templates := enumeration.NewEC2LaunchTemplateEnumerator(o, p, s)
+		templates.ListGroups = m.Format == "escalation-solver-v1"
+		return templates
 	}, &m.launchTemplates)
 }
 
@@ -684,6 +708,9 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 	}
 
 	coverage := escalation.NewCoverageTracker()
+	if !m.AllRegions {
+		coverage.MarkPartialScan()
+	}
 	coverage.MarkIAMGAAD()
 	if m.gaadIncomplete {
 		coverage.RecordError("iam_gaad", incompleteGAADFile)

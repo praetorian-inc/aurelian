@@ -3,6 +3,7 @@ package escalation
 import (
 	"cmp"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -154,13 +155,18 @@ var awsResourceTypeToSolver = map[string]ResourceType{
 	"AWS::CodeBuild::Project":                ResourceTypeCodeBuildProject,
 	"AWS::ECS::TaskDefinition":               ResourceTypeECSTask,
 	"AWS::SQS::Queue":                        ResourceTypeSQSQueue,
+	"AWS::EMR::Cluster":                      ResourceTypeEMRCluster,
 	"AWS::SNS::Topic":                        ResourceTypeSNSTopic,
 	"AWS::KMS::Key":                          ResourceTypeKMSKey,
 	"AWS::Athena::WorkGroup":                 ResourceTypeAthenaWorkgroup,
 	"AWS::SageMaker::Space":                  ResourceTypeSageMakerSpace,
 	"AWS::Glue::Job":                         ResourceTypeGlueJob,
 	"AWS::AppRunner::Service":                ResourceTypeAppRunnerService,
+	"AWS::Batch::JobQueue":                   ResourceTypeBatchJobQueue,
 	"AWS::BedrockAgentCore::CodeInterpreter": ResourceTypeCodeInterpreter,
+	"AWS::BedrockAgentCore::Runtime":         ResourceTypeAgentRuntime,
+	"AWS::BedrockAgentCore::RuntimeEndpoint": ResourceTypeAgentRuntimeEndpoint,
+	"AWS::CloudFormation::Stack":             ResourceTypeCloudFormationStack,
 	"AWS::EC2::LaunchTemplate":               ResourceTypeEC2LaunchTemplate,
 	"AWS::Glue::DevEndpoint":                 ResourceTypeGlueDevEndpoint,
 	"AWS::SageMaker::NotebookInstance":       ResourceTypeSageMakerNotebookInstance,
@@ -493,11 +499,22 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 			facts = appendRuntimeRoleFact(facts, gaad, FactAppRunnerServiceRole, r.ARN, roleARN, "tasks.apprunner.amazonaws.com")
 		case "AWS::Athena::WorkGroup":
 			// Only Spark sessions run code as the role; SQL queries do not.
-			if engine, ok := extractProperty(r, "EngineVersion"); ok && engine != "" && !strings.Contains(engine, "Spark") {
+			engine, _ := extractProperty(r, "EngineVersion")
+			if engine != "" && !strings.Contains(engine, "Spark") {
 				return true
 			}
+			facts = appendSparkConnectFact(facts, r, engine)
 			roleARN, _ := extractProperty(r, "ExecutionRole")
 			facts = appendRuntimeRoleFact(facts, gaad, FactAthenaWorkgroupRole, r.ARN, roleARN, "athena.amazonaws.com")
+		case "AWS::EC2::LaunchTemplate":
+			latest, _ := extractProperty(r, "GroupLatestInstanceProfile")
+			for _, roleARN := range ipToRoles[latest] {
+				facts = appendRuntimeRoleFact(facts, gaad, FactLaunchTemplateLatestRole, r.ARN, roleARN, "ec2.amazonaws.com")
+			}
+			defaultRef, _ := extractProperty(r, "GroupDefaultInstanceProfile")
+			for _, roleARN := range ipToRoles[defaultRef] {
+				facts = appendRuntimeRoleFact(facts, gaad, FactLaunchTemplateDefaultRole, r.ARN, roleARN, "ec2.amazonaws.com")
+			}
 		case "AWS::SageMaker::Space":
 			roleARN, _ := extractProperty(r, "ExecutionRole")
 			if roleARN == "" {
@@ -524,6 +541,8 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 		case "AWS::Glue::DevEndpoint":
 			roleARN, _ := extractProperty(r, "RoleArn")
 			facts = appendRuntimeRoleFact(facts, gaad, FactGlueEndpointRole, r.ARN, roleARN, "glue.amazonaws.com")
+		case "AWS::EMR::Cluster":
+			facts = appendEMRFacts(facts, gaad, r, ipToRoles)
 		case "AWS::Glue::Job":
 			role, _ := extractProperty(r, "Role")
 			facts = appendRuntimeRoleFact(facts, gaad, FactGlueJobRole, r.ARN, roleARNByNameOrARN(gaad, role), "glue.amazonaws.com")
@@ -710,6 +729,8 @@ func CollectResourcePolicies(resources store.Map[output.AWSResource]) []Resource
 // Coverage semantics: true = attempted (even if zero results), false/absent =
 // not attempted. Errors record partial failures.
 type CoverageTracker struct {
+	partialScan bool
+
 	coverage CollectionCoverage
 	errors   []CollectionError
 }
@@ -777,9 +798,37 @@ func (ct *CoverageTracker) RecordUnreadPolicy(resource output.AWSResource, err e
 	ct.RecordError(cmp.Or(policySources[resource.ResourceType], resource.ResourceType), fmt.Sprintf("%s: %v", id, err), resource.Region)
 }
 
+// globalCoverageFlags names, by JSON name, the coverage flags of sources that AWS
+// serves once per account. A scan of a few regions reads them completely. A flag
+// that is not listed counts as regional. S3 is regional here, because the buckets
+// are listed per scanned region.
+var globalCoverageFlags = []string{
+	"iam_gaad", // iam:GetAccountAuthorizationDetails
+}
+
+// MarkPartialScan records that the scan may have left out regions of the account.
+// Build then reports only the flags in globalCoverageFlags, whatever was marked: a
+// flag for a regional source would hide that data of the other regions is missing.
+func (ct *CoverageTracker) MarkPartialScan() { ct.partialScan = true }
+
 // Build returns the current coverage state.
 func (ct *CoverageTracker) Build() *CollectionCoverage {
-	return &ct.coverage
+	if !ct.partialScan {
+		return &ct.coverage
+	}
+	reported := ct.coverage
+	flags := reflect.ValueOf(&reported).Elem()
+	for i := range flags.NumField() {
+		if !slices.Contains(globalCoverageFlags, coverageFlagName(flags.Type().Field(i))) {
+			flags.Field(i).SetZero()
+		}
+	}
+	return &reported
+}
+
+func coverageFlagName(field reflect.StructField) string {
+	name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
+	return name
 }
 
 // Errors returns any collection errors recorded.
