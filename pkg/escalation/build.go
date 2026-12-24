@@ -77,25 +77,16 @@ func assumingServices(statement types.PolicyStatement) []string {
 		return nil
 	}
 	var services []string
-	if statement.Principal.Service != nil && coversSTSAction(statement, "sts:AssumeRole") {
+	if statement.Principal.Service != nil && coversAction(statement, "sts:AssumeRole") {
 		for _, service := range *statement.Principal.Service {
 			services = append(services, strings.TrimSuffix(strings.ToLower(service), ".cn"))
 		}
 	}
-	if statement.Principal.Federated != nil && coversSTSAction(statement, "sts:AssumeRoleWithWebIdentity") &&
+	if statement.Principal.Federated != nil && coversAction(statement, "sts:AssumeRoleWithWebIdentity") &&
 		slices.ContainsFunc(*statement.Principal.Federated, func(p string) bool { return p == "*" || isIdentityPoolService(p) }) {
 		services = append(services, identityPoolService)
 	}
 	return services
-}
-
-// coversSTSAction reports whether the Action or NotAction of a statement covers action.
-func coversSTSAction(statement types.PolicyStatement, action string) bool {
-	matches := func(pattern string) bool { return iam.MatchesPattern(pattern, action) }
-	if statement.Action != nil {
-		return slices.ContainsFunc(*statement.Action, matches)
-	}
-	return statement.NotAction != nil && !slices.ContainsFunc(*statement.NotAction, matches)
 }
 
 // isIdentityPoolService also recognizes the names of other partitions, such as
@@ -411,33 +402,7 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 	gaad.Roles.Range(func(_ string, r types.RoleDetail) bool {
 		facts = append(facts, serviceTrustFacts(r)...)
 		facts = append(facts, unrepresentedTrustFacts(r)...)
-		if r.AssumeRolePolicyDocument.Statement == nil {
-			return true
-		}
-		for _, stmt := range *r.AssumeRolePolicyDocument.Statement {
-			if !strings.EqualFold(stmt.Effect, "Allow") {
-				continue
-			}
-			// Per-statement scope: dedup within a statement only (ExtractPrincipals
-			// returns "*" 4 times). Cross-statement duplicates are kept because each
-			// statement has its own Effect/Condition context.
-			seen := make(map[string]bool)
-			for _, p := range stmt.ExtractPrincipals() {
-				if p == "" || seen[p] {
-					continue
-				}
-				if p != "*" && !arn.IsARN(p) {
-					continue
-				}
-				seen[p] = true
-				facts = append(facts, StructuralFact{
-					Type:       FactTrustRelationship,
-					From:       r.Arn,
-					To:         p,
-					Confidence: 1.0,
-				})
-			}
-		}
+		facts = append(facts, trustFacts(r)...)
 		return true
 	})
 
@@ -870,6 +835,10 @@ func (ct *CoverageTracker) MarkAttempted(resourceType string) {
 		ct.coverage.SNSTopicPolicies = true
 	case "AWS::KMS::Key":
 		ct.coverage.KMSKeyPolicies = true
+	case "AWS::DynamoDB::Table":
+		ct.coverage.DynamoDBTablePolicies = true
+	case "AWS::SecretsManager::Secret":
+		ct.coverage.SecretPolicies = true
 	}
 }
 
@@ -892,6 +861,8 @@ var policySources = map[string]string{
 	"AWS::EFS::FileSystem":           "efs_file_system_policies",
 	"AWS::OpenSearchService::Domain": "opensearch_domain_policies",
 	"AWS::Elasticsearch::Domain":     "elasticsearch_domain_policies",
+	"AWS::DynamoDB::Table":           "dynamodb_table_policies",
+	"AWS::SecretsManager::Secret":    "secretsmanager_secret_policies",
 }
 
 // RecordUnreadPolicy records that the resource policy of a resource could not be

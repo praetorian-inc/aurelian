@@ -405,7 +405,7 @@ func TestTerraformPlanRecordsUnknownInstance(t *testing.T) {
 	requireUnknown(t, snapshotFromPlan(t, nil, planResource{address: "aws_instance.node"}), "id")
 	requireUnknown(t, snapshotFromPlan(t, nil, planResource{
 		address: "aws_instance.node", values: map[string]any{"tags": map[string]any{terraformInstanceIDTag: "i-0123456789abcdef0"}},
-		refs: map[string][]string{"iam_instance_profile": {"var.profile"}},
+		refs: map[string][]string{"iam_instance_profile": {"aws_iam_instance_profile.node.id", "aws_iam_instance_profile.node"}},
 	}), "iam_instance_profile")
 }
 

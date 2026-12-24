@@ -437,7 +437,6 @@ var escalationExtraResourceTypes = []string{
 	"AWS::ECS::TaskDefinition",
 	"AWS::Athena::WorkGroup",
 	"AWS::SageMaker::Space",
-	"AWS::DynamoDB::Table",
 }
 
 func (m *AWSGraphModule) collectResourcesWithPolicies(eg *errgroup.Group, c GraphConfig, collector *resourcepolicies.ResourcePolicyCollector, resolvedRegions []string, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {

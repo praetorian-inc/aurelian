@@ -13,13 +13,14 @@ import (
 const policyVariable = '\x00'
 
 // subresourceSeparators has the types whose policy also covers what is inside
-// the resource: the objects of a bucket, the indexes of a domain, and the
-// aliases and versions of a function.
+// the resource: the objects of a bucket, the indexes of a domain or a table, and
+// the aliases and versions of a function.
 var subresourceSeparators = map[string]string{
 	"AWS::S3::Bucket":                "/",
 	"AWS::OpenSearchService::Domain": "/",
 	"AWS::Elasticsearch::Domain":     "/",
 	"AWS::Lambda::Function":          ":",
+	"AWS::DynamoDB::Table":           "/index/",
 }
 
 // scopedResource is a resource pattern that a statement of a resource policy

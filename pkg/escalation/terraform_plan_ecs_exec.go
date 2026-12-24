@@ -1,6 +1,7 @@
 package escalation
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"strings"
@@ -16,8 +17,8 @@ const terraformTaskIDTag = "aurelian:simulated-task-id"
 // accepts ECS Exec. A plan does not contain the tasks themselves. It needs the
 // task definitions in the snapshot, and their ARNs by address in arns.
 func appendTerraformECSExecTasks(snapshot *CollectionSnapshot, planned []terraformResource, configured map[string]terraformConfigResource, arns map[string]string, opts TerraformPlanOptions) {
-	clusterARN := func(name string) string {
-		return fmt.Sprintf("arn:%s:ecs:%s:%s:cluster/%s", opts.Partition, opts.Region, opts.AccountID, name)
+	clusterARN := func(name, region string) string {
+		return fmt.Sprintf("arn:%s:ecs:%s:%s:cluster/%s", opts.Partition, region, opts.AccountID, name)
 	}
 	// A service can name the same cluster or definition by several attributes.
 	arns = maps.Clone(arns)
@@ -26,7 +27,7 @@ func appendTerraformECSExecTasks(snapshot *CollectionSnapshot, planned []terrafo
 		var attributes []string
 		switch name := stringValue(resource.Values, "name"); {
 		case resource.Type == "aws_ecs_cluster" && name != "":
-			target, attributes = clusterARN(name), []string{"id", "name"}
+			target, attributes = clusterARN(name, cmp.Or(stringValue(resource.Values, "region"), opts.Region)), []string{"id", "name"}
 		case resource.Type == "aws_ecs_task_definition" && arns[resource.Address] != "":
 			target, attributes = arns[resource.Address], []string{"id", "arn_without_revision", "family", "revision"}
 		default:
@@ -47,6 +48,11 @@ func appendTerraformECSExecTasks(snapshot *CollectionSnapshot, planned []terrafo
 
 	for _, resource := range planned {
 		if resource.Type != "aws_ecs_service" {
+			continue
+		}
+		config, hasConfig := configured[resource.Address]
+		opts, ok := opts.inRegionOf(snapshot, resource, config)
+		if !ok {
 			continue
 		}
 		unknown := func(field, reason string) { appendTerraformUnknown(snapshot, resource.Address, field, reason) }
@@ -75,7 +81,6 @@ func appendTerraformECSExecTasks(snapshot *CollectionSnapshot, planned []terrafo
 			continue
 		}
 
-		config, hasConfig := configured[resource.Address]
 		cluster, ok := resolveTerraformReference(resource, config, "cluster", arns)
 		if _, isSet := config.Expressions["cluster"]; !ok && hasConfig && !isSet {
 			cluster, ok = "default", true
@@ -85,7 +90,7 @@ func appendTerraformECSExecTasks(snapshot *CollectionSnapshot, planned []terrafo
 			continue
 		}
 		if !strings.HasPrefix(cluster, "arn:") {
-			cluster = clusterARN(cluster)
+			cluster = clusterARN(cluster, opts.Region)
 		}
 
 		definition, _ := resolveTerraformReference(resource, config, "task_definition", arns)

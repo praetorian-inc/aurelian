@@ -17,7 +17,7 @@ func TestResourcePolicyCollector_SupportedResourceTypes(t *testing.T) {
 	c := New(plugin.AWSCommonRecon{})
 	types := c.SupportedResourceTypes()
 
-	assert.Len(t, types, 7)
+	assert.Len(t, types, 9)
 
 	expected := []string{
 		"AWS::S3::Bucket",
@@ -27,6 +27,8 @@ func TestResourcePolicyCollector_SupportedResourceTypes(t *testing.T) {
 		"AWS::EFS::FileSystem",
 		"AWS::OpenSearchService::Domain",
 		"AWS::Elasticsearch::Domain",
+		"AWS::DynamoDB::Table",
+		"AWS::SecretsManager::Secret",
 	}
 	for _, e := range expected {
 		assert.Contains(t, types, e)

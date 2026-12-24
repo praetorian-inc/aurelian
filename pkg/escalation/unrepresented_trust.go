@@ -59,6 +59,6 @@ func unrepresentedTrustFacts(role types.RoleDetail) []StructuralFact {
 // credentials for the role. Others, such as sts:TagSession, do not.
 func coversAssumeRole(statement types.PolicyStatement) bool {
 	return slices.ContainsFunc([]string{"sts:AssumeRole", "sts:AssumeRoleWithSAML", "sts:AssumeRoleWithWebIdentity"}, func(action string) bool {
-		return coversSTSAction(statement, action)
+		return coversAction(statement, action)
 	})
 }

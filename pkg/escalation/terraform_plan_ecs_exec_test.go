@@ -75,6 +75,19 @@ func TestTerraformPlanECSExec(t *testing.T) {
 		})
 	}
 
+	t.Run("region of the service", func(t *testing.T) {
+		model, err := convert(t, fields(exec, tag, one, `"region":"eu-west-1"`, `"cluster":"web"`, definition), "")
+		require.NoError(t, err)
+		task := "arn:aws:ecs:eu-west-1:111111111111:task/web" + taskID
+		var got []string
+		for _, fact := range model.StructuralFacts {
+			if fact.From == task {
+				got = append(got, fact.To)
+			}
+		}
+		assert.ElementsMatch(t, []string{taskRole, "arn:aws:ecs:eu-west-1:111111111111:cluster/web"}, got)
+	})
+
 	for name, tc := range map[string]struct {
 		service     []string
 		expressions string
@@ -85,6 +98,7 @@ func TestTerraformPlanECSExec(t *testing.T) {
 		"number of tasks":            {fields(exec, tag, cluster, definition), "", "desired_count"},
 		"cluster":                    {fields(exec, tag, one, definition), `"cluster":{"references":["var.cluster"]}`, "cluster"},
 		"task definition":            {fields(exec, tag, one, cluster), `"task_definition":{"references":["var.definition"]}`, "task_definition"},
+		"region":                     {fields(exec, tag, one, cluster, definition), `"region":{"references":["terraform_data.r.output","terraform_data.r"]}`, "region"},
 		"definition not in the plan": {fields(exec, tag, one, cluster, `"task_definition":"other:4"`), "", "task_definition"},
 	} {
 		t.Run("unknown "+name, func(t *testing.T) {
