@@ -82,8 +82,9 @@ func processResourcePolicy(resource output.AWSResource, state *AnalyzerState, ev
 			continue
 		}
 		for _, service := range *stmt.Principal.Service {
-			for _, action := range *stmt.Action {
-				if !iam.IsPrivEscAction(action) {
+			for _, written := range *stmt.Action {
+				action, ok := iam.PrivEscActionName(written)
+				if !ok {
 					continue
 				}
 
@@ -213,8 +214,9 @@ func generatePrincipalEvalRequests(
 		return
 	}
 
-	for _, action := range allActions {
-		if !iam.IsPrivEscAction(action) {
+	for _, written := range allActions {
+		action, ok := iam.PrivEscActionName(written)
+		if !ok {
 			continue
 		}
 

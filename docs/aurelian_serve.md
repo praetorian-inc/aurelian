@@ -23,6 +23,10 @@ the action, not whether cross-account or resource-policy grants apply.
 Solver callers should treat results as identity-layer reachability, not
 full IAM authorization decisions.
 
+A permissions boundary whose content is not in the GAAD file is ignored. Results
+for such a principal name it in "unread_boundary": it may deny an action that is
+reported as allowed.
+
 ```
 aurelian serve [flags]
 ```

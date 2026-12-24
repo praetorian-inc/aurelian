@@ -39,6 +39,8 @@ func (s *stubState) LookupPrincipalStatements(principalArn string) (identity, bo
 	return p.identity, p.boundary
 }
 
+func (s *stubState) UnreadBoundary(string) string { return "" }
+
 func (s *stubState) LookupServicePrincipalStatements(servicePrincipal string) *types.PolicyStatementList {
 	return nil
 }
