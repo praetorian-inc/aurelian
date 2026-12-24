@@ -11,7 +11,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/model"
 )
 
-const ModelVersion = "1.1"
+const ModelVersion = "1.4"
 
 // Model is the top-level escalation-solver input (model-v1.schema.json).
 // It implements model.SingleObjectOutput so the JSON formatter writes it as
@@ -25,7 +25,9 @@ type Model struct {
 	Principals         []Principal         `json:"principals"`
 	Resources          []Resource          `json:"resources,omitempty"`
 	PermissionSource   PermissionSource    `json:"permission_source"`
+	ManagedPolicies    []ManagedPolicy     `json:"managed_policies,omitempty"`
 	ResourcePolicies   []ResourcePolicy    `json:"resource_policies,omitempty"`
+	IdentitySources    []IdentitySources   `json:"identity_sources,omitempty"`
 	StructuralFacts    []StructuralFact    `json:"structural_facts,omitempty"`
 	Goal               Goal                `json:"goal"`
 	Config             *SolverConfig       `json:"config,omitempty"`

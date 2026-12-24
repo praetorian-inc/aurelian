@@ -63,6 +63,8 @@ func applyTerraformIAMState(snapshot *CollectionSnapshot, resource terraformReso
 		editUser(snapshot, resource, "user", func(u *types.UserDetail) { u.HasLoginProfile = &hasLoginProfile })
 	case "aws_iam_openid_connect_provider":
 		addTerraformOIDCProvider(snapshot, resource, partition)
+	case "aws_iam_saml_provider":
+		addTerraformSAMLProvider(snapshot, resource, partition)
 	case "aws_iam_instance_profile":
 		addTerraformInstanceProfile(snapshot, resource, arns)
 	default:
@@ -125,6 +127,15 @@ func addTerraformOIDCProvider(snapshot *CollectionSnapshot, resource terraformRe
 	snapshot.OIDCProviders = append(snapshot.OIDCProviders, types.OIDCProvider{
 		ARN: fmt.Sprintf("arn:%s:iam::%s:oidc-provider/%s", partition, snapshot.GAAD.AccountID, name), ClientIDs: clientIDs,
 	})
+}
+
+func addTerraformSAMLProvider(snapshot *CollectionSnapshot, resource terraformResource, partition string) {
+	name := stringValue(resource.Values, "name")
+	if name == "" {
+		appendTerraformUnknown(snapshot, resource.Address, "name", "name is unknown after plan")
+		return
+	}
+	snapshot.SAMLProviders = append(snapshot.SAMLProviders, fmt.Sprintf("arn:%s:iam::%s:saml-provider/%s", partition, snapshot.GAAD.AccountID, name))
 }
 
 func addTerraformInstanceProfile(snapshot *CollectionSnapshot, resource terraformResource, arns map[string]string) {
