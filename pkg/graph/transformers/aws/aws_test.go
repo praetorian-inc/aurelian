@@ -741,3 +741,12 @@ func TestToNeo4jArrayHandlesObjects(t *testing.T) {
 	assert.Contains(t, jsonStr, "key")
 	assert.Contains(t, jsonStr, "value1")
 }
+
+func TestRelationshipFromAWSIAMRelationship_UnreadBoundary(t *testing.T) {
+	const boundary = "arn:aws:iam::111111111111:policy/unread"
+	rel := output.AWSIAMRelationship{Action: "iam:PassRole", UnreadBoundary: boundary}
+	assert.Equal(t, map[string]interface{}{"action": "iam:PassRole", "unread_boundary": boundary}, RelationshipFromAWSIAMRelationship(rel).Properties)
+
+	rel.UnreadBoundary = ""
+	assert.Equal(t, map[string]interface{}{"action": "iam:PassRole"}, RelationshipFromAWSIAMRelationship(rel).Properties)
+}

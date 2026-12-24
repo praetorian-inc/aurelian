@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+
+	"github.com/praetorian-inc/aurelian/pkg/escalation"
 )
 
 // Protocol version advertised by this evaluator.
@@ -92,12 +94,9 @@ type ListGrantsEntry struct {
 	EffectiveStatements []ListGrantsStatement `json:"effective_statements"`
 }
 
-// ListGrantsStatement is a single effective statement in a list_grants response.
-type ListGrantsStatement struct {
-	Effect   string `json:"effect"`
-	Action   string `json:"action"`
-	Resource string `json:"resource"`
-}
+// ListGrantsStatement is a single effective statement in a list_grants response, in
+// the form that the solver model has.
+type ListGrantsStatement = escalation.PolicyStatement
 
 // ListGrantsResponse is the response to list_grants.
 type ListGrantsResponse struct {

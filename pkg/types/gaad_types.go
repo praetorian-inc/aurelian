@@ -1,6 +1,7 @@
 package types
 
 import (
+	"cmp"
 	"encoding/json"
 
 	"github.com/praetorian-inc/aurelian/pkg/model"
@@ -212,4 +213,16 @@ func (a *AuthorizationAccountDetails) ResolveManagedPolicyStatements(policyArn s
 		return nil
 	}
 	return doc.Statement
+}
+
+// UnreadBoundary returns the ARN of the permissions boundary of a user or role if
+// the content of the boundary was not read, and "" otherwise.
+func (a *AuthorizationAccountDetails) UnreadBoundary(principalARN string) string {
+	user, _ := a.Users.Get(principalARN)
+	role, _ := a.Roles.Get(principalARN)
+	boundary := cmp.Or(user.PermissionsBoundary.PolicyArn, role.PermissionsBoundary.PolicyArn)
+	if boundary == "" || a.ResolveManagedPolicyStatements(boundary) != nil {
+		return ""
+	}
+	return boundary
 }

@@ -11,7 +11,8 @@ import (
 )
 
 // terraformReplayOutput is the plan output that states account history
-// Terraform cannot author, such as non-default managed policy versions.
+// Terraform cannot author, such as non-default managed policy versions. It may
+// also state the organizational units above the account (terraformAccountParents).
 const terraformReplayOutput = "aurelian_synthetic_snapshot_v1"
 
 // applyTerraformIAMState adds the state that planned IAM resources attach to

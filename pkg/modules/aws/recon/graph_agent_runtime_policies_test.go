@@ -22,6 +22,7 @@ func TestGraphCollectsAgentRuntimePolicies(t *testing.T) {
 	const runtime = "arn:aws:bedrock-agentcore:us-east-1:111111111111:runtime/agent-1"
 	const endpoint = runtime + "/runtime-endpoint/DEFAULT"
 	const shared = runtime + "/runtime-endpoint/shared"
+	const plain = runtime + "/runtime-endpoint/plain"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, _ := io.ReadAll(r.Body)
 		body := string(data)
@@ -35,7 +36,10 @@ func TestGraphCollectsAgentRuntimePolicies(t *testing.T) {
 		case r.URL.Path == "/runtimes/agent-1/":
 			_, _ = fmt.Fprintf(w, `{"agentRuntimeId": "agent-1", "agentRuntimeArn": %q, "roleArn": "arn:aws:iam::111111111111:role/agent", "metadataConfiguration": {"requireMMDSV2": true}}`, runtime)
 		case r.URL.Path == "/runtimes/agent-1/runtime-endpoints/":
-			_, _ = fmt.Fprintf(w, `{"runtimeEndpoints": [{"name": "DEFAULT", "agentRuntimeEndpointArn": %q}, {"name": "shared", "agentRuntimeEndpointArn": %q}]}`, endpoint, shared)
+			_, _ = fmt.Fprintf(w, `{"runtimeEndpoints": [{"name": "DEFAULT", "agentRuntimeEndpointArn": %q}, {"name": "shared", "agentRuntimeEndpointArn": %q}, {"name": "plain", "agentRuntimeEndpointArn": %q}]}`, endpoint, shared, plain)
+		case r.URL.Path == "/resourcepolicy/"+plain:
+			w.Header().Set("X-Amzn-ErrorType", "ResourceNotFoundException")
+			w.WriteHeader(http.StatusNotFound)
 		case r.URL.Path == "/resourcepolicy/"+runtime, r.URL.Path == "/resourcepolicy/"+shared:
 			_, _ = fmt.Fprint(w, `{"policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"222222222222\"}, \"Action\": \"*\", \"Resource\": \"*\"}]}"}`)
 		default:
@@ -75,13 +79,18 @@ func TestGraphCollectsAgentRuntimePolicies(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	var policies []string
+	policies := map[string]string{}
 	for _, p := range got.ResourcePolicies {
-		policies = append(policies, p.Resource)
+		policy, err := json.Marshal(p.Policy)
+		require.NoError(t, err)
+		policies[p.Resource] = string(policy)
 	}
-	assert.ElementsMatch(t, []string{runtime, shared}, policies)
+	require.Len(t, policies, 3, "none for the endpoint whose policy was denied")
+	assert.Contains(t, policies[runtime], "222222222222")
+	assert.Contains(t, policies[shared], "222222222222")
+	assert.JSONEq(t, `{"Version": "2012-10-17", "Statement": []}`, policies[plain])
 	// The endpoints keep the link to their runtime, with or without a policy.
-	for _, arn := range []string{endpoint, shared} {
+	for _, arn := range []string{endpoint, shared, plain} {
 		assert.Contains(t, got.StructuralFacts, escalation.StructuralFact{Type: escalation.FactBedrockRuntimeEndpoint, From: runtime, To: arn, Confidence: 1})
 	}
 	assert.Contains(t, got.Resources, escalation.Resource{ARN: runtime, Type: "bedrock_agentcore_runtime", Account: "111111111111"})
@@ -91,9 +100,8 @@ func TestGraphCollectsAgentRuntimePolicies(t *testing.T) {
 	var unread []string
 	for _, e := range got.CollectionErrors {
 		if e.Source == "bedrock_agentcore_runtime_policies" {
-			unread = append(unread, e.Error)
+			unread = append(unread, e.Resources...)
 		}
 	}
-	require.Len(t, unread, 1)
-	assert.Contains(t, unread[0], endpoint+": ")
+	assert.Equal(t, []string{endpoint}, unread)
 }
