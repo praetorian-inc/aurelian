@@ -6,7 +6,11 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/output"
 )
 
-func appendTerraformECSCluster(snapshot *CollectionSnapshot, resource terraformResource, opts TerraformPlanOptions) {
+func appendTerraformECSCluster(snapshot *CollectionSnapshot, resource terraformResource, config terraformConfigResource, opts TerraformPlanOptions) {
+	opts, ok := opts.inRegionOf(snapshot, resource, config)
+	if !ok {
+		return
+	}
 	name := stringValue(resource.Values, "name")
 	if name == "" {
 		// Without this cluster, the list of clusters would look complete.

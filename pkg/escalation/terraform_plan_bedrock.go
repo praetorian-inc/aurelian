@@ -13,6 +13,10 @@ const terraformCodeInterpreterIDTag = "aurelian:simulated-code-interpreter-id"
 // appendTerraformCodeInterpreter reads a planned Bedrock AgentCore code
 // interpreter with the role that its sessions run as.
 func appendTerraformCodeInterpreter(snapshot *CollectionSnapshot, resource terraformResource, config terraformConfigResource, arns map[string]string, opts TerraformPlanOptions) {
+	opts, ok := opts.inRegionOf(snapshot, resource, config)
+	if !ok {
+		return
+	}
 	id := stringValue(resource.Values, "code_interpreter_id")
 	if id == "" {
 		tags, _ := resource.Values["tags"].(map[string]any)

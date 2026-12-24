@@ -3,8 +3,10 @@ package escalation
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -189,4 +191,36 @@ func TestTerraformPlanDeliveryInsideAModule(t *testing.T) {
 }`)
 	_, unknown = planDelivery(t, repeated)
 	require.Equal(t, []string{"event_source_arn"}, unknown)
+}
+
+// A topic can call a function in another region. Every ARN has the region of its
+// own resource, not the one from the command line.
+func TestTerraformPlanDeliveryUsesTheRegionOfEachResource(t *testing.T) {
+	snapshot, err := CollectionSnapshotFromTerraformPlan([]byte(`{"format_version":"1.2","planned_values":{"root_module":{"resources":[
+		{"address":"aws_iam_user.u","type":"aws_iam_user","values":{"name":"u"}},
+		{"address":"aws_lambda_function.f","type":"aws_lambda_function","values":{"region":"eu-west-1","function_name":"f","role":"arn:aws:iam::111111111111:role/r"}},
+		{"address":"aws_sqs_queue.q","type":"aws_sqs_queue","values":{"region":"eu-west-1","name":"q"}},
+		{"address":"aws_sns_topic.t","type":"aws_sns_topic","values":{"region":"us-west-2","name":"t"}},
+		{"address":"aws_lambda_event_source_mapping.m","type":"aws_lambda_event_source_mapping","values":{"region":"eu-west-1","enabled":true,"function_name":"f"}},
+		{"address":"aws_sns_topic_subscription.s","type":"aws_sns_topic_subscription","values":{"region":"us-west-2","protocol":"lambda"}}
+	]}},"configuration":{"root_module":{"resources":[
+		{"address":"aws_lambda_event_source_mapping.m","expressions":{"enabled":{},"event_source_arn":{"references":["aws_sqs_queue.q.arn","aws_sqs_queue.q"]},"function_name":{}}},
+		{"address":"aws_sns_topic_subscription.s","expressions":{"topic_arn":{"references":["aws_sns_topic.t.arn","aws_sns_topic.t"]},"endpoint":{"references":["aws_lambda_function.f.arn","aws_lambda_function.f"]}}}
+	]}}}`), TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"})
+	require.NoError(t, err)
+	assert.Empty(t, snapshot.Unknowns)
+	model, err := snapshot.Assemble()
+	require.NoError(t, err)
+
+	links := make(map[string]string)
+	for _, fact := range model.StructuralFacts {
+		if strings.HasSuffix(fact.From, ":q") || strings.HasSuffix(fact.From, ":t") {
+			links[fact.From] = fact.To
+		}
+	}
+	const function = "arn:aws:lambda:eu-west-1:111111111111:function:f"
+	assert.Equal(t, map[string]string{
+		"arn:aws:sqs:eu-west-1:111111111111:q": function,
+		"arn:aws:sns:us-west-2:111111111111:t": function,
+	}, links)
 }

@@ -26,14 +26,22 @@ func addTerraformDelivery(snapshot *CollectionSnapshot, planned []terraformResou
 	unknown := func(resource terraformResource, field, reason string) {
 		snapshot.Unknowns = append(snapshot.Unknowns, CollectionUnknown{Address: resource.Address, Field: field, Reason: reason, SecurityCritical: true})
 	}
-	add := func(resource output.AWSResource) {
+	add := func(resource output.AWSResource, opts TerraformPlanOptions) {
 		resource.AccountRef, resource.Region = opts.AccountID, opts.Region
 		snapshot.Resources = append(snapshot.Resources, resource)
 	}
 
 	sources, functions := map[string]string{}, map[string]string{} // by address and attribute
 	for _, resource := range planned {
-		if source, ok := terraformDeliverySources[resource.Type]; ok {
+		source, isSource := terraformDeliverySources[resource.Type]
+		if !isSource && resource.Type != "aws_lambda_function" {
+			continue
+		}
+		opts, ok := opts.inRegionOf(snapshot, resource, configured[resource.Address])
+		if !ok {
+			continue
+		}
+		if isSource {
 			name, sourceARN := stringValue(resource.Values, "name"), stringValue(resource.Values, "arn")
 			if sourceARN == "" && name != "" {
 				sourceARN = fmt.Sprintf(source.ARNFormat, opts.Partition, opts.Region, opts.AccountID, name)
@@ -45,17 +53,24 @@ func addTerraformDelivery(snapshot *CollectionSnapshot, planned []terraformResou
 			for attribute, suffix := range source.Attributes {
 				sources[resource.Address+"."+attribute] = sourceARN + suffix
 			}
-			add(output.AWSResource{ResourceType: source.AWSResourceType, ResourceID: name, ARN: sourceARN})
+			add(output.AWSResource{ResourceType: source.AWSResourceType, ResourceID: name, ARN: sourceARN}, opts)
 		}
 		if name := stringValue(resource.Values, "function_name"); resource.Type == "aws_lambda_function" && name != "" {
 			for _, attribute := range []string{"arn", "qualified_arn", "function_name", "id"} {
-				functions[resource.Address+"."+attribute] = name
+				functions[resource.Address+"."+attribute] = terraformFunctionARN(name, opts)
 			}
 		}
 	}
 
 	for _, resource := range planned {
 		config, isConfigured := configured[resource.Address]
+		if resource.Type != "aws_lambda_event_source_mapping" && resource.Type != "aws_sns_topic_subscription" {
+			continue
+		}
+		opts, ok := opts.inRegionOf(snapshot, resource, config)
+		if !ok {
+			continue
+		}
 		switch resource.Type {
 		case "aws_lambda_event_source_mapping":
 			enabled, known := resource.Values["enabled"].(bool)
@@ -83,7 +98,7 @@ func addTerraformDelivery(snapshot *CollectionSnapshot, planned []terraformResou
 			}
 			add(output.AWSResource{ResourceType: "AWS::Lambda::EventSourceMapping", ResourceID: resource.Address, Properties: map[string]any{
 				"EventSourceArn": source, "FunctionArn": terraformFunctionARN(function, opts), "State": "Enabled",
-			}})
+			}}, opts)
 		case "aws_sns_topic_subscription":
 			protocol := stringValue(resource.Values, "protocol")
 			if protocol == "" {
@@ -104,7 +119,7 @@ func addTerraformDelivery(snapshot *CollectionSnapshot, planned []terraformResou
 			}
 			add(output.AWSResource{ResourceType: "AWS::SNS::Subscription", ResourceID: resource.Address, Properties: map[string]any{
 				"TopicArn": topic, "Protocol": protocol, "Endpoint": terraformFunctionARN(function, opts),
-			}})
+			}}, opts)
 		}
 	}
 }

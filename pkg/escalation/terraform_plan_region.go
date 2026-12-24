@@ -6,6 +6,10 @@ import (
 	"strings"
 )
 
+type terraformConfigProvider struct {
+	Expressions map[string]json.RawMessage `json:"expressions"`
+}
+
 // inRegionOf returns the options with the region of a planned resource. It returns
 // false after it reported a region that is unknown. Only newer versions of the AWS
 // provider plan a region for each resource.

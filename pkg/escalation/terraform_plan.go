@@ -27,13 +27,10 @@ type terraformPlan struct {
 		} `json:"outputs"`
 	} `json:"planned_values"`
 	Configuration struct {
-		RootModule     terraformConfigModule              `json:"root_module"`
+		RootModule terraformConfigModule `json:"root_module"`
+
 		ProviderConfig map[string]terraformConfigProvider `json:"provider_config"`
 	} `json:"configuration"`
-}
-
-type terraformConfigProvider struct {
-	Expressions map[string]json.RawMessage `json:"expressions"`
 }
 
 type terraformModule struct {
@@ -143,7 +140,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	for _, resource := range planned {
 		switch resource.Type {
 		case "aws_ecs_cluster":
-			appendTerraformECSCluster(snapshot, resource, opts)
+			appendTerraformECSCluster(snapshot, resource, configured[resource.Address], opts)
 		case "aws_iam_user":
 			name, ok := knownTerraformIAMName(snapshot, resource)
 			if !ok {
