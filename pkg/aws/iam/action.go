@@ -19,6 +19,11 @@ func IsPrivEscAction(action string) bool {
 	return slices.Contains(privEscActions, action)
 }
 
+// PrivEscActions returns the actions for which IsPrivEscAction is true, spelled as
+// AWS does. Offline analysis finds the actions of a wildcard in this list, so that
+// it does not need the AWS Policy Generator endpoint.
+func PrivEscActions() []string { return slices.Clone(privEscActions) }
+
 var privEscActions = []string{
 	// Amplify
 	"amplify:CreateApp",

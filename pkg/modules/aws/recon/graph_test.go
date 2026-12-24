@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/praetorian-inc/aurelian/pkg/aws/enumeration"
@@ -263,6 +264,32 @@ func TestCollectInputs_OfflineMode(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, m.gaadData)
 	assert.Equal(t, "123456789012", m.gaadData.AccountID)
+}
+
+// Offline analysis finds the permissions behind a wildcard as well as those that a
+// policy names in full.
+func TestOfflineAnalysisExpandsWildcards(t *testing.T) {
+	const statement = `{"Effect": "Allow", %s, "Resource": "*"}`
+	var roles []string
+	for name, actions := range map[string]string{
+		"named": `"Action": "iam:AttachRolePolicy"`, "service": `"Action": "iam:*"`, "all": `"Action": "*"`,
+		"others": `"NotAction": "s3:*"`, "without": `"NotAction": "iam:*"`,
+	} {
+		roles = append(roles, fmt.Sprintf(`{"Arn": "arn:aws:iam::111111111111:role/%[1]s", "RoleName": "%[1]s",
+			"RolePolicyList": [{"PolicyName": "p", "PolicyDocument": {"Statement": [%[2]s]}}]}`, name, fmt.Sprintf(statement, actions)))
+	}
+	m := &AWSGraphModule{}
+	m.log = plugin.NewLogger(nil, true, true)
+	m.Offline = true
+	m.GAADFile = filepath.Join(t.TempDir(), "gaad.json")
+	require.NoError(t, os.WriteFile(m.GAADFile, []byte(`{"RoleDetailList": [`+strings.Join(roles, ",")+`]}`), 0o600))
+	require.NoError(t, m.collectInputs())
+	require.NoError(t, m.analyzeIAMPermissions())
+
+	for role, want := range map[string]bool{"named": true, "service": true, "all": true, "others": true, "without": false} {
+		_, found := m.relationships.Get("arn:aws:iam::111111111111:role/" + role + "|iam:AttachRolePolicy|arn:aws:iam::111111111111:role/named")
+		assert.Equal(t, want, found, role)
+	}
 }
 
 // An offline model must use the login profiles, service trust and SCPs that its
