@@ -49,3 +49,47 @@ func TestEvaluator_UnreadBoundary(t *testing.T) {
 		})
 	}
 }
+
+// Principals with the same policies share an answer only if they also have the same boundary.
+func TestEvaluator_WhoCanKeepsBoundariesApart(t *testing.T) {
+	const prefix = "arn:aws:iam::111111111111:"
+	statements := func(action string) types.PolicyStatementList {
+		return types.PolicyStatementList{{Effect: "Allow", Action: &types.DynaString{action}, Resource: &types.DynaString{"*"}}}
+	}
+	everything := statements("*")
+	policy := func(name, action string) types.ManagedPolicyDetail {
+		list := statements(action)
+		return types.ManagedPolicyDetail{Arn: prefix + "policy/" + name, PolicyVersionList: []types.PolicyVersion{{VersionId: "v1", IsDefaultVersion: true, Document: types.Policy{Statement: &list}}}}
+	}
+	user := func(name, boundary string) types.UserDetail {
+		u := types.UserDetail{Arn: prefix + "user/" + name, UserName: name, UserPolicyList: []types.InlinePolicy{{PolicyName: "p", PolicyDocument: types.Policy{Statement: &everything}}}}
+		if boundary != "" {
+			u.PermissionsBoundary = types.ManagedPolicy{PolicyArn: prefix + "policy/" + boundary}
+		}
+		return u
+	}
+	eval := NewEvaluator(types.NewAuthorizationAccountDetails("111111111111",
+		[]types.UserDetail{user("none", ""), user("allows", "iam"), user("blocks", "s3"), user("unread-a", "a"), user("unread-b", "b")}, nil, nil,
+		[]types.ManagedPolicyDetail{policy("iam", "iam:*"), policy("s3", "s3:*")}), nil, nil)
+
+	names := []string{"none", "allows", "blocks", "unread-a", "unread-b"}
+	for first := range names { // the first one of a group answers for all
+		var principals []string
+		for i := range names {
+			principals = append(principals, prefix+"user/"+names[(first+i)%len(names)])
+		}
+		grants, err := eval.WhoCan("iam:GetUser", principals)
+		require.NoError(t, err)
+		got := map[string][]string{}
+		for _, grant := range grants {
+			if grant.Target == prefix+"user/none" {
+				name, boundaries := grant.Principal[len(prefix+"user/"):], []string{}
+				for _, condition := range grant.Conditions {
+					boundaries = append(boundaries, condition.Values...)
+				}
+				got[name] = boundaries
+			}
+		}
+		assert.Equal(t, map[string][]string{"none": {}, "allows": {}, "unread-a": {prefix + "policy/a"}, "unread-b": {prefix + "policy/b"}}, got, principals[0])
+	}
+}

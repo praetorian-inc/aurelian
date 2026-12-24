@@ -215,8 +215,8 @@ func (e *Evaluator) WhoCanBulk(action string, principals, targets []string) ([]G
 	return grants, nil
 }
 
-// whoCanPrincipalSet is one distinct identity statement set (Allow and Deny)
-// plus every principal that shares it. WhoCan evaluates the representative
+// whoCanPrincipalSet is one distinct identity statement set (Allow and Deny) and
+// permissions boundary, plus every principal that shares both. WhoCan evaluates the representative
 // against proposed targets once, then replicates Allowed grants onto members.
 type whoCanPrincipalSet struct {
 	principals    []string
@@ -229,8 +229,8 @@ type whoCanPrincipalSet struct {
 // proposed from each principal's identity Allow statements (the same Allow
 // walk ListGrants uses). Deny is not used to drop candidates — it stays in
 // Evaluate. A principal with no matching Allow is skipped (zero Evaluate).
-// Principals that share an identical identity statement set (Allow and Deny)
-// are evaluated once; Allowed grants are replicated onto every member.
+// Principals that share an identical identity statement set (Allow and Deny) and
+// the same boundary are evaluated once; Allowed grants are replicated onto every member.
 func (e *Evaluator) WhoCan(action string, principals []string) ([]Grant, error) {
 	universe := e.identityUniverse()
 	sets, err := e.groupWhoCanByIdentity(action, principals, universe)
@@ -262,10 +262,15 @@ func (e *Evaluator) groupWhoCanByIdentity(action string, principals, universe []
 			continue
 		}
 		identityStmts, boundaryStmts := e.collectStatementsForPrincipal(principal)
-		key, err := identityStatementKey(identityStmts)
+		identityKey, err := statementKey(identityStmts)
 		if err != nil {
 			return nil, fmt.Errorf("keying identity statements for %s: %w", principal, err)
 		}
+		boundaryKey, err := statementKey(boundaryStmts)
+		if err != nil {
+			return nil, fmt.Errorf("keying boundary statements for %s: %w", principal, err)
+		}
+		key := strings.Join([]string{identityKey, boundaryKey, e.gaad.UnreadBoundary(principal)}, "\n")
 		if s, ok := sets[key]; ok {
 			s.principals = append(s.principals, principal)
 			continue
@@ -310,7 +315,7 @@ func (e *Evaluator) whoCanGrantsForSet(action string, s *whoCanPrincipalSet) ([]
 	return allowed, nil
 }
 
-func identityStatementKey(stmts *types.PolicyStatementList) (string, error) {
+func statementKey(stmts *types.PolicyStatementList) (string, error) {
 	if stmts == nil {
 		return "null", nil
 	}
@@ -635,7 +640,7 @@ func (e *Evaluator) resolveBoundary(boundary types.ManagedPolicy) *types.PolicyS
 // The evaluation ignores such a boundary, although it may deny the action.
 func (e *Evaluator) unreadBoundary(principal string) []Condition {
 	if condition := escalation.UnreadBoundary(e.gaad, principal); condition != nil {
-		return []Condition{{Key: condition.Key, Operator: condition.Operator, Values: condition.Values}}
+		return []Condition{Condition(*condition)}
 	}
 	return nil
 }
