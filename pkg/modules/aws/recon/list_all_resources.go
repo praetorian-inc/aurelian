@@ -82,7 +82,7 @@ func (m *AWSListAllResourcesModule) Run(cfg plugin.Config, out *pipeline.P[model
 	count := 0
 	for r := range enriched.Range() {
 		count++
-		out.Send(r)
+		out.Send(cclist.WithoutSecretValues(r))
 	}
 
 	if err := enriched.Wait(); err != nil {

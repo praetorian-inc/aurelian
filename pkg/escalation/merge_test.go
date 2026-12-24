@@ -1,8 +1,10 @@
 package escalation
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"testing"
 
@@ -252,20 +254,20 @@ func TestMergeModels_MergesCollectionErrors(t *testing.T) {
 		{ARN: "arn:aws:iam::111111111111:role/R", Account: "111111111111", Type: PrincipalTypeRole},
 	}, nil, nil)
 	modelA.CollectionErrors = []CollectionError{
-		{Source: "ec2", Error: "AccessDenied"},
+		{Account: "111111111111", Source: "ec2", Error: "AccessDenied"},
 	}
 
 	modelB := accountModel("222222222222", []Principal{
 		{ARN: "arn:aws:iam::222222222222:role/R", Account: "222222222222", Type: PrincipalTypeRole},
 	}, nil, nil)
 	modelB.CollectionErrors = []CollectionError{
-		{Source: "lambda", Error: "Throttled"},
+		{Account: "222222222222", Source: "ec2", Error: "AccessDenied"},
 	}
 
 	merged, err := MergeModels([]*Model{modelA, modelB})
 	require.NoError(t, err)
 
-	assert.Len(t, merged.CollectionErrors, 2)
+	assert.Equal(t, append(modelA.CollectionErrors, modelB.CollectionErrors...), merged.CollectionErrors)
 }
 
 func TestMergeModels_EvaluatedTriplesFormat(t *testing.T) {
@@ -1376,4 +1378,71 @@ func TestMergeModels_IsAdmin_BothFalse_StaysFalse(t *testing.T) {
 	p := findPrincipal(merged.Principals, "arn:aws:iam::111:role/R")
 	require.NotNil(t, p)
 	assert.False(t, p.IsAdmin, "IsAdmin should stay false when both models agree")
+}
+
+// The solver rejects a model that has null for a list.
+func TestMergeModels_EmptyListsAreNotNull(t *testing.T) {
+	empty := func(account string) *Model {
+		arn := "arn:aws:iam::" + account + ":user/u"
+		return &Model{
+			Version:    ModelVersion,
+			Accounts:   []Account{{ID: account}},
+			Principals: []Principal{{ARN: arn, Account: account, Type: PrincipalTypeUser}},
+			PermissionSource: PermissionSource{Type: PermSourcePolicySummary, Entries: []PolicySummaryEntry{
+				{Principal: arn, EffectiveStatements: []PolicyStatement{{
+					Effect: "Allow", Action: "s3:GetObject", Resource: "*",
+					Conditions: []Condition{{Operator: "StringEquals", Key: "aws:PrincipalTag/team", Values: []string{}}},
+				}}},
+				{Principal: arn + "2", EffectiveStatements: []PolicyStatement{}},
+			}},
+			Goal: Goal{Type: GoalReachAdmin},
+		}
+	}
+	null := empty("222222222222") // as read from a file that has null
+	null.PermissionSource.Entries[0].EffectiveStatements[0].Conditions[0].Values = nil
+	null.PermissionSource.Entries[1].EffectiveStatements = nil
+	bare := func(source PermissionSourceType) *Model {
+		return &Model{Version: ModelVersion, PermissionSource: PermissionSource{Type: source}, Goal: Goal{Type: GoalReachAdmin}}
+	}
+
+	for name, models := range map[string][]*Model{
+		"two accounts":           {empty("111111111111"), null},
+		"one account":            {null},
+		"nothing in two models":  {bare(PermSourcePolicySummary), bare(PermSourcePolicySummary)},
+		"nothing in one model":   {bare(PermSourcePolicySummary)},
+		"no triples, two models": {bare(PermSourceEvaluatedTriples), bare(PermSourceEvaluatedTriples)},
+		"no triples, one model":  {bare(PermSourceEvaluatedTriples)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			merged, err := MergeModels(models)
+			require.NoError(t, err)
+			data, err := json.Marshal(merged)
+			require.NoError(t, err)
+			assert.NotContains(t, string(data), "null")
+		})
+	}
+}
+
+func TestMergeModels_DuplicateEntriesWithNullListsAreEqual(t *testing.T) {
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	model := func(values []string) *Model {
+		return &Model{Version: ModelVersion, PermissionSource: PermissionSource{Type: PermSourcePolicySummary, Entries: []PolicySummaryEntry{{
+			Principal: "arn:aws:iam::111111111111:user/u",
+			EffectiveStatements: []PolicyStatement{{
+				Effect: "Allow", Action: "s3:GetObject", Resource: "*",
+				Conditions: []Condition{{Operator: "Null", Key: "aws:TokenIssueTime", Values: values}},
+			}},
+		}}}}
+	}
+	_, err := MergeModels([]*Model{model(nil), model(nil)})
+	require.NoError(t, err)
+	assert.NotContains(t, logs.String(), "divergent")
+
+	_, err = MergeModels([]*Model{model(nil), model([]string{"true"})})
+	require.NoError(t, err)
+	assert.Contains(t, logs.String(), "divergent")
 }
