@@ -108,6 +108,15 @@ func (a *AuthorizationAccountDetails) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// OIDCProvider is an OpenID Connect provider registered in IAM. GAAD does not
+// return providers, so they are collected separately.
+type OIDCProvider struct {
+	ARN string `json:"Arn"`
+	// ClientIDs are the audiences AWS accepts from the provider. nil means that
+	// they could not be read, unlike an empty list, which accepts nothing.
+	ClientIDs []string `json:"ClientIDs"`
+}
+
 type UserDetail struct {
 	Arn                     string          `json:"Arn"`
 	UserName                string          `json:"UserName"`
