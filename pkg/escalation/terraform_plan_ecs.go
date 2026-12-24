@@ -36,10 +36,10 @@ func appendTerraformECSTaskDefinitions(snapshot *CollectionSnapshot, changes []t
 	for _, change := range changes {
 		existing[change.Address] = !slices.Equal(change.Change.Actions, []string{"create"})
 	}
-	perFamily := make(map[string]int)
+	perFamily := make(map[[2]string]int) // by region and family
 	for _, resource := range planned {
 		if resource.Type == "aws_ecs_task_definition" {
-			perFamily[stringValue(resource.Values, "family")]++
+			perFamily[[2]string{stringValue(resource.Values, "region"), stringValue(resource.Values, "family")}]++
 		}
 	}
 
@@ -50,6 +50,10 @@ func appendTerraformECSTaskDefinitions(snapshot *CollectionSnapshot, changes []t
 		unknown := func(field, reason string) {
 			snapshot.Unknowns = append(snapshot.Unknowns, CollectionUnknown{Address: resource.Address, Field: field, Reason: reason, SecurityCritical: true})
 		}
+		opts, ok := opts.inRegionOf(snapshot, resource, configured[resource.Address])
+		if !ok {
+			continue
+		}
 		family := stringValue(resource.Values, "family")
 		if family == "" {
 			unknown("family", "task definition family is unknown after plan")
@@ -57,7 +61,7 @@ func appendTerraformECSTaskDefinitions(snapshot *CollectionSnapshot, changes []t
 		}
 		arn := stringValue(resource.Values, "arn")
 		if arn == "" {
-			if existing[resource.Address] || perFamily[family] > 1 {
+			if existing[resource.Address] || perFamily[[2]string{stringValue(resource.Values, "region"), family}] > 1 {
 				unknown("arn", "task definition revision is unknown after plan")
 				continue
 			}
