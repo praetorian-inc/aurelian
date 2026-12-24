@@ -23,6 +23,12 @@ import (
 // form substring-matches a role node (fail-closed, documented in resource_service_role.yaml).
 type GlueJobEnumerator struct {
 	plugin.AWSCommonRecon
+	// ListTriggers adds the property HasActiveTrigger to every job for which it is
+	// known. It is not if the triggers of the region could not be listed, or if only
+	// conditional triggers start the job: AWS fires those only if a trigger also
+	// started the job they watch.
+	ListTriggers bool
+
 	provider   *AWSConfigProvider
 	skipReport *SkipReport
 }
@@ -65,8 +71,19 @@ func (l *GlueJobEnumerator) listJobsInRegion(region, accountID string, out *pipe
 	}
 	client := glue.NewFromConfig(*cfg)
 
-	paginator := glue.NewGetJobsPaginator(client, &glue.GetJobsInput{})
 	var skipped []SkippedOp
+	var triggers map[string]gluetypes.TriggerType // nil if not known
+	if l.ListTriggers {
+		var op *SkippedOp
+		if triggers, op, err = activeJobTriggers(client, region); err != nil {
+			return err
+		}
+		if op != nil {
+			skipped = append(skipped, *op)
+		}
+	}
+
+	paginator := glue.NewGetJobsPaginator(client, &glue.GetJobsInput{})
 	for paginator.HasMorePages() {
 		page, err := paginator.NextPage(context.Background())
 		if err != nil {
@@ -77,12 +94,46 @@ func (l *GlueJobEnumerator) listJobsInRegion(region, accountID string, out *pipe
 			return fmt.Errorf("get jobs in %s: %w", region, err)
 		}
 		for _, job := range page.Jobs {
-			out.Send(buildGlueJobResource(job, accountID, region))
+			resource := buildGlueJobResource(job, accountID, region)
+			if trigger := triggers[aws.ToString(job.Name)]; triggers != nil && trigger != gluetypes.TriggerTypeConditional {
+				resource.Properties["HasActiveTrigger"] = trigger == gluetypes.TriggerTypeScheduled
+			}
+			out.Send(resource)
 		}
 	}
 
 	l.skipReport.RecordBatch(skipped)
 	return nil
+}
+
+// activeJobTriggers returns for each job that an activated scheduled or
+// conditional trigger starts which of the two it is. Scheduled wins. The map is
+// nil if AWS denied the operation that is returned with it.
+func activeJobTriggers(client *glue.Client, region string) (map[string]gluetypes.TriggerType, *SkippedOp, error) {
+	jobs := map[string]gluetypes.TriggerType{}
+	paginator := glue.NewGetTriggersPaginator(client, &glue.GetTriggersInput{})
+	for paginator.HasMorePages() {
+		page, err := paginator.NextPage(context.Background())
+		if err != nil {
+			if op := ClassifySkippable(err, "glue", "GetTriggers", region); op != nil {
+				return nil, op, nil
+			}
+			return nil, nil, fmt.Errorf("get triggers in %s: %w", region, err)
+		}
+		for _, trigger := range page.Triggers {
+			if trigger.State != gluetypes.TriggerStateActivated ||
+				(trigger.Type != gluetypes.TriggerTypeScheduled && trigger.Type != gluetypes.TriggerTypeConditional) {
+				continue
+			}
+			for _, action := range trigger.Actions {
+				// An action without a job starts a crawler.
+				if action.JobName != nil && jobs[*action.JobName] != gluetypes.TriggerTypeScheduled {
+					jobs[*action.JobName] = trigger.Type
+				}
+			}
+		}
+	}
+	return jobs, nil, nil
 }
 
 func buildGlueJobResource(job gluetypes.Job, accountID, region string) output.AWSResource {
