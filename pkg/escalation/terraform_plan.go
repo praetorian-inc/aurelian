@@ -259,7 +259,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			case "aws_sagemaker_notebook_instance":
 				addNotebookLifecycleConfig(snapshot, resource, configured[resource.Address], properties)
 			case "aws_glue_job":
-				if active, known := glueJobHasActiveTrigger(planned, name); known {
+				if active, known := glueJobHasActiveTrigger(planned, resource, name); known {
 					properties["HasActiveTrigger"] = active
 				}
 			}
@@ -297,10 +297,10 @@ func addNotebookLifecycleConfig(snapshot *CollectionSnapshot, resource terraform
 // The answer is unknown if a trigger that depends on other jobs starts it, or if
 // a trigger may start it but the plan does not say. A plan leaves out a value
 // that is unknown until apply.
-func glueJobHasActiveTrigger(planned []terraformResource, job string) (active, known bool) {
+func glueJobHasActiveTrigger(planned []terraformResource, job terraformResource, name string) (active, known bool) {
 	known = true
 	for _, trigger := range planned {
-		if trigger.Type != "aws_glue_trigger" {
+		if trigger.Type != "aws_glue_trigger" || otherRegion(trigger, job) {
 			continue
 		}
 		kind, kindKnown := trigger.Values["type"].(string)
@@ -311,7 +311,7 @@ func glueJobHasActiveTrigger(planned []terraformResource, job string) (active, k
 		if (enabledKnown && startKnown && !enabled && !started) || kind == "ON_DEMAND" || kind == "EVENT" {
 			continue
 		}
-		starts, startsKnown := glueTriggerStartsJob(trigger, job)
+		starts, startsKnown := glueTriggerStartsJob(trigger, name)
 		if startsKnown && !starts {
 			continue
 		}

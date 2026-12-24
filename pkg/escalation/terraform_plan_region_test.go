@@ -178,3 +178,21 @@ func TestTerraformPlanRegionOfEachType(t *testing.T) {
 	}
 	assert.ElementsMatch(t, addresses, unknown)
 }
+
+// A trigger starts only the jobs of its own region.
+func TestTerraformPlanGlueTriggerRegion(t *testing.T) {
+	snapshot, err := CollectionSnapshotFromTerraformPlan([]byte(`{"format_version":"1.2","planned_values":{"root_module":{"resources":[
+		{"address":"aws_glue_job.same","type":"aws_glue_job","values":{"region":"eu-west-1","name":"j","role_arn":"arn:aws:iam::111111111111:role/r"}},
+		{"address":"aws_glue_job.other","type":"aws_glue_job","values":{"region":"us-east-1","name":"j","role_arn":"arn:aws:iam::111111111111:role/r"}},
+		{"address":"aws_glue_trigger.t","type":"aws_glue_trigger","values":{"region":"eu-west-1","type":"SCHEDULED","enabled":true,"start_on_creation":null,"actions":[{"job_name":"j"}]}}
+	]}}}`), TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"})
+	require.NoError(t, err)
+	active := make(map[string]any)
+	for _, resource := range snapshot.Resources {
+		active[resource.ARN] = resource.Properties["HasActiveTrigger"]
+	}
+	assert.Equal(t, map[string]any{
+		"arn:aws:glue:eu-west-1:111111111111:job/j": true,
+		"arn:aws:glue:us-east-1:111111111111:job/j": false,
+	}, active)
+}
