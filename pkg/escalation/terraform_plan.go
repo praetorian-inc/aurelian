@@ -19,16 +19,31 @@ type TerraformPlanOptions struct {
 }
 
 type terraformPlan struct {
-	FormatVersion string `json:"format_version"`
+	FormatVersion string   `json:"format_version"`
+	PriorState    struct { // includes the data sources that Terraform has read
+		Values struct {
+			RootModule terraformModule `json:"root_module"`
+		} `json:"values"`
+	} `json:"prior_state"`
 	PlannedValues struct {
 		RootModule terraformModule `json:"root_module"`
 		Outputs    map[string]struct {
 			Value any `json:"value"`
 		} `json:"outputs"`
 	} `json:"planned_values"`
-	Configuration struct {
+	ResourceChanges []terraformResourceChange `json:"resource_changes"`
+	Configuration   struct {
 		RootModule terraformConfigModule `json:"root_module"`
+
+		ProviderConfig map[string]terraformConfigProvider `json:"provider_config"`
 	} `json:"configuration"`
+}
+
+type terraformResourceChange struct {
+	Address string `json:"address"`
+	Change  struct {
+		Actions []string `json:"actions"`
+	} `json:"change"`
 }
 
 type terraformModule struct {
@@ -45,7 +60,9 @@ type terraformResource struct {
 type terraformConfigModule struct {
 	Resources   []terraformConfigResource `json:"resources"`
 	ModuleCalls map[string]struct {
-		Module terraformConfigModule `json:"module"`
+		Module      terraformConfigModule          `json:"module"`
+		Expressions map[string]terraformExpression `json:"expressions"`
+		ForEach     terraformExpression            `json:"for_each_expression"`
 	} `json:"module_calls"`
 }
 
@@ -53,6 +70,11 @@ type terraformConfigResource struct {
 	Address     string                         `json:"address"`
 	Expressions map[string]terraformExpression `json:"expressions"`
 	ModulePath  string                         `json:"-"`
+	ForEach     terraformExpression            `json:"for_each_expression"`
+	// UnknownVariables are the variables of the module that depend on a resource.
+	UnknownVariables map[string]bool `json:"-"`
+	UnknownRegion    bool            `json:"-"`
+	ProviderKey      string          `json:"provider_config_key"`
 }
 
 type terraformExpression struct {
@@ -84,12 +106,13 @@ type roleResourceMapping struct {
 	Coverage        func(*CollectionCoverage)
 }
 
-// Glue endpoints and SageMaker notebooks have no coverage flag, so their
-// Coverage functions do nothing.
+// Glue endpoints, Glue jobs and SageMaker notebooks have no coverage flag, so
+// their Coverage functions do nothing.
 var terraformRoleResources = []roleResourceMapping{
 	{"aws_lambda_function", "AWS::Lambda::Function", "function_name", "role", "Role", "function:", func(c *CollectionCoverage) { c.LambdaExecutionRoles = true }},
 	{"aws_codebuild_project", "AWS::CodeBuild::Project", "name", "service_role", "ServiceRole", "project/", func(c *CollectionCoverage) { c.CodeBuildServiceRoles = true }},
 	{"aws_glue_dev_endpoint", "AWS::Glue::DevEndpoint", "name", "role_arn", "RoleArn", "devEndpoint/", func(c *CollectionCoverage) {}},
+	{"aws_glue_job", "AWS::Glue::Job", "name", "role_arn", "Role", "job/", func(c *CollectionCoverage) {}},
 	{"aws_sagemaker_notebook_instance", "AWS::SageMaker::NotebookInstance", "name", "role_arn", "RoleArn", "notebook-instance/", func(c *CollectionCoverage) {}},
 }
 
@@ -113,7 +136,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	}
 
 	planned := flattenTerraformResources(plan.PlannedValues.RootModule)
-	configured := flattenTerraformConfigResources(plan.Configuration.RootModule, "")
+	configured := configurationOfPlannedResources(plan.Configuration.RootModule, planned, plan.providerRegions(planned))
 	gaad := types.NewAuthorizationAccountDetails(opts.AccountID, nil, nil, nil, nil)
 	snapshot := &CollectionSnapshot{
 		Version:  CollectionSnapshotVersion,
@@ -129,6 +152,8 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	arnsByAddress := make(map[string]string)
 	for _, resource := range planned {
 		switch resource.Type {
+		case "aws_ecs_cluster":
+			appendTerraformECSCluster(snapshot, resource, configured[resource.Address], opts)
 		case "aws_iam_user":
 			name, ok := knownTerraformIAMName(snapshot, resource)
 			if !ok {
@@ -189,16 +214,21 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 		}
 	}
 
+	appendTerraformECSTaskDefinitions(snapshot, plan.ResourceChanges, planned, configured, arnsByAddress, opts)
 	for _, resource := range planned {
 		switch resource.Type {
 		case "aws_iam_user_policy":
 			if err := appendTerraformInlinePolicy(snapshot, resource, "user"); err != nil {
 				return nil, err
 			}
+		case "aws_codedeploy_deployment_group":
+			appendTerraformDeploymentGroup(snapshot, resource, configured, planned, opts)
 		case "aws_iam_role_policy":
 			if err := appendTerraformInlinePolicy(snapshot, resource, "role"); err != nil {
 				return nil, err
 			}
+		case "aws_bedrockagentcore_code_interpreter":
+			appendTerraformCodeInterpreter(snapshot, resource, configured[resource.Address], arnsByAddress, opts)
 		case "aws_iam_group_policy":
 			if err := appendTerraformInlinePolicy(snapshot, resource, "group"); err != nil {
 				return nil, err
@@ -218,6 +248,10 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			if resource.Type != mapping.TerraformType {
 				continue
 			}
+			opts, ok := opts.inRegionOf(snapshot, resource, configured[resource.Address])
+			if !ok {
+				continue
+			}
 			name := stringValue(resource.Values, mapping.NameField)
 			resourceARN := stringValue(resource.Values, "arn")
 			if resourceARN == "" && name != "" {
@@ -234,16 +268,93 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 				snapshot.Unknowns = append(snapshot.Unknowns, CollectionUnknown{Address: resource.Address, Field: mapping.RoleField, Reason: "role value and referenced ARN are unknown after plan", SecurityCritical: true})
 				continue
 			}
-			snapshot.Resources = append(snapshot.Resources, output.AWSResource{ResourceType: mapping.AWSResourceType, ResourceID: name, ARN: resourceARN, AccountRef: opts.AccountID, Region: opts.Region, Properties: map[string]any{mapping.RoleProperty: roleARN}})
+			properties := map[string]any{mapping.RoleProperty: roleARN}
+			switch resource.Type {
+			case "aws_sagemaker_notebook_instance":
+				addNotebookLifecycleConfig(snapshot, resource, configured[resource.Address], properties)
+			case "aws_glue_job":
+				if active, known := glueJobHasActiveTrigger(planned, resource, name); known {
+					properties["HasActiveTrigger"] = active
+				}
+			}
+			snapshot.Resources = append(snapshot.Resources, output.AWSResource{ResourceType: mapping.AWSResourceType, ResourceID: name, ARN: resourceARN, AccountRef: opts.AccountID, Region: opts.Region, Properties: properties})
 			mapping.Coverage(snapshot.CollectionCoverage[opts.AccountID])
 		}
 	}
+	addTerraformDelivery(snapshot, planned, configured, opts)
+
+	orgPolicies, err := terraformOrgPolicies(planned, flattenTerraformResources(plan.PriorState.Values.RootModule), configured, opts.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	snapshot.OrgPolicies = orgPolicies
 
 	if replay, ok := plan.PlannedValues.Outputs[terraformReplayOutput]; ok {
 		applyTerraformReplayOutput(snapshot, replay.Value)
 	}
+	appendTerraformSageMakerSpaces(snapshot, planned, configured, arnsByAddress, opts)
+
+	coverage := snapshot.CollectionCoverage[opts.AccountID]
+	coverage.SSMManagedInstances = coverage.EC2InstanceProfiles && managedNodesKnown(gaad, snapshot.Resources)
 
 	return snapshot, nil
+}
+
+// addNotebookLifecycleConfig copies the configuration's name. A plan writes an
+// unset name as null and leaves out a name that is unknown until apply.
+func addNotebookLifecycleConfig(snapshot *CollectionSnapshot, resource terraformResource, config terraformConfigResource, properties map[string]any) {
+	const field = "lifecycle_config_name"
+	if name := stringValue(resource.Values, field); name != "" {
+		properties["NotebookInstanceLifecycleConfigName"] = name
+		return
+	}
+	_, planned := resource.Values[field]
+	if _, configured := config.Expressions[field]; configured && !planned {
+		appendTerraformUnknown(snapshot, resource.Address, field, "lifecycle configuration is unknown after plan")
+	}
+}
+
+// glueJobHasActiveTrigger reports whether an activated schedule starts the job.
+// The answer is unknown if a trigger that depends on other jobs starts it, or if
+// a trigger may start it but the plan does not say. A plan leaves out a value
+// that is unknown until apply.
+func glueJobHasActiveTrigger(planned []terraformResource, job terraformResource, name string) (active, known bool) {
+	known = true
+	for _, trigger := range planned {
+		if trigger.Type != "aws_glue_trigger" || otherRegion(trigger, job) {
+			continue
+		}
+		kind, kindKnown := trigger.Values["type"].(string)
+		enabled, enabledKnown := trigger.Values["enabled"].(bool)
+		// This activates the trigger even if enabled is false.
+		start, startKnown := trigger.Values["start_on_creation"]
+		started := start == true
+		if (enabledKnown && startKnown && !enabled && !started) || kind == "ON_DEMAND" || kind == "EVENT" {
+			continue
+		}
+		starts, startsKnown := glueTriggerStartsJob(trigger, name)
+		if startsKnown && !starts {
+			continue
+		}
+		if startsKnown && kindKnown && kind == "SCHEDULED" && (enabled || started) {
+			return true, true
+		}
+		known = false
+	}
+	return false, known
+}
+
+func glueTriggerStartsJob(trigger terraformResource, job string) (starts, known bool) {
+	actions, known := trigger.Values["actions"].([]any)
+	for _, item := range actions {
+		action, _ := item.(map[string]any)
+		name, planned := action["job_name"]
+		if name == job {
+			return true, true
+		}
+		known = known && planned
+	}
+	return false, known
 }
 
 // terraformInstanceIDTag names the instance ID to assume in a plan, because EC2
@@ -251,6 +362,10 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 const terraformInstanceIDTag = "aurelian:simulated-instance-id"
 
 func appendTerraformInstance(snapshot *CollectionSnapshot, resource terraformResource, config terraformConfigResource, opts TerraformPlanOptions) {
+	opts, ok := opts.inRegionOf(snapshot, resource, config)
+	if !ok {
+		return
+	}
 	tags, _ := resource.Values["tags"].(map[string]any)
 	id := stringValue(tags, terraformInstanceIDTag)
 	if id == "" {
@@ -261,7 +376,7 @@ func appendTerraformInstance(snapshot *CollectionSnapshot, resource terraformRes
 	profile := stringValue(resource.Values, "iam_instance_profile")
 	if profile != "" {
 		properties["IamInstanceProfile"] = profile
-	} else if _, configured := config.Expressions["iam_instance_profile"]; configured {
+	} else if expression, configured := config.Expressions["iam_instance_profile"]; configured && !knownAtPlan(expression, config.ForEach, config.UnknownVariables) {
 		appendTerraformUnknown(snapshot, resource.Address, "iam_instance_profile", "instance profile is unknown after plan")
 		return
 	}
@@ -318,26 +433,32 @@ func appendTerraformInlinePolicy(snapshot *CollectionSnapshot, resource terrafor
 // the resource it references. An expression with any other reference, such as a
 // conditional, stays unresolved.
 func resolveTerraformReference(resource terraformResource, config terraformConfigResource, field string, arns map[string]string) (string, bool) {
+	return resolveTerraformAttribute(resource, config, field, ".arn", arns)
+}
+
+// resolveTerraformAttribute is resolveTerraformReference for references that end
+// in attribute. values holds the attribute's value for each resource address.
+func resolveTerraformAttribute(resource terraformResource, config terraformConfigResource, field, attribute string, values map[string]string) (string, bool) {
 	if value := stringValue(resource.Values, field); value != "" {
 		return value, true
 	}
 	resolved, source := "", ""
 	references := config.Expressions[field].References
 	for _, reference := range references {
-		address := config.ModulePath + strings.TrimSuffix(reference, ".arn")
-		arn, ok := arns[address]
+		address := config.ModulePath + strings.TrimSuffix(reference, attribute)
+		value, ok := values[address]
 		if !ok {
 			continue
 		}
-		if resolved != "" && resolved != arn {
+		if resolved != "" && resolved != value {
 			return "", false
 		}
-		resolved, source = arn, reference
+		resolved, source = value, reference
 	}
 	// Terraform also lists the parts that a reference goes through, such as
 	// aws_iam_role.a for aws_iam_role.a[0].arn. Anything else may be the value.
 	for _, reference := range references {
-		if _, ok := arns[config.ModulePath+strings.TrimSuffix(reference, ".arn")]; !ok && !strings.HasPrefix(source, reference+".") && !strings.HasPrefix(source, reference+"[") {
+		if _, ok := values[config.ModulePath+strings.TrimSuffix(reference, attribute)]; !ok && !strings.HasPrefix(source, reference+".") && !strings.HasPrefix(source, reference+"[") {
 			return "", false
 		}
 	}

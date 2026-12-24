@@ -111,7 +111,7 @@ func MergeModels(models []*Model) (*Model, error) {
 			merged.Resources = append(merged.Resources, r)
 		}
 
-		merged.StructuralFacts = append(merged.StructuralFacts, m.StructuralFacts...)
+		merged.StructuralFacts = append(merged.StructuralFacts, deepCopyFacts(m.StructuralFacts)...)
 
 		for _, rp := range m.ResourcePolicies {
 			if seenResourcePolicies[rp.Resource] {
@@ -310,6 +310,14 @@ func deepCopyTriple(t EvaluatedTriple) EvaluatedTriple {
 	return t
 }
 
+func deepCopyFacts(facts []StructuralFact) []StructuralFact {
+	out := append([]StructuralFact(nil), facts...)
+	for i := range out {
+		out[i].Conditions = deepCopyConditions(out[i].Conditions)
+	}
+	return out
+}
+
 func orMergeCoverage(dst, src *CollectionCoverage) {
 	dv := reflect.ValueOf(dst).Elem()
 	sv := reflect.ValueOf(src).Elem()
@@ -350,7 +358,7 @@ func copyModel(m *Model) *Model {
 	}
 	out.Principals = append([]Principal{}, m.Principals...)
 	out.Resources = append([]Resource(nil), m.Resources...)
-	out.StructuralFacts = append([]StructuralFact(nil), m.StructuralFacts...)
+	out.StructuralFacts = deepCopyFacts(m.StructuralFacts)
 	out.ResourcePolicies = make([]ResourcePolicy, len(m.ResourcePolicies))
 	for i, rp := range m.ResourcePolicies {
 		out.ResourcePolicies[i] = deepCopyResourcePolicy(rp)

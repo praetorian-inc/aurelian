@@ -1,5 +1,10 @@
 package types
 
+import (
+	"cmp"
+	"encoding/json"
+)
+
 // InlinePolicy represents an inline policy attached to an IAM principal
 // (user, role, or group) in a GAAD report.
 type InlinePolicy struct {
@@ -11,6 +16,22 @@ type InlinePolicy struct {
 type ManagedPolicy struct {
 	PolicyName string `json:"PolicyName"`
 	PolicyArn  string `json:"PolicyArn"`
+}
+
+// UnmarshalJSON also reads the policy of a permissions boundary. AWS calls its ARN
+// PermissionsBoundaryArn there, while a file of Aurelian has PolicyArn.
+func (p *ManagedPolicy) UnmarshalJSON(data []byte) error {
+	type plain ManagedPolicy
+	var policy struct {
+		plain
+		PermissionsBoundaryArn string
+	}
+	if err := json.Unmarshal(data, &policy); err != nil {
+		return err
+	}
+	*p = ManagedPolicy(policy.plain)
+	p.PolicyArn = cmp.Or(p.PolicyArn, policy.PermissionsBoundaryArn)
+	return nil
 }
 
 // InstanceProfile represents an IAM instance profile from a GAAD report.

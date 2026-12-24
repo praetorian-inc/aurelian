@@ -3,6 +3,7 @@ package recon
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 
@@ -54,6 +55,8 @@ type AWSGraphModule struct {
 	cfnStackSets          store.Map[output.AWSResource]
 	batchJobDefs          store.Map[output.AWSResource]
 	batchJobQueues        store.Map[output.AWSResource]
+	eventSourceMappings   store.Map[output.AWSResource]
+	snsSubscriptions      store.Map[output.AWSResource]
 	codeInterpreters      store.Map[output.AWSResource]
 	bedrockRuntimes       store.Map[output.AWSResource]
 	codeBuildProjects     store.Map[output.AWSResource]
@@ -167,6 +170,8 @@ func (m *AWSGraphModule) collectInputs() error {
 	m.collectBatchJobDefinitions(&eg, m.GraphConfig, provider, skipReport)
 	if m.Format == "escalation-solver-v1" {
 		m.collectBatchJobQueues(&eg, m.GraphConfig, provider, skipReport)
+		m.collectEventSourceMappings(&eg, m.GraphConfig, provider, skipReport)
+		m.collectSNSSubscriptions(&eg, m.GraphConfig, provider, skipReport)
 	}
 	m.collectCodeInterpreters(&eg, m.GraphConfig, provider, skipReport)
 	if m.Format == "escalation-solver-v1" {
@@ -260,6 +265,8 @@ func (m *AWSGraphModule) collectInputs() error {
 		m.emrClusters,
 		m.appRunnerServices,
 		m.batchJobQueues,
+		m.eventSourceMappings,
+		m.snsSubscriptions,
 		m.ecsTaskDefinitions,
 		m.ecsClusters,
 		m.ecsExecTasks,
@@ -553,7 +560,9 @@ func (m *AWSGraphModule) collectResources(eg *errgroup.Group, c GraphConfig, lab
 
 func (m *AWSGraphModule) collectEC2Instances(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "EC2 instances", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
-		return enumeration.NewEC2InstanceEnumerator(o, p, s)
+		instances := enumeration.NewEC2InstanceEnumerator(o, p, s)
+		instances.ListManagedNodes = m.Format == "escalation-solver-v1"
+		return instances
 	}, &m.ec2Instances)
 }
 
@@ -573,6 +582,18 @@ func (m *AWSGraphModule) collectBatchJobQueues(eg *errgroup.Group, c GraphConfig
 	m.collectResources(eg, c, "Batch job queues", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewBatchJobQueueEnumerator(o, p, s)
 	}, &m.batchJobQueues)
+}
+
+func (m *AWSGraphModule) collectEventSourceMappings(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "Lambda event source mappings", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewEventSourceMappingEnumerator(o, p, s)
+	}, &m.eventSourceMappings)
+}
+
+func (m *AWSGraphModule) collectSNSSubscriptions(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "SNS subscriptions", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewSNSSubscriptionEnumerator(o, p, s)
+	}, &m.snsSubscriptions)
 }
 
 func (m *AWSGraphModule) collectCodeInterpreters(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
@@ -719,6 +740,7 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 	if m.gaadIncomplete {
 		coverage.RecordError("iam_gaad", incompleteGAADFile)
 	}
+	markManagedNodes(coverage, m.skippedCalls)
 
 	for _, failure := range m.unreadPolicies {
 		coverage.RecordUnreadPolicy(failure.Resource, failure.Err)
@@ -754,6 +776,22 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 
 	out.Send(solverModel)
 	return nil
+}
+
+// markManagedNodes records that the SSM managed nodes were listed, with one error
+// for each reason why regions could not be.
+func markManagedNodes(coverage *escalation.CoverageTracker, skipped []enumeration.SkippedOp) {
+	coverage.MarkSSMManagedInstances()
+	regions := map[string][]string{}
+	for _, op := range skipped {
+		if op.Service == "ssm" && op.Operation == "DescribeInstanceInformation" {
+			regions[op.ErrorCode] = append(regions[op.ErrorCode], op.Region)
+		}
+	}
+	for _, code := range slices.Sorted(maps.Keys(regions)) {
+		slices.Sort(regions[code])
+		coverage.RecordError(escalation.SourceSSMManagedInstances, "ssm:DescribeInstanceInformation: "+code, regions[code]...)
+	}
 }
 
 func (m *AWSGraphModule) emitOutputs(out *pipeline.P[model.AurelianModel]) {

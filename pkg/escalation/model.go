@@ -41,6 +41,7 @@ func (*Model) IsSingleObjectOutput() {}
 type CollectionCoverage struct {
 	IAMGAAD                bool `json:"iam_gaad,omitempty"`
 	EC2InstanceProfiles    bool `json:"ec2_instance_profiles,omitempty"`
+	SSMManagedInstances    bool `json:"ssm_managed_instances,omitempty"`
 	LambdaExecutionRoles   bool `json:"lambda_execution_roles,omitempty"`
 	ECSTaskRoles           bool `json:"ecs_task_roles,omitempty"`
 	CodeBuildServiceRoles  bool `json:"codebuild_service_roles,omitempty"`
@@ -49,6 +50,8 @@ type CollectionCoverage struct {
 	SQSQueuePolicies       bool `json:"sqs_queue_policies,omitempty"`
 	KMSKeyPolicies         bool `json:"kms_key_policies,omitempty"`
 	SNSTopicPolicies       bool `json:"sns_topic_policies,omitempty"`
+	DynamoDBTablePolicies  bool `json:"dynamodb_table_policies,omitempty"`
+	SecretPolicies         bool `json:"secretsmanager_secret_policies,omitempty"`
 }
 
 // CollectionError records a failure during data collection.
@@ -105,8 +108,10 @@ const (
 	ResourceTypeBatchJobQueue             ResourceType = "batch_job_queue"
 	ResourceTypeCodeInterpreter           ResourceType = "bedrock_agentcore_code_interpreter_custom"
 	ResourceTypeEC2LaunchTemplate         ResourceType = "ec2_launch_template"
+	ResourceTypeECSCluster                ResourceType = "ecs_cluster"
 	ResourceTypeGlueDevEndpoint           ResourceType = "glue_devendpoint"
 	ResourceTypeSageMakerNotebookInstance ResourceType = "sagemaker_notebook_instance"
+	ResourceTypeDynamoDBTable             ResourceType = "dynamodb_table"
 	ResourceTypeStateMachine              ResourceType = "states_statemachine"
 	ResourceTypeAgentRuntime              ResourceType = "bedrock_agentcore_runtime"
 	ResourceTypeAgentRuntimeEndpoint      ResourceType = "bedrock_agentcore_runtime_endpoint"
@@ -248,6 +253,7 @@ const (
 	FactGlueJobWithoutActiveTrigger StructuralFactType = "glue_job_without_active_trigger"
 	FactTrustRelationship      StructuralFactType = "trust_relationship"
 	FactAppRunnerServiceRole   StructuralFactType = "apprunner_service_role"
+	FactTrustDenied            StructuralFactType = "trust_denied"
 	FactServiceTrust           StructuralFactType = "service_trust"
 	// Stack that can be updated to its service role.
 	FactCloudFormationStackRole StructuralFactType = "cloudformation_stack_role"
@@ -288,6 +294,8 @@ type StructuralFact struct {
 	From       string             `json:"from"`
 	To         string             `json:"to"`
 	Confidence float64            `json:"confidence,omitempty"`
+	// Conditions of the policy statement behind the fact. All must hold.
+	Conditions []Condition `json:"conditions,omitempty"`
 }
 
 // ResourcePolicy holds a resource-based IAM policy attached to a specific resource.
