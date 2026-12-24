@@ -275,10 +275,7 @@ func deepCopyAccount(a Account) Account {
 }
 
 func deepCopyManagedPolicy(p ManagedPolicy) ManagedPolicy {
-	p.Statements = append([]PolicyStatement{}, p.Statements...) // [] in JSON, not null
-	for i, s := range p.Statements {
-		p.Statements[i].Conditions = deepCopyConditions(s.Conditions)
-	}
+	p.Statements = deepCopyStatements(p.Statements)
 	return p
 }
 
@@ -315,12 +312,18 @@ func deepCopyConditions(src []Condition) []Condition {
 	return out
 }
 
-func deepCopyEntry(e PolicySummaryEntry) PolicySummaryEntry {
-	e.EffectiveStatements = append([]PolicyStatement{}, e.EffectiveStatements...) // [] in JSON, not null
-	for i, s := range e.EffectiveStatements {
-		e.EffectiveStatements[i].NotActions = slices.Clone(s.NotActions)
-		e.EffectiveStatements[i].Conditions = deepCopyConditions(s.Conditions)
+func deepCopyStatements(src []PolicyStatement) []PolicyStatement {
+	out := append([]PolicyStatement{}, src...) // [] in JSON, not null
+	for i, s := range out {
+		out[i].NotActions = slices.Clone(s.NotActions)
+		out[i].NotResources = slices.Clone(s.NotResources)
+		out[i].Conditions = deepCopyConditions(s.Conditions)
 	}
+	return out
+}
+
+func deepCopyEntry(e PolicySummaryEntry) PolicySummaryEntry {
+	e.EffectiveStatements = deepCopyStatements(e.EffectiveStatements)
 	return e
 }
 

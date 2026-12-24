@@ -24,9 +24,11 @@ var subresourceSeparators = map[string]string{
 }
 
 // scopedResource is a resource pattern that a statement of a resource policy
-// covers. If doubt is set, the statement may not cover it.
+// covers, without what matches a pattern in except. If doubt is set, the
+// statement may not cover it.
 type scopedResource struct {
 	pattern string
+	except  []string
 	doubt   *Condition
 }
 
@@ -77,14 +79,13 @@ func scopeOf(prefix string, inside bool, patterns []string) []scopedResource {
 	return scope
 }
 
-// scopeWithout returns prefix without the patterns of a NotResource. The solver
-// input has no exclusions, so a partial exclusion leaves a doubt.
+// scopeWithout returns prefix without the patterns of a NotResource. Patterns that
+// exclude only a part, or that depend on the request, are kept as exceptions.
 func scopeWithout(prefix string, inside bool, patterns []string) []scopedResource {
 	covered := scopedResource{pattern: prefix}
 	if inside {
 		covered.pattern += "*"
 	}
-	var partial []string
 	for _, pattern := range patterns {
 		rests := remainders(pattern, prefix, inside)
 		if len(rests) == 0 {
@@ -93,10 +94,7 @@ func scopeWithout(prefix string, inside bool, patterns []string) []scopedResourc
 		if !strings.Contains(pattern, "${") && (!inside || slices.ContainsFunc(rests, func(rest string) bool { return strings.Trim(rest, "*") == "" })) {
 			return nil
 		}
-		partial = append(partial, pattern)
-	}
-	if partial != nil {
-		covered.doubt = &Condition{Key: "NotResource", Operator: "Unknown", Values: partial}
+		covered.except = append(covered.except, pattern)
 	}
 	return []scopedResource{covered}
 }

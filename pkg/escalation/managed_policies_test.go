@@ -88,8 +88,8 @@ func TestManagedPolicyContent(t *testing.T) {
 		{"effect": "Allow", "action": "iam:*", "resource": "b", "conditions": [`+isMFA+`]},
 		{"effect": "Allow", "action": "s3:*", "resource": "a", "conditions": [`+isMFA+`]},
 		{"effect": "Allow", "action": "s3:*", "resource": "b", "conditions": [`+isMFA+`]},
-		{"effect": "Allow", "action": "*", "not_actions": ["iam:*"], "resource": "*", "conditions": [`+isMFA+`, {"key": "NotResource", "operator": "Unknown", "values": ["c", "d"]}]},
-		{"effect": "Deny", "action": "iam:*", "resource": "*"}]}]`, string(data))
+		{"effect": "Allow", "action": "*", "not_actions": ["iam:*"], "resource": "*", "not_resources": ["c", "d"], "conditions": [`+isMFA+`]},
+		{"effect": "Deny", "action": "iam:*", "resource": "*", "not_resources": ["e"]}]}]`, string(data))
 
 	merged, err := MergeModels([]*Model{m, m})
 	require.NoError(t, err)
