@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
-	"github.com/praetorian-inc/aurelian/pkg/aws/iam"
 	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
@@ -51,13 +50,4 @@ func trustFacts(role types.RoleDetail) []StructuralFact {
 func isFederated(statement types.PolicyStatement, principal string) bool {
 	return statement.Principal != nil && statement.Principal.Federated != nil &&
 		slices.Contains(*statement.Principal.Federated, principal)
-}
-
-// coversAction reports whether the Action or NotAction of a statement covers action.
-func coversAction(statement types.PolicyStatement, action string) bool {
-	matches := func(pattern string) bool { return iam.MatchesPattern(pattern, action) }
-	if statement.Action != nil {
-		return slices.ContainsFunc(*statement.Action, matches)
-	}
-	return statement.NotAction != nil && !slices.ContainsFunc(*statement.NotAction, matches)
 }

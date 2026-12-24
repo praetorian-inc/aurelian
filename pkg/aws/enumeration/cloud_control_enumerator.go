@@ -314,6 +314,7 @@ func (cc *CloudControlEnumerator) listInRegionByType(region, resourceType string
 	err = cc.listByType(client, accountID, region, resourceType, out)
 	if err != nil {
 		if op := ClassifySkippable(err, "cloudcontrol", "ListResources", region); op != nil {
+			op.ResourceType = resourceType
 			cc.skipReport.RecordBatch([]SkippedOp{*op})
 			return nil
 		}
