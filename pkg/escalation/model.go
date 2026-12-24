@@ -11,7 +11,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/model"
 )
 
-const ModelVersion = "1.1"
+const ModelVersion = "1.2"
 
 // Model is the top-level escalation-solver input (model-v1.schema.json).
 // It implements model.SingleObjectOutput so the JSON formatter writes it as
@@ -25,6 +25,7 @@ type Model struct {
 	Principals         []Principal         `json:"principals"`
 	Resources          []Resource          `json:"resources,omitempty"`
 	PermissionSource   PermissionSource    `json:"permission_source"`
+	ManagedPolicies    []ManagedPolicy     `json:"managed_policies,omitempty"`
 	ResourcePolicies   []ResourcePolicy    `json:"resource_policies,omitempty"`
 	StructuralFacts    []StructuralFact    `json:"structural_facts,omitempty"`
 	Goal               Goal                `json:"goal"`
@@ -222,8 +223,11 @@ type PolicyStatement struct {
 	Action string `json:"action"`
 	// NotActions are the entries of a NotAction, as in the policy. The statement
 	// covers no action that matches one of them.
-	NotActions []string    `json:"not_actions,omitempty"`
-	Resource   string      `json:"resource"`
+	NotActions []string `json:"not_actions,omitempty"`
+	Resource   string   `json:"resource"`
+	// NotResources are the entries of a NotResource, as in the policy. The
+	// statement covers no resource that matches one of them.
+	NotResources []string    `json:"not_resources,omitempty"`
 	Source     string      `json:"source,omitempty"`
 	Conditions []Condition `json:"conditions,omitempty"`
 }
