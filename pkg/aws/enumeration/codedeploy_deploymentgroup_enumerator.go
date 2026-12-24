@@ -188,6 +188,7 @@ func (d *deploymentGroupLister) listInstances() error {
 // skip records an error that enumeration tolerates and returns any other.
 func (d *deploymentGroupLister) skip(err error, service, operation string) error {
 	if op := ClassifySkippable(err, service, operation, d.region); op != nil {
+		op.ResourceType = "AWS::CodeDeploy::DeploymentGroup" // other types use DescribeInstances, too
 		d.skipped = append(d.skipped, *op)
 		return nil
 	}

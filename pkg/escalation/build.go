@@ -844,6 +844,21 @@ func (ct *CoverageTracker) MarkAttempted(resourceType string) {
 	}
 }
 
+// CoverageFlags returns the JSON names of the flags that MarkAttempted sets for a
+// resource type. Failed calls for the type are errors with these sources.
+func CoverageFlags(resourceType string) []string {
+	ct := NewCoverageTracker()
+	ct.MarkAttempted(resourceType)
+	var names []string
+	flags := reflect.ValueOf(ct.coverage)
+	for i := range flags.NumField() {
+		if flags.Field(i).Bool() {
+			names = append(names, coverageFlagName(flags.Type().Field(i)))
+		}
+	}
+	return names
+}
+
 // RecordError records a collection failure for a data source.
 func (ct *CoverageTracker) RecordError(source, errMsg string, regions ...string) {
 	ct.errors = append(ct.errors, CollectionError{

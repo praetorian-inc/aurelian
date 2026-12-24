@@ -36,8 +36,9 @@ func (*Model) IsSingleObjectOutput() {}
 
 // CollectionCoverage flags which data sources were attempted. true = attempted in
 // every enabled region (even if zero results found), false/absent = not attempted,
-// or only in some regions. Pair with
-// CollectionErrors to distinguish "empty account" from "collection failed".
+// or only in some regions. A failed call does not reset the flag: it is one of the
+// CollectionErrors, with the name of the flag as its source and the affected regions.
+// A source is empty in a region only if the flag is true and no such error exists.
 type CollectionCoverage struct {
 	IAMGAAD                bool `json:"iam_gaad,omitempty"`
 	EC2InstanceProfiles    bool `json:"ec2_instance_profiles,omitempty"`

@@ -148,7 +148,7 @@ func (e *Enumerator) List(identifier string, out *pipeline.P[output.AWSResource]
 	parsed, err := awsaarn.Parse(identifier)
 	if err == nil {
 		if err := e.listByARN(parsed, identifier, out); err != nil {
-			return e.handleListError(err, parsed.Service, "GetResource", parsed.Region)
+			return e.handleListError(err, SkippedOp{Service: parsed.Service, Operation: "GetResource", Region: parsed.Region})
 		}
 		return nil
 	}
@@ -159,7 +159,7 @@ func (e *Enumerator) List(identifier string, out *pipeline.P[output.AWSResource]
 			if parts := strings.Split(identifier, "::"); len(parts) >= 2 {
 				service = strings.ToLower(parts[1])
 			}
-			return e.handleListError(err, service, "List", "")
+			return e.handleListError(err, SkippedOp{Service: service, Operation: "List", ResourceType: identifier})
 		}
 		return nil
 	}
@@ -172,10 +172,11 @@ func (e *Enumerator) List(identifier string, out *pipeline.P[output.AWSResource]
 // continues; everything else is returned as-is. Enumerators should handle
 // errors internally for better skip report specificity — this catches
 // anything that leaks.
-func (e *Enumerator) handleListError(err error, service, operation, region string) error {
-	if op := ClassifySkippable(err, service, operation, region); op != nil {
+func (e *Enumerator) handleListError(err error, call SkippedOp) error {
+	if op := ClassifySkippable(err, call.Service, call.Operation, call.Region); op != nil {
+		op.ResourceType = call.ResourceType
 		slog.Debug("safety net caught leaked skippable error",
-			"service", service, "operation", operation, "region", region, "code", op.ErrorCode)
+			"service", op.Service, "operation", op.Operation, "region", op.Region, "code", op.ErrorCode)
 		e.Skipped.Record(*op)
 		return nil
 	}
