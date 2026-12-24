@@ -213,6 +213,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			}
 		}
 	}
+	planned = append(planned, instancesOfAutoScalingGroups(snapshot, planned, configured, arnsByAddress)...)
 
 	appendTerraformECSTaskDefinitions(snapshot, plan.ResourceChanges, planned, configured, arnsByAddress, opts)
 	appendTerraformECSExecTasks(snapshot, planned, configured, arnsByAddress, opts)

@@ -146,7 +146,7 @@ func TestTerraformPlanRegionOfEachType(t *testing.T) {
 	}
 	opts := TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"}
 
-	snapshot, err := CollectionSnapshotFromTerraformPlan([]byte(plan(`"region":"eu-west-1",`, "")), opts)
+	snapshot, err := CollectionSnapshotFromTerraformPlan([]byte(plan(`"region":"eu-west-1","autoscaling_groups":[],`, "")), opts)
 	require.NoError(t, err)
 	assert.Empty(t, snapshot.Unknowns)
 	var arns []string
