@@ -662,6 +662,8 @@ func TestCollectStructuralFacts_RuntimeRoleFollowsServiceTrust(t *testing.T) {
 		{"AWS::SageMaker::Space", "ExecutionRole", roleARN, "sagemaker.amazonaws.com", FactSageMakerSpaceRole},
 		{"AWS::SageMaker::Space", "ExecutionRoleArn", roleARN, "sagemaker.amazonaws.com", FactSageMakerSpaceRole},
 		{"AWS::SageMaker::NotebookInstance", "RoleArn", roleARN, "sagemaker.amazonaws.com", FactSageMakerNotebookRole},
+		{"AWS::EC2::LaunchTemplate", "GroupLatestInstanceProfile", profileARN, "ec2.amazonaws.com", "launch_template_latest_role"},
+		{"AWS::EC2::LaunchTemplate", "GroupDefaultInstanceProfile", profileARN, "ec2.amazonaws.com", "launch_template_default_role"},
 		{"AWS::Glue::DevEndpoint", "RoleArn", roleARN, "glue.amazonaws.com", FactGlueEndpointRole},
 		{"AWS::Glue::Job", "Role", roleARN, "glue.amazonaws.com", FactGlueJobRole},
 		{"AWS::Glue::Job", "Role", "R", "glue.amazonaws.com", FactGlueJobRole}, // AWS accepts a role name too

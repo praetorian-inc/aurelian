@@ -256,6 +256,10 @@ const (
 	FactECSTaskCluster StructuralFactType = "ecs_task_cluster"
 	FactAthenaWorkgroupRole    StructuralFactType = "athena_workgroup_role"
 	FactSageMakerSpaceRole     StructuralFactType = "sagemaker_space_role"
+	// Launch template to the role that its latest or default version gives to
+	// instances, if an Auto Scaling group launches that version.
+	FactLaunchTemplateLatestRole  StructuralFactType = "launch_template_latest_role"
+	FactLaunchTemplateDefaultRole StructuralFactType = "launch_template_default_role"
 	FactGlueEndpointRole       StructuralFactType = "glue_endpoint_role"
 	FactGlueJobRole            StructuralFactType = "glue_job_role"
 	FactSageMakerNotebookRole  StructuralFactType = "sagemaker_notebook_role"
