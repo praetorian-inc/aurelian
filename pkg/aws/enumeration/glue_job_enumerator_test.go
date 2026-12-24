@@ -64,13 +64,13 @@ func TestGlueJobEnumeratorTriggers(t *testing.T) {
 		want                 map[string]any
 		skipped              int
 	}{
-		"listed":    {listTriggers: true, want: map[string]any{"scheduled": true, "both": true, "chained": nil, "manual": false, "none": false}},
-		"denied":    {listTriggers: true, denied: true, want: map[string]any{"scheduled": nil, "both": nil, "chained": nil, "manual": nil, "none": nil}, skipped: 1},
-		"not asked": {want: map[string]any{"scheduled": nil, "both": nil, "chained": nil, "manual": nil, "none": nil}},
+		"listed":    {listTriggers: true, want: map[string]any{"scheduled": true, "both": true, "chained": nil, "event": nil, "event-both": true, "event-off": false, "manual": false, "none": false}},
+		"denied":    {listTriggers: true, denied: true, want: map[string]any{"scheduled": nil, "both": nil, "chained": nil, "event": nil, "event-both": nil, "event-off": nil, "manual": nil, "none": nil}, skipped: 1},
+		"not asked": {want: map[string]any{"scheduled": nil, "both": nil, "chained": nil, "event": nil, "event-both": nil, "event-off": nil, "manual": nil, "none": nil}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := newFakeAWS(t)
-			fake.reply("GetJobs", `{"Jobs": [{"Name": "scheduled"}, {"Name": "both"}, {"Name": "chained"}, {"Name": "manual"}, {"Name": "none"}]}`)
+			fake.reply("GetJobs", `{"Jobs": [{"Name": "scheduled"}, {"Name": "both"}, {"Name": "chained"}, {"Name": "event"}, {"Name": "event-both"}, {"Name": "event-off"}, {"Name": "manual"}, {"Name": "none"}]}`)
 			pages := 0
 			fake.on("GetTriggers", func(string) fakeAWSResponse {
 				if tc.denied {
@@ -79,13 +79,14 @@ func TestGlueJobEnumeratorTriggers(t *testing.T) {
 				pages++
 				if pages == 1 {
 					return fakeAWSResponse{http.StatusOK, `{"NextToken": "page2", "Triggers": [
-						{"Type": "SCHEDULED", "State": "ACTIVATED", "Actions": [{"CrawlerName": "none"}, {"JobName": "scheduled"}, {"JobName": "both"}]},
+						{"Type": "SCHEDULED", "State": "ACTIVATED", "Actions": [{"CrawlerName": "none"}, {"JobName": "scheduled"}, {"JobName": "both"}, {"JobName": "event-both"}]},
 						{"Type": "SCHEDULED", "State": "DEACTIVATED", "Actions": [{"JobName": "manual"}]}]}`}
 				}
 				return fakeAWSResponse{http.StatusOK, `{"Triggers": [
 					{"Type": "CONDITIONAL", "State": "ACTIVATED", "Actions": [{"JobName": "chained"}, {"JobName": "both"}]},
 					{"Type": "ON_DEMAND", "State": "CREATED", "Actions": [{"JobName": "manual"}]},
-					{"Type": "EVENT", "State": "ACTIVATED", "Actions": [{"JobName": "manual"}]}]}`}
+					{"Type": "EVENT", "State": "CREATED", "Actions": [{"JobName": "event"}, {"JobName": "event-both"}]},
+					{"Type": "EVENT", "State": "DEACTIVATED", "Actions": [{"JobName": "event-off"}]}]}`}
 			})
 			skipReport := NewSkipReport()
 			provider := newFakeProvider(fake, "us-east-1")
