@@ -317,9 +317,9 @@ func addNotebookLifecycleConfig(snapshot *CollectionSnapshot, resource terraform
 }
 
 // glueJobHasActiveTrigger reports whether an activated schedule starts the job.
-// The answer is unknown if a trigger that depends on other jobs starts it, or if
-// a trigger may start it but the plan does not say. A plan leaves out a value
-// that is unknown until apply.
+// The answer is unknown if a trigger that depends on other jobs or on an event
+// starts it, or if a trigger may start it but the plan does not say. A plan leaves
+// out a value that is unknown until apply.
 func glueJobHasActiveTrigger(planned []terraformResource, job terraformResource, name string) (active, known bool) {
 	known = true
 	for _, trigger := range planned {
@@ -331,7 +331,8 @@ func glueJobHasActiveTrigger(planned []terraformResource, job terraformResource,
 		// This activates the trigger even if enabled is false.
 		start, startKnown := trigger.Values["start_on_creation"]
 		started := start == true
-		if (enabledKnown && startKnown && !enabled && !started) || kind == "ON_DEMAND" || kind == "EVENT" {
+		off := enabledKnown && startKnown && !enabled && !started
+		if off && kindKnown && kind != "EVENT" || kind == "ON_DEMAND" { // an event trigger may work without a start
 			continue
 		}
 		starts, startsKnown := glueTriggerStartsJob(trigger, name)
