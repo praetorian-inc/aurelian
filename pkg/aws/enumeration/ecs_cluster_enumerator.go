@@ -99,6 +99,10 @@ func (l *ECSClusterEnumerator) listClustersInRegion(region, accountID string, ou
 				return fmt.Errorf("describe clusters in %s: %w", region, err)
 			}
 			for i := range detail.Clusters {
+				// AWS can still list a deleted cluster for a while.
+				if aws.ToString(detail.Clusters[i].Status) == "INACTIVE" {
+					continue
+				}
 				out.Send(buildECSClusterResource(&detail.Clusters[i], accountID, region))
 			}
 		}
