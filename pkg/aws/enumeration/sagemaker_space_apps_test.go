@@ -54,7 +54,7 @@ func TestSageMakerSpaceEnumeratorRunningApps(t *testing.T) {
 				app("d-1", "starting", "JupyterLab", "Pending"), app("d-1", "kernel", "KernelGateway", "InService"),
 			}, ",") + `]}`}
 		})
-		assert.Equal(t, map[string]any{"d-1/lab": true, "d-1/editor": true, "d-1/stopped": false, "d-1/starting": false, "d-1/kernel": false, "d-2/lab": false}, running)
+		assert.Equal(t, map[string]any{"d-1/lab": true, "d-1/editor": true, "d-1/stopped": false, "d-1/starting": false, "d-1/kernel": false, "d-2/lab": false, "d-1/off": false}, running)
 		assert.Len(t, fake.requests("ListApps"), 2, "one list with two pages")
 	})
 	t.Run("denied", func(t *testing.T) {
@@ -65,8 +65,8 @@ func TestSageMakerSpaceEnumeratorRunningApps(t *testing.T) {
 		assert.Len(t, fake.requests("ListApps"), 1)
 		assert.Equal(t, 1, skipReport.Len())
 	})
-	t.Run("no remote access", func(t *testing.T) {
-		_, fake, _ := list(t, []string{space("d-1", "a", "DISABLED")}, func(string) fakeAWSResponse { return fakeAWSResponse{http.StatusOK, `{}`} })
+	t.Run("no spaces", func(t *testing.T) {
+		_, fake, _ := list(t, nil, func(string) fakeAWSResponse { return fakeAWSResponse{http.StatusOK, `{}`} })
 		assert.Empty(t, fake.requests("ListApps"))
 	})
 }

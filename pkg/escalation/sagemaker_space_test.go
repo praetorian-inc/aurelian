@@ -9,41 +9,33 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func TestCollectStructuralFacts_SageMakerSpaceConfidence(t *testing.T) {
+func TestCollectStructuralFacts_SageMakerSpaceState(t *testing.T) {
 	const roleARN = "arn:aws:iam::111111111111:role/R"
 	for name, tc := range map[string]struct {
-		sharing, remoteAccess, trusted string
-		running                        any
-		want                           float64
+		sharing, remoteAccess string
+		running               any
+		confidence            float64 // of the role
+		want                  []StructuralFactType
 	}{
-		"private, remote access on": {"Private", "ENABLED", "sagemaker.amazonaws.com", true, 1},
-		"shared, remote access on":  {"Shared", "ENABLED", "sagemaker.amazonaws.com", true, 1},
-		"stopped":                   {"Private", "ENABLED", "sagemaker.amazonaws.com", false, 0.5},
-		"apps not read":             {"Private", "ENABLED", "sagemaker.amazonaws.com", nil, 0.5},
-		"no sharing settings":       {"", "ENABLED", "sagemaker.amazonaws.com", true, 0.5},
-		"remote access off":         {"Private", "DISABLED", "sagemaker.amazonaws.com", true, 0.5},
-		"remote access not set":     {"Private", "", "sagemaker.amazonaws.com", true, 0.5},
-		"role of another service":   {"Private", "", "lambda.amazonaws.com", true, 0.5},
+		"running, remote access on":  {"Private", "ENABLED", true, 1, []StructuralFactType{"sagemaker_space_remote_access_on", "sagemaker_space_running"}},
+		"stopped, remote access on":  {"Private", "ENABLED", false, 1, []StructuralFactType{"sagemaker_space_remote_access_on", "sagemaker_space_stopped"}},
+		"running, remote access off": {"Shared", "DISABLED", true, 1, []StructuralFactType{"sagemaker_space_remote_access_off", "sagemaker_space_running"}},
+		"stopped, remote access off": {"Shared", "DISABLED", false, 1, []StructuralFactType{"sagemaker_space_remote_access_off", "sagemaker_space_stopped"}},
+		"apps not read":              {"Private", "ENABLED", nil, 1, []StructuralFactType{"sagemaker_space_remote_access_on"}},
+		"remote access not returned": {"Private", "", true, 1, []StructuralFactType{"sagemaker_space_running"}},
+		"nothing returned":           {"", "", nil, 0.5, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			service, assume := types.DynaString{tc.trusted}, types.DynaString{"sts:AssumeRole"}
-			gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{
-				Arn: roleARN, RoleName: "R", AssumeRolePolicyDocument: types.Policy{Statement: &types.PolicyStatementList{{
-					Effect: "Allow", Action: &assume, Principal: &types.Principal{Service: &service},
-				}}},
-			}}, nil)
 			resources := store.NewMap[output.AWSResource]()
 			resources.Set("space", output.AWSResource{
 				ResourceType: "AWS::SageMaker::Space", ARN: "space",
 				Properties: map[string]any{"ExecutionRole": roleARN, "SharingType": tc.sharing, "RemoteAccess": tc.remoteAccess, "Running": tc.running},
 			})
-			got := 0.0
-			for _, fact := range CollectStructuralFacts(gaad, resources) {
-				if fact.Type == FactSageMakerSpaceRole {
-					got = fact.Confidence
-				}
+			want := []StructuralFact{{Type: FactSageMakerSpaceRole, From: "space", To: roleARN, Confidence: tc.confidence}}
+			for _, kind := range tc.want {
+				want = append(want, StructuralFact{Type: kind, From: "space", To: "space", Confidence: 1})
 			}
-			assert.Equal(t, tc.want, got)
+			assert.Equal(t, want, CollectStructuralFacts(types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil), resources))
 		})
 	}
 }

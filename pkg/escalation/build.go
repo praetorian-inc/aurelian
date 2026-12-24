@@ -527,9 +527,12 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 				roleARN, _ = extractProperty(r, "ExecutionRoleArn")
 			}
 			for _, fact := range appendRuntimeRoleFact(nil, gaad, FactSageMakerSpaceRole, r.ARN, roleARN) {
-				fact.Confidence = min(fact.Confidence, spaceRoleConfidence(r))
+				if sharing, _ := extractProperty(r, "SharingType"); sharing == "" {
+					fact.Confidence = unconfirmedSpaceRole
+				}
 				facts = append(facts, fact)
 			}
+			facts = appendSageMakerSpaceState(facts, r)
 		case "AWS::SageMaker::NotebookInstance":
 			roleARN, _ := extractProperty(r, "RoleArn")
 			facts = appendRuntimeRoleFact(facts, gaad, FactSageMakerNotebookRole, r.ARN, roleARN)
