@@ -1,8 +1,6 @@
 package escalation
 
 import (
-	"cmp"
-	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -172,6 +170,7 @@ var awsResourceTypeToSolver = map[string]ResourceType{
 	"AWS::S3::Bucket":                        ResourceTypeS3Bucket,
 	"AWS::CodeBuild::Project":                ResourceTypeCodeBuildProject,
 	"AWS::ECS::Cluster":                      ResourceTypeECSCluster,
+	"AWS::ECS::Task":                         ResourceTypeECSExecTask,
 	"AWS::ECS::TaskDefinition":               ResourceTypeECSTask,
 	"AWS::SQS::Queue":                        ResourceTypeSQSQueue,
 	"AWS::EMR::Cluster":                      ResourceTypeEMRCluster,
@@ -798,6 +797,7 @@ type CoverageTracker struct {
 
 	coverage CollectionCoverage
 	errors   []CollectionError
+	unread   map[unreadPolicyReason]*unreadPolicies
 }
 
 // NewCoverageTracker returns a new tracker with all flags set to false.
@@ -839,6 +839,8 @@ func (ct *CoverageTracker) MarkAttempted(resourceType string) {
 		ct.coverage.DynamoDBTablePolicies = true
 	case "AWS::SecretsManager::Secret":
 		ct.coverage.SecretPolicies = true
+	case "AWS::BedrockAgentCore::Runtime":
+		ct.coverage.AgentRuntimePolicies = true
 	}
 }
 
@@ -863,16 +865,9 @@ var policySources = map[string]string{
 	"AWS::Elasticsearch::Domain":     "elasticsearch_domain_policies",
 	"AWS::DynamoDB::Table":           "dynamodb_table_policies",
 	"AWS::SecretsManager::Secret":    "secretsmanager_secret_policies",
-}
 
-// RecordUnreadPolicy records that the resource policy of a resource could not be
-// read. Without it, the resource looks as if it had no policy.
-func (ct *CoverageTracker) RecordUnreadPolicy(resource output.AWSResource, err error) {
-	id := resource.ARN
-	if id == "" {
-		id = resource.ResourceID
-	}
-	ct.RecordError(cmp.Or(policySources[resource.ResourceType], resource.ResourceType), fmt.Sprintf("%s: %v", id, err), resource.Region)
+	"AWS::BedrockAgentCore::Runtime":         "bedrock_agentcore_runtime_policies",
+	"AWS::BedrockAgentCore::RuntimeEndpoint": "bedrock_agentcore_runtime_policies",
 }
 
 // globalCoverageFlags names, by JSON name, the coverage flags of sources that AWS
@@ -910,5 +905,5 @@ func coverageFlagName(field reflect.StructField) string {
 
 // Errors returns any collection errors recorded.
 func (ct *CoverageTracker) Errors() []CollectionError {
-	return ct.errors
+	return slices.Concat(ct.errors, ct.unreadPolicyErrors())
 }

@@ -147,6 +147,7 @@ func (m *AWSGraphModule) collectInputs() error {
 	m.collectAccountAuthorizationDetails(&eg, m.GraphConfig)
 
 	policyCollector := resourcepolicies.New(m.AWSCommonRecon)
+	policyCollector.EmitEmptyPolicies = m.Format == "escalation-solver-v1"
 	regions := m.Regions
 
 	// One AWSConfigProvider and one SkipReport are shared across every resource
@@ -281,6 +282,11 @@ func (m *AWSGraphModule) collectInputs() error {
 		})
 	}
 
+	if m.Format == "escalation-solver-v1" {
+		if err := m.collectAgentRuntimePolicies(policyCollector); err != nil {
+			return err
+		}
+	}
 	m.unreadPolicies = policyCollector.Failures()
 	m.skippedCalls = skipReport.Snapshot()
 
@@ -608,6 +614,32 @@ func (m *AWSGraphModule) collectBedrockRuntimes(eg *errgroup.Group, c GraphConfi
 	}, &m.bedrockRuntimes)
 }
 
+// collectAgentRuntimePolicies adds the resource policies of the AgentCore runtimes
+// and their endpoints. A resource that is already listed keeps its properties.
+func (m *AWSGraphModule) collectAgentRuntimePolicies(collector *resourcepolicies.ResourcePolicyCollector) error {
+	m.attemptedTypes = appendUnique(m.attemptedTypes, "AWS::BedrockAgentCore::Runtime")
+	var runtimes []output.AWSResource
+	m.bedrockRuntimes.Range(func(_ string, r output.AWSResource) bool {
+		if r.ResourceType == "AWS::BedrockAgentCore::Runtime" { // not its endpoints
+			runtimes = append(runtimes, r)
+		}
+		return true
+	})
+	collected := pipeline.New[output.AWSResource]()
+	pipeline.Pipe(pipeline.From(runtimes...), collector.CollectAgentRuntime, collected, &pipeline.PipeOpts{Concurrency: m.Concurrency})
+	for r := range collected.Range() {
+		if listed, ok := m.resourcesWithPolicies.Get(r.ARN); ok {
+			listed.ResourcePolicy = r.ResourcePolicy
+			r = listed
+		}
+		m.resourcesWithPolicies.Set(r.ARN, r)
+	}
+	if err := collected.Wait(); err != nil {
+		return fmt.Errorf("collecting agent runtime policies: %w", err)
+	}
+	return nil
+}
+
 func (m *AWSGraphModule) collectCloudFormationStackSets(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "CloudFormation stack sets", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewCloudFormationStackSetEnumerator(o, p, s)
@@ -710,7 +742,7 @@ func (m *AWSGraphModule) analyzeIAMPermissions() error {
 	m.log.Info("analyzing IAM permissions")
 	analyzer := gaadpkg.NewGaadAnalyzer()
 	if m.Offline {
-		analyzer = gaadpkg.NewGaadAnalyzerWithActions(iampkg.KnownResourceActions())
+		analyzer = gaadpkg.NewGaadAnalyzerWithActions(iampkg.PrivEscActions())
 	}
 	relationships, err := analyzer.Analyze(m.gaadData, m.OrgPolicies, m.resourcesWithPolicies)
 	if err != nil {

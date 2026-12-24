@@ -2,6 +2,7 @@ package resourcepolicies
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -34,6 +35,11 @@ type ResourcePolicyCollector struct {
 	opts             plugin.AWSCommonRecon
 	crossRegionActor *ratelimit.CrossRegionActor
 	configProvider   *enumeration.AWSConfigProvider
+
+	// EmitEmptyPolicies also sends resources without a policy, with an empty one.
+	// This tells them apart from resources whose policy could not be read. Set it
+	// before collecting.
+	EmitEmptyPolicies bool
 
 	mu       sync.Mutex
 	failures []Failure
@@ -110,6 +116,19 @@ func (c *ResourcePolicyCollector) recordFailure(resource output.AWSResource, err
 	c.failures = append(c.failures, Failure{resource, err})
 }
 
+// sendPolicy sends a resource whose policy was read. A nil policy means that the
+// resource has none.
+func (c *ResourcePolicyCollector) sendPolicy(resource output.AWSResource, policy *types.Policy, out *pipeline.P[output.AWSResource]) {
+	if policy == nil {
+		if !c.EmitEmptyPolicies {
+			return
+		}
+		policy = &types.Policy{Version: "2012-10-17", Statement: &types.PolicyStatementList{}}
+	}
+	resource.ResourcePolicy = policy
+	out.Send(resource)
+}
+
 // Collect fetches the resource policy for a single resource and sends it into
 // out if a policy exists. Its signature matches pipeline.Pipe's fn parameter.
 func (c *ResourcePolicyCollector) Collect(resource output.AWSResource, out *pipeline.P[output.AWSResource]) error {
@@ -139,6 +158,9 @@ func (c *ResourcePolicyCollector) Collect(resource output.AWSResource, out *pipe
 				err = fmt.Errorf("the resource was listed without its %s", property)
 			}
 		}
+		if resource.ResourceType == "AWS::S3::Bucket" && resource.ResourceID == "" && err == nil {
+			err = errors.New("the bucket was listed without its name")
+		}
 		if err != nil {
 			slog.Warn("fetching resource policy, skipping resource",
 				"resource", resource.ResourceID,
@@ -148,10 +170,7 @@ func (c *ResourcePolicyCollector) Collect(resource output.AWSResource, out *pipe
 			return nil
 		}
 
-		if policy != nil {
-			resource.ResourcePolicy = policy
-			out.Send(resource)
-		}
+		c.sendPolicy(resource, policy, out)
 
 		return nil
 	})

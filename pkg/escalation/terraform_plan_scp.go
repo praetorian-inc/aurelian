@@ -10,13 +10,44 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/aws/iam/orgpolicies"
 )
 
+const accountParentsField = "account_parent_ids"
+
+// terraformAccountParents returns the IDs of the organizational units above the
+// account and of the root, as the replay output states them, or nil if it does not.
+func terraformAccountParents(snapshot *CollectionSnapshot, output any) []string {
+	replay, _ := output.(map[string]any)
+	stated, ok := replay[accountParentsField]
+	if !ok {
+		return nil
+	}
+	list, _ := stated.([]any)
+	parents := stringSliceValue(replay, accountParentsField)
+	valid := len(parents) > 0 && len(parents) == len(list)
+	for i, parent := range parents {
+		prefix := "ou-"
+		if i == len(parents)-1 {
+			prefix = "r-"
+		}
+		valid = valid && strings.HasPrefix(parent, prefix) && !slices.Contains(parents[:i], parent)
+	}
+	if !valid {
+		appendTerraformUnknown(snapshot, "output."+terraformReplayOutput, accountParentsField, "want the ID of each unit from the account up, and then the ID of the root")
+		return nil
+	}
+	return parents
+}
+
 // terraformOrgPolicies returns the SCPs that the plan attaches to the account or
-// to the root above it, or nil if there are none. A plan does not show in which
-// organizational unit the account is, so an SCP on a unit has unread targets.
-// So has one on the root, unless the plan shows that the account is a member:
-// such a plan usually runs in the management account, which SCPs never limit.
-func terraformOrgPolicies(planned, prior []terraformResource, configured map[string]terraformConfigResource, accountID string) (*orgpolicies.OrgPolicies, error) {
+// to a level above it, or nil if there are none. A plan does not show in which
+// organizational unit the account is. Without parents, an SCP on a unit thus has
+// unread targets. So has one on the root, unless the plan shows that the account
+// is a member: such a plan usually runs in the management account, which SCPs
+// never limit.
+func terraformOrgPolicies(planned, prior []terraformResource, configured map[string]terraformConfigResource, accountID string, parents []string) (*orgpolicies.OrgPolicies, error) {
 	member, management := terraformOrgRole(planned, prior, accountID)
+	if management && parents != nil {
+		return nil, fmt.Errorf("output.%s.%s: SCPs never limit account %s, because it is the management account", terraformReplayOutput, accountParentsField, accountID)
+	}
 	if management {
 		return nil, nil
 	}
@@ -52,13 +83,15 @@ func terraformOrgPolicies(planned, prior []terraformResource, configured map[str
 		}
 		policy, target := policies[id], stringValue(resource.Values, "target_id")
 		isAccount := len(target) == 12 && strings.Trim(target, "0123456789") == ""
-		if policy == nil || (isAccount && target != accountID) {
+		isParent := slices.Contains(parents, target)
+		isElsewhere := parents != nil && !isParent && (strings.HasPrefix(target, "ou-") || strings.HasPrefix(target, "r-"))
+		if policy == nil || isElsewhere || (isAccount && target != accountID) {
 			continue
 		}
 		if !slices.Contains(used, policy) {
 			used = append(used, policy)
 		}
-		if isAccount || (member && strings.HasPrefix(target, "r-")) {
+		if isAccount || isParent || (member && strings.HasPrefix(target, "r-")) {
 			attached[target] = append(attached[target], *policy.PolicySummary.Arn)
 		} else if policy != &fullAccess {
 			policy.TargetsUnread = true

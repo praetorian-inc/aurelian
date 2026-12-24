@@ -52,6 +52,7 @@ type CollectionCoverage struct {
 	SNSTopicPolicies       bool `json:"sns_topic_policies,omitempty"`
 	DynamoDBTablePolicies  bool `json:"dynamodb_table_policies,omitempty"`
 	SecretPolicies         bool `json:"secretsmanager_secret_policies,omitempty"`
+	AgentRuntimePolicies   bool `json:"bedrock_agentcore_runtime_policies,omitempty"`
 }
 
 // CollectionError records a failure during data collection.
@@ -60,6 +61,8 @@ type CollectionError struct {
 	Source  string `json:"source"`  // data source key (matches collection_coverage keys)
 	Error   string `json:"error"`   // error message
 	Regions []string `json:"regions,omitempty"` // affected regions, if regional
+
+	Resources []string `json:"resources,omitempty"` // affected resources, if known
 }
 
 // Account represents an AWS account in scope.
@@ -109,6 +112,7 @@ const (
 	ResourceTypeCodeInterpreter           ResourceType = "bedrock_agentcore_code_interpreter_custom"
 	ResourceTypeEC2LaunchTemplate         ResourceType = "ec2_launch_template"
 	ResourceTypeECSCluster                ResourceType = "ecs_cluster"
+	ResourceTypeECSExecTask               ResourceType = "ecs_exec_task" // a running task that accepts ExecuteCommand
 	ResourceTypeGlueDevEndpoint           ResourceType = "glue_devendpoint"
 	ResourceTypeSageMakerNotebookInstance ResourceType = "sagemaker_notebook_instance"
 	ResourceTypeDynamoDBTable             ResourceType = "dynamodb_table"
@@ -214,8 +218,11 @@ type PolicySummaryEntry struct {
 // PolicyStatement is a collapsed IAM statement (Allow or Deny) with a single
 // action and resource pattern.
 type PolicyStatement struct {
-	Effect     string      `json:"effect"`
-	Action     string      `json:"action"`
+	Effect string `json:"effect"`
+	Action string `json:"action"`
+	// NotActions are the entries of a NotAction, as in the policy. The statement
+	// covers no action that matches one of them.
+	NotActions []string    `json:"not_actions,omitempty"`
 	Resource   string      `json:"resource"`
 	Source     string      `json:"source,omitempty"`
 	Conditions []Condition `json:"conditions,omitempty"`
