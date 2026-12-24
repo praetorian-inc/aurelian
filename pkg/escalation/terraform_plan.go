@@ -236,7 +236,11 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 				snapshot.Unknowns = append(snapshot.Unknowns, CollectionUnknown{Address: resource.Address, Field: mapping.RoleField, Reason: "role value and referenced ARN are unknown after plan", SecurityCritical: true})
 				continue
 			}
-			snapshot.Resources = append(snapshot.Resources, output.AWSResource{ResourceType: mapping.AWSResourceType, ResourceID: name, ARN: resourceARN, AccountRef: opts.AccountID, Region: opts.Region, Properties: map[string]any{mapping.RoleProperty: roleARN}})
+			properties := map[string]any{mapping.RoleProperty: roleARN}
+			if resource.Type == "aws_sagemaker_notebook_instance" {
+				addNotebookLifecycleConfig(snapshot, resource, configured[resource.Address], properties)
+			}
+			snapshot.Resources = append(snapshot.Resources, output.AWSResource{ResourceType: mapping.AWSResourceType, ResourceID: name, ARN: resourceARN, AccountRef: opts.AccountID, Region: opts.Region, Properties: properties})
 			mapping.Coverage(snapshot.CollectionCoverage[opts.AccountID])
 		}
 	}
@@ -249,6 +253,20 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	coverage.SSMManagedInstances = coverage.EC2InstanceProfiles && managedNodesKnown(gaad, snapshot.Resources)
 
 	return snapshot, nil
+}
+
+// addNotebookLifecycleConfig copies the configuration's name. A plan writes an
+// unset name as null and leaves out a name that is unknown until apply.
+func addNotebookLifecycleConfig(snapshot *CollectionSnapshot, resource terraformResource, config terraformConfigResource, properties map[string]any) {
+	const field = "lifecycle_config_name"
+	if name := stringValue(resource.Values, field); name != "" {
+		properties["NotebookInstanceLifecycleConfigName"] = name
+		return
+	}
+	_, planned := resource.Values[field]
+	if _, configured := config.Expressions[field]; configured && !planned {
+		appendTerraformUnknown(snapshot, resource.Address, field, "lifecycle configuration is unknown after plan")
+	}
 }
 
 // terraformInstanceIDTag names the instance ID to assume in a plan, because EC2
