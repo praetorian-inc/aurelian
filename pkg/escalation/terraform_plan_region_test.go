@@ -139,14 +139,14 @@ func TestTerraformPlanRegionOfEachType(t *testing.T) {
 			{"address":"aws_ecs_cluster.e","type":"aws_ecs_cluster","values":{` + region + `"name":"e"}},
 			{"address":"aws_ecs_task_definition.t","type":"aws_ecs_task_definition","values":{` + region + `"family":"t","task_role_arn":` + role + `}},
 			{"address":"aws_instance.i","type":"aws_instance","values":{` + region + `"tags":{"aurelian:simulated-instance-id":"i-1"},"tags_all":{"app":"x"}}},
-			{"address":"aws_codedeploy_deployment_group.g","type":"aws_codedeploy_deployment_group","values":{` + region + `"app_name":"a","deployment_group_name":"g","ec2_tag_set":[],"autoscaling_groups":[],"ec2_tag_filter":[{"key":"app","type":"KEY_AND_VALUE","value":"x"}]}},
+			{"address":"aws_codedeploy_deployment_group.g","type":"aws_codedeploy_deployment_group","values":{` + region + `"app_name":"a","deployment_group_name":"g","ec2_tag_set":[],"ec2_tag_filter":[{"key":"app","type":"KEY_AND_VALUE","value":"x"}]}},
 			{"address":"aws_sagemaker_domain.d","type":"aws_sagemaker_domain","values":{` + region + `"id":"d-1","default_space_settings":[{"execution_role":` + role + `}]}},
 			{"address":"aws_sagemaker_space.s","type":"aws_sagemaker_space","values":{` + region + `"domain_id":"d-1","space_name":"s","space_sharing_settings":[{"sharing_type":"Shared"}]}}
 		]}},"configuration":{"root_module":{"resources":[` + configured + `]}}}`
 	}
 	opts := TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"}
 
-	snapshot, err := CollectionSnapshotFromTerraformPlan([]byte(plan(`"region":"eu-west-1",`, "")), opts)
+	snapshot, err := CollectionSnapshotFromTerraformPlan([]byte(plan(`"region":"eu-west-1","autoscaling_groups":[],`, "")), opts)
 	require.NoError(t, err)
 	assert.Empty(t, snapshot.Unknowns)
 	var arns []string
