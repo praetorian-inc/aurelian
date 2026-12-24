@@ -1,9 +1,15 @@
 package enumeration
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/cognitoidentity"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestBuildIdentityPoolResourceUnauthEnabled(t *testing.T) {
@@ -58,4 +64,48 @@ func TestBuildIdentityPoolResourceSkipsEmptyRoleARN(t *testing.T) {
 	assert.Equal(t, "arn:aws:iam::123456789012:role/pl-prod-idp-009-auth-role", r.Properties["authenticatedRole"])
 	_, hasUnauth := r.Properties["unauthenticatedRole"]
 	assert.False(t, hasUnauth)
+}
+
+func TestDescribePool_WaysToGetARole(t *testing.T) {
+	for name, tc := range map[string]struct {
+		pool, roles string
+		want        map[string]any
+	}{
+		"everything set": {
+			`{"AllowClassicFlow":true,"SupportedLoginProviders":{"accounts.google.com":"app"}}`,
+			`{"RoleMappings":{"accounts.google.com":{"Type":"Token"}}}`,
+			map[string]any{"AllowClassicFlow": true, "HasRoleMappings": true, "HasLoginProviders": true},
+		},
+		"AWS leaves out the classic flow": {
+			`{}`, `{}`,
+			map[string]any{"HasRoleMappings": false, "HasLoginProviders": false},
+		},
+		"user pool":          {`{"CognitoIdentityProviders":[{"ClientId":"c"}]}`, `{}`, map[string]any{"HasLoginProviders": true}},
+		"OIDC provider":      {`{"OpenIdConnectProviderARNs":["arn"]}`, `{}`, map[string]any{"HasLoginProviders": true}},
+		"SAML provider":      {`{"SamlProviderARNs":["arn"]}`, `{}`, map[string]any{"HasLoginProviders": true}},
+		"developer provider": {`{"DeveloperProviderName":"login.example"}`, `{}`, map[string]any{"HasLoginProviders": true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body := tc.pool
+				if strings.HasSuffix(r.Header.Get("X-Amz-Target"), "GetIdentityPoolRoles") {
+					body = tc.roles
+				}
+				_, _ = w.Write([]byte(body))
+			}))
+			defer server.Close()
+			client := cognitoidentity.New(cognitoidentity.Options{
+				Region: "us-east-1", BaseEndpoint: aws.String(server.URL), Credentials: aws.AnonymousCredentials{},
+			})
+			var skipped []SkippedOp
+			r, err := (&CognitoIdentityPoolEnumerator{}).describePool(client, "us-east-1:pool", "pool", "us-east-1", "123456789012", &skipped)
+			require.NoError(t, err)
+			for property, want := range tc.want {
+				assert.Equal(t, want, r.Properties[property], property)
+			}
+			if _, ok := tc.want["AllowClassicFlow"]; !ok {
+				assert.NotContains(t, r.Properties, "AllowClassicFlow", "it is unknown, not off")
+			}
+		})
+	}
 }

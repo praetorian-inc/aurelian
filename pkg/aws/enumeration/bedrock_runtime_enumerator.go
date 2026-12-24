@@ -72,6 +72,7 @@ func (l *BedrockRuntimeEnumerator) listRuntimesInRegion(region, accountID string
 				}
 				return fmt.Errorf("get agent runtime %s in %s: %w", aws.ToString(summary.AgentRuntimeId), region, err)
 			}
+			mmdsv2 := detail.MetadataConfiguration != nil && aws.ToBool(detail.MetadataConfiguration.RequireMMDSV2)
 			inboundAuth := "IAM"
 			if detail.AuthorizerConfiguration != nil {
 				inboundAuth = "JWT"
@@ -89,10 +90,52 @@ func (l *BedrockRuntimeEnumerator) listRuntimesInRegion(region, accountID string
 					"Status":           string(detail.Status),
 					"RoleArn":          aws.ToString(detail.RoleArn),
 					"InboundAuth":      inboundAuth,
-					"RequireMMDSV2":    detail.MetadataConfiguration != nil && aws.ToBool(detail.MetadataConfiguration.RequireMMDSV2),
+					"RequireMMDSV2":    mmdsv2,
+				},
+			})
+			if inboundAuth != "IAM" || !mmdsv2 {
+				continue // it refuses IAM requests on every endpoint
+			}
+			op, err := l.listEndpoints(client, detail, accountID, region, out)
+			if err != nil {
+				return err
+			}
+			if op != nil {
+				skipped = append(skipped, *op)
+			}
+		}
+	}
+	return nil
+}
+
+// listEndpoints emits the endpoints of a runtime. A caller needs a grant on the
+// runtime and on the endpoint. It returns the operation that AWS denied, if any.
+func (l *BedrockRuntimeEnumerator) listEndpoints(client *bedrockcc.Client, runtime *bedrockcc.GetAgentRuntimeOutput, accountID, region string, out *pipeline.P[output.AWSResource]) (*SkippedOp, error) {
+	paginator := bedrockcc.NewListAgentRuntimeEndpointsPaginator(client, &bedrockcc.ListAgentRuntimeEndpointsInput{AgentRuntimeId: runtime.AgentRuntimeId})
+	for paginator.HasMorePages() {
+		page, err := paginator.NextPage(context.Background())
+		if err != nil {
+			if op := ClassifySkippable(err, "bedrock-agentcore", "ListAgentRuntimeEndpoints", region); op != nil {
+				return op, nil
+			}
+			return nil, fmt.Errorf("list endpoints of agent runtime %s in %s: %w", aws.ToString(runtime.AgentRuntimeId), region, err)
+		}
+		for _, endpoint := range page.RuntimeEndpoints {
+			arn := aws.ToString(endpoint.AgentRuntimeEndpointArn)
+			out.Send(output.AWSResource{
+				ResourceType: "AWS::BedrockAgentCore::RuntimeEndpoint",
+				ResourceID:   arn,
+				ARN:          arn,
+				AccountRef:   accountID,
+				Region:       region,
+				DisplayName:  aws.ToString(endpoint.Name),
+				Properties: map[string]any{
+					"Name":            aws.ToString(endpoint.Name),
+					"Status":          string(endpoint.Status),
+					"AgentRuntimeArn": aws.ToString(runtime.AgentRuntimeArn),
 				},
 			})
 		}
 	}
-	return nil
+	return nil, nil
 }

@@ -56,7 +56,7 @@ func TestGraphCollectsAgentRuntimePolicies(t *testing.T) {
 	t.Setenv("AWS_SECRET_ACCESS_KEY", "test")
 
 	m := &AWSGraphModule{}
-	m.Regions = []string{"us-east-1"}
+	m.Regions, m.AllRegions = []string{"us-east-1"}, true
 	m.Concurrency = 2
 	m.OutputDir = t.TempDir()
 	m.Format = "escalation-solver-v1"
