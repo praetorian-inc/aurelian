@@ -56,13 +56,18 @@ type terraformConfigResource struct {
 }
 
 type terraformExpression struct {
-	References []string `json:"references"`
+	References []string                         `json:"references"`
+	Blocks     []map[string]terraformExpression `json:"-"`
 }
 
-// UnmarshalJSON skips nested blocks, which Terraform encodes as arrays of
-// expression maps. Only top-level references are resolved.
+// UnmarshalJSON keeps nested blocks, which Terraform encodes as arrays of
+// expression maps, in Blocks. It ignores arrays of another shape.
 func (e *terraformExpression) UnmarshalJSON(data []byte) error {
 	if len(data) > 0 && data[0] == '[' {
+		var blocks []map[string]terraformExpression
+		if json.Unmarshal(data, &blocks) == nil {
+			e.Blocks = blocks
+		}
 		return nil
 	}
 	type plain terraformExpression
@@ -114,6 +119,8 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 		Version:  CollectionSnapshotVersion,
 		GAAD:     gaad,
 		Attacker: opts.Attacker,
+		// The plan is the whole account: no provider is a known answer.
+		OIDCProviders: []types.OIDCProvider{},
 		CollectionCoverage: map[string]*CollectionCoverage{
 			opts.AccountID: {IAMGAAD: true},
 		},
@@ -200,10 +207,14 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			if err := appendTerraformInlinePolicy(snapshot, resource, "group"); err != nil {
 				return nil, err
 			}
+		case "aws_instance":
+			appendTerraformInstance(snapshot, resource, configured[resource.Address], opts)
+		case "aws_athena_workgroup":
+			appendTerraformAthenaWorkgroup(snapshot, resource, configured, arnsByAddress, opts)
 		case "aws_iam_group", "aws_iam_policy":
 			// Complete after the first pass.
 		default:
-			if !applyTerraformIAMState(snapshot, resource, configured[resource.Address], arnsByAddress) && isIAMResource(resource) {
+			if !applyTerraformIAMState(snapshot, resource, configured[resource.Address], arnsByAddress, opts.Partition) && isIAMResource(resource) {
 				appendTerraformUnknown(snapshot, resource.Address, "type", "IAM resource type "+resource.Type+" is not supported")
 			}
 		}
@@ -237,6 +248,33 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	}
 
 	return snapshot, nil
+}
+
+// terraformInstanceIDTag names the instance ID to assume in a plan, because EC2
+// assigns the real one at launch.
+const terraformInstanceIDTag = "aurelian:simulated-instance-id"
+
+func appendTerraformInstance(snapshot *CollectionSnapshot, resource terraformResource, config terraformConfigResource, opts TerraformPlanOptions) {
+	tags, _ := resource.Values["tags"].(map[string]any)
+	id := stringValue(tags, terraformInstanceIDTag)
+	if id == "" {
+		appendTerraformUnknown(snapshot, resource.Address, "id", "instance ID is unknown after plan; set the "+terraformInstanceIDTag+" tag")
+		return
+	}
+	properties := map[string]any{}
+	profile := stringValue(resource.Values, "iam_instance_profile")
+	if profile != "" {
+		properties["IamInstanceProfile"] = profile
+	} else if _, configured := config.Expressions["iam_instance_profile"]; configured {
+		appendTerraformUnknown(snapshot, resource.Address, "iam_instance_profile", "instance profile is unknown after plan")
+		return
+	}
+	snapshot.Resources = append(snapshot.Resources, output.AWSResource{
+		ResourceType: "AWS::EC2::Instance", ResourceID: id, AccountRef: opts.AccountID, Region: opts.Region,
+		ARN:        fmt.Sprintf("arn:%s:ec2:%s:%s:instance/%s", opts.Partition, opts.Region, opts.AccountID, id),
+		Properties: properties,
+	})
+	snapshot.CollectionCoverage[opts.AccountID].EC2InstanceProfiles = true
 }
 
 func flattenTerraformResources(module terraformModule) []terraformResource {

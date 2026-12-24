@@ -3,6 +3,7 @@ package escalation
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/praetorian-inc/aurelian/pkg/store"
@@ -15,7 +16,7 @@ const terraformReplayOutput = "aurelian_synthetic_snapshot_v1"
 
 // applyTerraformIAMState adds the state that planned IAM resources attach to
 // already collected principals. It reports whether the type is one it handles.
-func applyTerraformIAMState(snapshot *CollectionSnapshot, resource terraformResource, config terraformConfigResource, arns map[string]string) bool {
+func applyTerraformIAMState(snapshot *CollectionSnapshot, resource terraformResource, config terraformConfigResource, arns map[string]string, partition string) bool {
 	switch resource.Type {
 	case "aws_iam_user":
 		if boundary, ok := terraformPermissionsBoundary(snapshot, resource, config, arns); ok {
@@ -25,27 +26,31 @@ func applyTerraformIAMState(snapshot *CollectionSnapshot, resource terraformReso
 		if boundary, ok := terraformPermissionsBoundary(snapshot, resource, config, arns); ok {
 			editRole(snapshot, resource, "name", func(r *types.RoleDetail) { r.PermissionsBoundary = boundary })
 		}
-		for _, field := range []string{"inline_policy", "managed_policy_arns"} {
-			if values, _ := resource.Values[field].([]any); len(values) > 0 {
-				appendTerraformUnknown(snapshot, resource.Address, field, "not supported; author a separate policy resource")
-			}
+		if blocks, _ := resource.Values["inline_policy"].([]any); len(blocks) > 0 {
+			appendTerraformUnknown(snapshot, resource.Address, "inline_policy", "not supported; use aws_iam_role_policy")
+		}
+		// Terraform omits both an unknown list and an empty one. An expression that
+		// refers to something can be unknown.
+		attached, planned := resource.Values["managed_policy_arns"].([]any)
+		if len(attached) > 0 || (!planned && len(config.Expressions["managed_policy_arns"].References) > 0) {
+			appendTerraformUnknown(snapshot, resource.Address, "managed_policy_arns", "not supported; use aws_iam_role_policy_attachment")
 		}
 	case "aws_iam_user_policy_attachment":
 		if policy, ok := terraformManagedPolicy(snapshot, resource, config, "policy_arn", arns); ok {
 			editUser(snapshot, resource, "user", func(u *types.UserDetail) {
-				u.AttachedManagedPolicies = append(u.AttachedManagedPolicies, policy)
+				u.AttachedManagedPolicies = appendNew(u.AttachedManagedPolicies, policy)
 			})
 		}
 	case "aws_iam_role_policy_attachment":
 		if policy, ok := terraformManagedPolicy(snapshot, resource, config, "policy_arn", arns); ok {
 			editRole(snapshot, resource, "role", func(r *types.RoleDetail) {
-				r.AttachedManagedPolicies = append(r.AttachedManagedPolicies, policy)
+				r.AttachedManagedPolicies = appendNew(r.AttachedManagedPolicies, policy)
 			})
 		}
 	case "aws_iam_group_policy_attachment":
 		if policy, ok := terraformManagedPolicy(snapshot, resource, config, "policy_arn", arns); ok {
 			editGroup(snapshot, resource, "group", func(g *types.GroupDetail) {
-				g.AttachedManagedPolicies = append(g.AttachedManagedPolicies, policy)
+				g.AttachedManagedPolicies = appendNew(g.AttachedManagedPolicies, policy)
 			})
 		}
 	case "aws_iam_user_group_membership":
@@ -55,6 +60,8 @@ func applyTerraformIAMState(snapshot *CollectionSnapshot, resource terraformReso
 	case "aws_iam_user_login_profile":
 		hasLoginProfile := true
 		editUser(snapshot, resource, "user", func(u *types.UserDetail) { u.HasLoginProfile = &hasLoginProfile })
+	case "aws_iam_openid_connect_provider":
+		addTerraformOIDCProvider(snapshot, resource, partition)
 	case "aws_iam_instance_profile":
 		addTerraformInstanceProfile(snapshot, resource, arns)
 	default:
@@ -90,7 +97,7 @@ func terraformPermissionsBoundary(snapshot *CollectionSnapshot, resource terrafo
 }
 
 func addTerraformGroupMember(snapshot *CollectionSnapshot, resource terraformResource, users, groups []string) {
-	if len(users) == 0 || len(groups) == 0 {
+	if len(users) == 0 || len(groups) == 0 || slices.Contains(users, "") || slices.Contains(groups, "") {
 		appendTerraformUnknown(snapshot, resource.Address, "membership", "users or groups are unknown after plan")
 		return
 	}
@@ -101,10 +108,22 @@ func addTerraformGroupMember(snapshot *CollectionSnapshot, resource terraformRes
 		}
 	}
 	for _, user := range users {
-		if !editNamed(snapshot.GAAD.Users, user, userName, func(u *types.UserDetail) { u.GroupList = append(u.GroupList, groups...) }) {
+		if !editNamed(snapshot.GAAD.Users, user, userName, func(u *types.UserDetail) { u.GroupList = appendNew(u.GroupList, groups...) }) {
 			appendTerraformUnknown(snapshot, resource.Address, "user", "the plan has no such user")
 		}
 	}
+}
+
+func addTerraformOIDCProvider(snapshot *CollectionSnapshot, resource terraformResource, partition string) {
+	issuer, clientIDs := stringValue(resource.Values, "url"), stringSliceValue(resource.Values, "client_id_list")
+	if issuer == "" || len(clientIDs) == 0 {
+		appendTerraformUnknown(snapshot, resource.Address, "url", "issuer URL or audiences are unknown after plan")
+		return
+	}
+	name := strings.TrimSuffix(strings.TrimPrefix(issuer, "https://"), "/")
+	snapshot.OIDCProviders = append(snapshot.OIDCProviders, types.OIDCProvider{
+		ARN: fmt.Sprintf("arn:%s:iam::%s:oidc-provider/%s", partition, snapshot.GAAD.AccountID, name), ClientIDs: clientIDs,
+	})
 }
 
 func addTerraformInstanceProfile(snapshot *CollectionSnapshot, resource terraformResource, arns map[string]string) {
@@ -165,28 +184,50 @@ func addTerraformPolicyVersion(gaad *types.AuthorizationAccountDetails, entry ma
 	return nil
 }
 
+// appendNew adds only what the list does not have yet. Two Terraform resources may
+// state the same membership or attachment, which exists only once in AWS.
+func appendNew[T comparable](list []T, items ...T) []T {
+	for _, item := range items {
+		if !slices.Contains(list, item) {
+			list = append(list, item)
+		}
+	}
+	return list
+}
+
 func userName(u types.UserDetail) string   { return u.UserName }
 func roleName(r types.RoleDetail) string   { return r.RoleName }
 func groupName(g types.GroupDetail) string { return g.GroupName }
 
 // editUser, editRole and editGroup change the principal that the resource names
-// in field, or record that the plan does not contain it.
+// in field, or record that its name is unknown or not in the plan.
 func editUser(snapshot *CollectionSnapshot, resource terraformResource, field string, edit func(*types.UserDetail)) {
 	if !editNamed(snapshot.GAAD.Users, stringValue(resource.Values, field), userName, edit) {
-		appendTerraformUnknown(snapshot, resource.Address, field, "the plan has no such user")
+		appendMissingPrincipal(snapshot, resource, field, "user")
 	}
 }
 
 func editRole(snapshot *CollectionSnapshot, resource terraformResource, field string, edit func(*types.RoleDetail)) {
 	if !editNamed(snapshot.GAAD.Roles, stringValue(resource.Values, field), roleName, edit) {
-		appendTerraformUnknown(snapshot, resource.Address, field, "the plan has no such role")
+		appendMissingPrincipal(snapshot, resource, field, "role")
 	}
 }
 
 func editGroup(snapshot *CollectionSnapshot, resource terraformResource, field string, edit func(*types.GroupDetail)) {
 	if !editNamed(snapshot.GAAD.Groups, stringValue(resource.Values, field), groupName, edit) {
-		appendTerraformUnknown(snapshot, resource.Address, field, "the plan has no such group")
+		appendMissingPrincipal(snapshot, resource, field, "group")
 	}
+}
+
+func appendMissingPrincipal(snapshot *CollectionSnapshot, resource terraformResource, field, kind string) {
+	reason := "the plan has no such " + kind
+	if stringValue(resource.Values, field) == "" {
+		if field == "name" {
+			return // the principal itself: its unknown name is already recorded
+		}
+		reason = "the name of the " + kind + " is unknown after plan"
+	}
+	appendTerraformUnknown(snapshot, resource.Address, field, reason)
 }
 
 func editNamed[T any](items store.Map[T], name string, nameOf func(T) string, edit func(*T)) bool {
