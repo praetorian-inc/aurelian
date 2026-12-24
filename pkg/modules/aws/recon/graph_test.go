@@ -1,8 +1,13 @@
 package recon
 
 import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
+	"github.com/praetorian-inc/aurelian/pkg/escalation"
 	"github.com/praetorian-inc/aurelian/pkg/model"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
@@ -53,6 +58,21 @@ func TestAWSGraphModuleParameters(t *testing.T) {
 
 	// Must include org-policies-file
 	assert.True(t, paramNames["org-policies-file"], "should have org-policies-file param")
+
+	// Must include gaad-file and offline
+	assert.True(t, paramNames["gaad-file"], "should have gaad-file param")
+	assert.True(t, paramNames["offline"], "should have offline param")
+}
+
+func TestOfflineGraphOptsOutOfRegionDiscoveryWithoutRawArgumentCoupling(t *testing.T) {
+	m := &AWSGraphModule{GraphConfig: GraphConfig{
+		AWSCommonRecon: plugin.AWSCommonRecon{Regions: []string{"all"}},
+		Offline:        true,
+	}}
+
+	err := m.AWSCommonRecon.PostBind(plugin.Config{}, m)
+	require.NoError(t, err)
+	require.Empty(t, m.Regions)
 }
 
 // TestEmitOutputsEmitsStructuralFacts verifies that emitOutputs emits
@@ -120,4 +140,241 @@ func TestEmitOutputsEmitsStructuralFacts(t *testing.T) {
 	assert.True(t, factTypes["codebuild_service_role"], "should emit codebuild_service_role fact")
 	assert.True(t, factTypes["launch_template_instance_profile"], "should emit launch_template_instance_profile fact")
 	assert.True(t, factTypes["cloudformation_stack_role"], "should emit cloudformation_stack_role fact")
+}
+
+func TestLoadGAADFromFile(t *testing.T) {
+	gaadJSON := `{
+		"accountId": "123456789012",
+		"UserDetailList": [
+			{"Arn": "arn:aws:iam::123456789012:user/admin", "UserName": "admin"}
+		],
+		"GroupDetailList": [],
+		"RoleDetailList": [
+			{"Arn": "arn:aws:iam::123456789012:role/test-role", "RoleName": "test-role"}
+		],
+		"Policies": []
+	}`
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "gaad.json")
+	require.NoError(t, os.WriteFile(path, []byte(gaadJSON), 0o644))
+
+	m := &AWSGraphModule{}
+	m.log = plugin.NewLogger(nil, true, true)
+
+	err := m.loadGAADFromFile(path)
+	require.NoError(t, err)
+	require.NotNil(t, m.gaadData)
+
+	assert.Equal(t, "123456789012", m.gaadData.AccountID)
+	assert.Equal(t, 1, m.gaadData.Users.Len())
+	assert.Equal(t, 1, m.gaadData.Roles.Len())
+	assert.Equal(t, 0, m.gaadData.Groups.Len())
+	assert.Equal(t, 0, m.gaadData.Policies.Len())
+}
+
+func TestLoadGAADFromRawAWSFileInfersAccountID(t *testing.T) {
+	gaadJSON := `{
+		"UserDetailList": [],
+		"GroupDetailList": [],
+		"RoleDetailList": [
+			{"Arn": "arn:aws:iam::123456789012:role/test-role", "RoleName": "test-role"}
+		],
+		"Policies": []
+	}`
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "raw-gaad.json")
+	require.NoError(t, os.WriteFile(path, []byte(gaadJSON), 0o644))
+
+	m := &AWSGraphModule{}
+	m.log = plugin.NewLogger(nil, true, true)
+
+	require.NoError(t, m.loadGAADFromFile(path))
+	assert.Equal(t, "123456789012", m.gaadData.AccountID)
+}
+
+func TestLoadGAADFromFileRejectsMixedAccounts(t *testing.T) {
+	gaadJSON := `{
+		"UserDetailList": [
+			{"Arn": "arn:aws:iam::111111111111:user/a", "UserName": "a"}
+		],
+		"GroupDetailList": [],
+		"RoleDetailList": [
+			{"Arn": "arn:aws:iam::222222222222:role/b", "RoleName": "b"}
+		],
+		"Policies": []
+	}`
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mixed-gaad.json")
+	require.NoError(t, os.WriteFile(path, []byte(gaadJSON), 0o644))
+
+	m := &AWSGraphModule{}
+	m.log = plugin.NewLogger(nil, true, true)
+
+	err := m.loadGAADFromFile(path)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "multiple account IDs")
+}
+
+func TestLoadGAADFromFile_FileNotFound(t *testing.T) {
+	m := &AWSGraphModule{}
+	m.log = plugin.NewLogger(nil, true, true)
+
+	err := m.loadGAADFromFile("/nonexistent/gaad.json")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "reading GAAD file")
+}
+
+func TestLoadGAADFromFile_InvalidJSON(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "bad.json")
+	require.NoError(t, os.WriteFile(path, []byte("not json"), 0o644))
+
+	m := &AWSGraphModule{}
+	m.log = plugin.NewLogger(nil, true, true)
+
+	err := m.loadGAADFromFile(path)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "parsing GAAD file")
+}
+
+func TestCollectInputs_OfflineMode(t *testing.T) {
+	gaadJSON := `{
+		"accountId": "123456789012",
+		"UserDetailList": [],
+		"GroupDetailList": [],
+		"RoleDetailList": [],
+		"Policies": []
+	}`
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "gaad.json")
+	require.NoError(t, os.WriteFile(path, []byte(gaadJSON), 0o644))
+
+	m := &AWSGraphModule{}
+	m.log = plugin.NewLogger(nil, true, true)
+	m.GAADFile = path
+	m.Offline = true
+
+	err := m.collectInputs()
+	require.NoError(t, err)
+	require.NotNil(t, m.gaadData)
+	assert.Equal(t, "123456789012", m.gaadData.AccountID)
+}
+
+// An offline model must use the login profiles, service trust and SCPs that its
+// files contain, and must tell the operator what they do not contain.
+func TestOfflineSolverModel(t *testing.T) {
+	const (
+		account = "111111111111"
+		user    = `{"Arn": "arn:aws:iam::111111111111:user/%s", "UserName": "%s"%s}`
+		role    = `{"Arn": "arn:aws:iam::111111111111:role/R", "RoleName": "R", "AssumeRolePolicyDocument": {"Statement": [
+			{"Effect": "Allow", "Principal": {"Service": "lambda.amazonaws.com"}, "Action": "sts:AssumeRole"}]}}`
+		orgPolicies = `{"scps": [{"policySummary": {"Arn": "arn:scp"}, "policyContent": {"Statement": [
+				{"Effect": "Deny", "Action": "iam:*", "Resource": "*"}]}}],
+			"targets": [{"id": "111111111111", "type": "ACCOUNT", "account": {"id": "111111111111"}, "scps": {"direct": ["arn:scp"]}}]}`
+
+		unknownUsers = "2 of 2 users"
+		truncated    = "all pages"
+		noSCPs       = "--org-policies-file"
+	)
+	enriched := `, "AccessKeyCount": 0, "HasLoginProfile": `
+	for name, tc := range map[string]struct {
+		alice, bob, extra string
+		orgPolicies       bool
+		wantFacts         []escalation.StructuralFactType
+		warns, silent     []string
+		incomplete        bool // the model has an error about it
+	}{
+		"complete files": {
+			alice: enriched + "true", bob: enriched + "false", orgPolicies: true,
+			wantFacts: []escalation.StructuralFactType{"service_trust", "user_with_login_profile", "user_without_login_profile"},
+			silent:    []string{unknownUsers, truncated, noSCPs},
+		},
+		"AWS CLI output without SCPs": {
+			wantFacts: []escalation.StructuralFactType{"service_trust"},
+			warns:     []string{unknownUsers, noSCPs},
+			silent:    []string{truncated},
+		},
+		"one page of the API response": {
+			alice: enriched + "true", bob: enriched + "false", orgPolicies: true, extra: `"IsTruncated": true,`,
+			wantFacts: []escalation.StructuralFactType{"service_trust", "user_with_login_profile", "user_without_login_profile"},
+			warns:     []string{truncated},
+			silent:    []string{unknownUsers, noSCPs}, incomplete: true,
+		},
+		"AWS CLI output with --max-items": {
+			alice: enriched + "true", bob: enriched + "false", orgPolicies: true, extra: `"NextToken": "eyJNYXJrZXIiOiAibTEifQ==",`,
+			wantFacts: []escalation.StructuralFactType{"service_trust", "user_with_login_profile", "user_without_login_profile"},
+			warns:     []string{truncated},
+			silent:    []string{unknownUsers, noSCPs}, incomplete: true,
+		},
+		"last page of the API response": {
+			alice: enriched + "true", bob: enriched + "false", orgPolicies: true, extra: `"IsTruncated": false,`,
+			wantFacts: []escalation.StructuralFactType{"service_trust", "user_with_login_profile", "user_without_login_profile"},
+			silent:    []string{unknownUsers, truncated, noSCPs},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			write := func(name, content string) string {
+				path := filepath.Join(t.TempDir(), name)
+				require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+				return path
+			}
+			m := &AWSGraphModule{}
+			m.Offline, m.Format = true, "escalation-solver-v1"
+			m.GAADFile = write("gaad.json", fmt.Sprintf(`{%s "UserDetailList": [%s, %s], "RoleDetailList": [%s]}`, tc.extra,
+				fmt.Sprintf(user, "alice", "alice", tc.alice), fmt.Sprintf(user, "bob", "bob", tc.bob), role))
+			if tc.orgPolicies {
+				m.OrgPoliciesFile = write("org.json", orgPolicies)
+			}
+			require.NoError(t, m.OrgPoliciesParam.PostBind(plugin.Config{}, m))
+
+			var log bytes.Buffer
+			out := pipeline.New[model.AurelianModel]()
+			var runErr error
+			go func() {
+				defer out.Close()
+				runErr = m.Run(plugin.Config{Log: plugin.NewLogger(&log, true, false)}, out)
+			}()
+			models, err := out.Collect()
+			require.NoError(t, err)
+			require.NoError(t, runErr)
+			require.Len(t, models, 1)
+			solverModel := models[0].(*escalation.Model)
+
+			var facts []escalation.StructuralFactType
+			for _, fact := range solverModel.StructuralFacts {
+				facts = append(facts, fact.Type)
+			}
+			assert.ElementsMatch(t, tc.wantFacts, facts)
+			assert.True(t, solverModel.CollectionCoverage[account].IAMGAAD)
+			if tc.incomplete {
+				require.Len(t, solverModel.CollectionErrors, 1)
+				assert.Equal(t, "iam_gaad", solverModel.CollectionErrors[0].Source)
+				assert.Contains(t, solverModel.CollectionErrors[0].Error, "get-account-authorization-details")
+			} else {
+				assert.Empty(t, solverModel.CollectionErrors)
+			}
+			for _, entry := range solverModel.PermissionSource.Entries {
+				var sources []string
+				for _, statement := range entry.EffectiveStatements {
+					sources = append(sources, statement.Source)
+				}
+				if tc.orgPolicies {
+					assert.Equal(t, []string{"scp:" + account}, sources, entry.Principal)
+				} else {
+					assert.Empty(t, sources, entry.Principal)
+				}
+			}
+			assert.Contains(t, log.String(), "resource policies")
+			for _, warning := range tc.warns {
+				assert.Contains(t, log.String(), warning)
+			}
+			for _, warning := range tc.silent {
+				assert.NotContains(t, log.String(), warning)
+			}
+		})
+	}
 }
