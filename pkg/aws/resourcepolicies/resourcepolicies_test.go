@@ -230,10 +230,10 @@ func TestResourcePoliciesNoPolicy(t *testing.T) {
 	assert.Nil(t, policy)
 }
 
-// TestResourcePoliciesSupportedTypes verifies SupportedResourceTypes returns all 7 expected types
+// TestResourcePoliciesSupportedTypes verifies SupportedResourceTypes returns all expected types
 func TestResourcePoliciesSupportedTypes(t *testing.T) {
 	supportedTypes := resourcepolicies.SupportedResourceTypes()
-	assert.Len(t, supportedTypes, 7)
+	assert.Len(t, supportedTypes, 9)
 
 	// Verify all expected types are present
 	expectedTypes := []string{
@@ -244,6 +244,8 @@ func TestResourcePoliciesSupportedTypes(t *testing.T) {
 		"AWS::EFS::FileSystem",
 		"AWS::OpenSearchService::Domain",
 		"AWS::Elasticsearch::Domain",
+		"AWS::DynamoDB::Table",
+		"AWS::SecretsManager::Secret",
 	}
 
 	for _, expectedType := range expectedTypes {

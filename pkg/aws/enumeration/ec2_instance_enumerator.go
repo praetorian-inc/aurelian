@@ -7,6 +7,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
@@ -19,6 +20,11 @@ import (
 // concrete instance ARN in the evaluator's resource store.
 type EC2InstanceEnumerator struct {
 	plugin.AWSCommonRecon
+	// ListManagedNodes adds the property SSMPingStatus to every instance: the
+	// status that Systems Manager reports for it, "" if it does not manage the
+	// instance, or "Unknown" if the managed nodes of the region could not be listed.
+	ListManagedNodes bool
+
 	provider   *AWSConfigProvider
 	skipReport *SkipReport
 }
@@ -66,8 +72,19 @@ func (l *EC2InstanceEnumerator) listInstancesInRegion(region, accountID string, 
 	}
 	client := ec2.NewFromConfig(*cfg)
 
-	paginator := ec2.NewDescribeInstancesPaginator(client, &ec2.DescribeInstancesInput{})
 	var skipped []SkippedOp
+	var managed map[string]string // nil if not known
+	if l.ListManagedNodes {
+		var op *SkippedOp
+		if managed, op, err = managedNodeStatus(ssm.NewFromConfig(*cfg), region); err != nil {
+			return err
+		}
+		if op != nil {
+			skipped = append(skipped, *op)
+		}
+	}
+
+	paginator := ec2.NewDescribeInstancesPaginator(client, &ec2.DescribeInstancesInput{})
 	for paginator.HasMorePages() {
 		page, err := paginator.NextPage(context.Background())
 		if err != nil {
@@ -79,13 +96,42 @@ func (l *EC2InstanceEnumerator) listInstancesInRegion(region, accountID string, 
 		}
 		for _, reservation := range page.Reservations {
 			for _, instance := range reservation.Instances {
-				out.Send(buildInstanceResource(instance, accountID, region))
+				resource := buildInstanceResource(instance, accountID, region)
+				if l.ListManagedNodes {
+					status := managed[resource.ResourceID]
+					if managed == nil {
+						status = "Unknown"
+					}
+					resource.Properties["SSMPingStatus"] = status
+				}
+				out.Send(resource)
 			}
 		}
 	}
 
 	l.skipReport.RecordBatch(skipped)
 	return nil
+}
+
+// managedNodeStatus returns the ping status of every node that Systems Manager
+// manages in the region. The map is nil if AWS denied the operation that is
+// returned with it. AWS does not list stopped instances.
+func managedNodeStatus(client *ssm.Client, region string) (map[string]string, *SkippedOp, error) {
+	nodes := map[string]string{}
+	paginator := ssm.NewDescribeInstanceInformationPaginator(client, &ssm.DescribeInstanceInformationInput{MaxResults: aws.Int32(50)})
+	for paginator.HasMorePages() {
+		page, err := paginator.NextPage(context.Background())
+		if err != nil {
+			if op := ClassifySkippable(err, "ssm", "DescribeInstanceInformation", region); op != nil {
+				return nil, op, nil
+			}
+			return nil, nil, fmt.Errorf("describe instance information in %s: %w", region, err)
+		}
+		for _, node := range page.InstanceInformationList {
+			nodes[aws.ToString(node.InstanceId)] = string(node.PingStatus)
+		}
+	}
+	return nodes, nil, nil
 }
 
 func buildInstanceResource(instance ec2types.Instance, accountID, region string) output.AWSResource {

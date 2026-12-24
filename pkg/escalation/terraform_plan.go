@@ -68,13 +68,18 @@ type terraformConfigResource struct {
 }
 
 type terraformExpression struct {
-	References []string `json:"references"`
+	References []string                         `json:"references"`
+	Blocks     []map[string]terraformExpression `json:"-"`
 }
 
-// UnmarshalJSON skips nested blocks, which Terraform encodes as arrays of
-// expression maps. Only top-level references are resolved.
+// UnmarshalJSON keeps nested blocks, which Terraform encodes as arrays of
+// expression maps, in Blocks. It ignores arrays of another shape.
 func (e *terraformExpression) UnmarshalJSON(data []byte) error {
 	if len(data) > 0 && data[0] == '[' {
+		var blocks []map[string]terraformExpression
+		if json.Unmarshal(data, &blocks) == nil {
+			e.Blocks = blocks
+		}
 		return nil
 	}
 	type plain terraformExpression
@@ -91,12 +96,13 @@ type roleResourceMapping struct {
 	Coverage        func(*CollectionCoverage)
 }
 
-// Glue endpoints and SageMaker notebooks have no coverage flag, so their
-// Coverage functions do nothing.
+// Glue endpoints, Glue jobs and SageMaker notebooks have no coverage flag, so
+// their Coverage functions do nothing.
 var terraformRoleResources = []roleResourceMapping{
 	{"aws_lambda_function", "AWS::Lambda::Function", "function_name", "role", "Role", "function:", func(c *CollectionCoverage) { c.LambdaExecutionRoles = true }},
 	{"aws_codebuild_project", "AWS::CodeBuild::Project", "name", "service_role", "ServiceRole", "project/", func(c *CollectionCoverage) { c.CodeBuildServiceRoles = true }},
 	{"aws_glue_dev_endpoint", "AWS::Glue::DevEndpoint", "name", "role_arn", "RoleArn", "devEndpoint/", func(c *CollectionCoverage) {}},
+	{"aws_glue_job", "AWS::Glue::Job", "name", "role_arn", "Role", "job/", func(c *CollectionCoverage) {}},
 	{"aws_sagemaker_notebook_instance", "AWS::SageMaker::NotebookInstance", "name", "role_arn", "RoleArn", "notebook-instance/", func(c *CollectionCoverage) {}},
 }
 
@@ -126,6 +132,8 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 		Version:  CollectionSnapshotVersion,
 		GAAD:     gaad,
 		Attacker: opts.Attacker,
+		// The plan is the whole account: no provider is a known answer.
+		OIDCProviders: []types.OIDCProvider{},
 		CollectionCoverage: map[string]*CollectionCoverage{
 			opts.AccountID: {IAMGAAD: true},
 		},
@@ -134,6 +142,8 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	arnsByAddress := make(map[string]string)
 	for _, resource := range planned {
 		switch resource.Type {
+		case "aws_ecs_cluster":
+			appendTerraformECSCluster(snapshot, resource, opts)
 		case "aws_iam_user":
 			name, ok := knownTerraformIAMName(snapshot, resource)
 			if !ok {
@@ -200,20 +210,26 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			if err := appendTerraformInlinePolicy(snapshot, resource, "user"); err != nil {
 				return nil, err
 			}
+		case "aws_codedeploy_deployment_group":
+			appendTerraformDeploymentGroup(snapshot, resource, configured, planned, opts)
 		case "aws_iam_role_policy":
 			if err := appendTerraformInlinePolicy(snapshot, resource, "role"); err != nil {
 				return nil, err
 			}
+		case "aws_bedrockagentcore_code_interpreter":
+			appendTerraformCodeInterpreter(snapshot, resource, configured[resource.Address], arnsByAddress, opts)
 		case "aws_iam_group_policy":
 			if err := appendTerraformInlinePolicy(snapshot, resource, "group"); err != nil {
 				return nil, err
 			}
 		case "aws_instance":
 			appendTerraformInstance(snapshot, resource, configured[resource.Address], opts)
+		case "aws_athena_workgroup":
+			appendTerraformAthenaWorkgroup(snapshot, resource, configured, arnsByAddress, opts)
 		case "aws_iam_group", "aws_iam_policy":
 			// Complete after the first pass.
 		default:
-			if !applyTerraformIAMState(snapshot, resource, configured[resource.Address], arnsByAddress) && isIAMResource(resource) {
+			if !applyTerraformIAMState(snapshot, resource, configured[resource.Address], arnsByAddress, opts.Partition) && isIAMResource(resource) {
 				appendTerraformUnknown(snapshot, resource.Address, "type", "IAM resource type "+resource.Type+" is not supported")
 			}
 		}
@@ -241,16 +257,86 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 				snapshot.Unknowns = append(snapshot.Unknowns, CollectionUnknown{Address: resource.Address, Field: mapping.RoleField, Reason: "role value and referenced ARN are unknown after plan", SecurityCritical: true})
 				continue
 			}
-			snapshot.Resources = append(snapshot.Resources, output.AWSResource{ResourceType: mapping.AWSResourceType, ResourceID: name, ARN: resourceARN, AccountRef: opts.AccountID, Region: opts.Region, Properties: map[string]any{mapping.RoleProperty: roleARN}})
+			properties := map[string]any{mapping.RoleProperty: roleARN}
+			switch resource.Type {
+			case "aws_sagemaker_notebook_instance":
+				addNotebookLifecycleConfig(snapshot, resource, configured[resource.Address], properties)
+			case "aws_glue_job":
+				if active, known := glueJobHasActiveTrigger(planned, name); known {
+					properties["HasActiveTrigger"] = active
+				}
+			}
+			snapshot.Resources = append(snapshot.Resources, output.AWSResource{ResourceType: mapping.AWSResourceType, ResourceID: name, ARN: resourceARN, AccountRef: opts.AccountID, Region: opts.Region, Properties: properties})
 			mapping.Coverage(snapshot.CollectionCoverage[opts.AccountID])
 		}
 	}
+	addTerraformDelivery(snapshot, planned, configured, opts)
 
 	if replay, ok := plan.PlannedValues.Outputs[terraformReplayOutput]; ok {
 		applyTerraformReplayOutput(snapshot, replay.Value)
 	}
 
+	coverage := snapshot.CollectionCoverage[opts.AccountID]
+	coverage.SSMManagedInstances = coverage.EC2InstanceProfiles && managedNodesKnown(gaad, snapshot.Resources)
+
 	return snapshot, nil
+}
+
+// addNotebookLifecycleConfig copies the configuration's name. A plan writes an
+// unset name as null and leaves out a name that is unknown until apply.
+func addNotebookLifecycleConfig(snapshot *CollectionSnapshot, resource terraformResource, config terraformConfigResource, properties map[string]any) {
+	const field = "lifecycle_config_name"
+	if name := stringValue(resource.Values, field); name != "" {
+		properties["NotebookInstanceLifecycleConfigName"] = name
+		return
+	}
+	_, planned := resource.Values[field]
+	if _, configured := config.Expressions[field]; configured && !planned {
+		appendTerraformUnknown(snapshot, resource.Address, field, "lifecycle configuration is unknown after plan")
+	}
+}
+
+// glueJobHasActiveTrigger reports whether an activated schedule starts the job.
+// The answer is unknown if a trigger that depends on other jobs starts it, or if
+// a trigger may start it but the plan does not say. A plan leaves out a value
+// that is unknown until apply.
+func glueJobHasActiveTrigger(planned []terraformResource, job string) (active, known bool) {
+	known = true
+	for _, trigger := range planned {
+		if trigger.Type != "aws_glue_trigger" {
+			continue
+		}
+		kind, kindKnown := trigger.Values["type"].(string)
+		enabled, enabledKnown := trigger.Values["enabled"].(bool)
+		// This activates the trigger even if enabled is false.
+		start, startKnown := trigger.Values["start_on_creation"]
+		started := start == true
+		if (enabledKnown && startKnown && !enabled && !started) || kind == "ON_DEMAND" || kind == "EVENT" {
+			continue
+		}
+		starts, startsKnown := glueTriggerStartsJob(trigger, job)
+		if startsKnown && !starts {
+			continue
+		}
+		if startsKnown && kindKnown && kind == "SCHEDULED" && (enabled || started) {
+			return true, true
+		}
+		known = false
+	}
+	return false, known
+}
+
+func glueTriggerStartsJob(trigger terraformResource, job string) (starts, known bool) {
+	actions, known := trigger.Values["actions"].([]any)
+	for _, item := range actions {
+		action, _ := item.(map[string]any)
+		name, planned := action["job_name"]
+		if name == job {
+			return true, true
+		}
+		known = known && planned
+	}
+	return false, known
 }
 
 // terraformInstanceIDTag names the instance ID to assume in a plan, because EC2

@@ -122,6 +122,8 @@ func BuildResourceARN(identifier, typeName, region, accountId string) arn.ARN {
 		return cloudControlARN(identifier, "apigateway", region, "", "/apis/")
 	case "AWS::Cognito::UserPool":
 		return cloudControlARN(identifier, "cognito-idp", region, accountId, "userpool/")
+	case "AWS::DynamoDB::Table":
+		return cloudControlARN(identifier, "dynamodb", region, accountId, "table/")
 	case "AWS::RDS::DBInstance":
 		return cloudControlARN(identifier, "rds", region, accountId, "db:")
 	default:
