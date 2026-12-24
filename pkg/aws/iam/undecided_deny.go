@@ -1,6 +1,7 @@
 package iam
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/praetorian-inc/aurelian/pkg/types"
@@ -20,12 +21,18 @@ func settleDeny(eval *StatementEvaluation, statement *types.PolicyStatement, ctx
 	applies, undecided := decideConditions(statement.Condition, ctx)
 	eval.ExplicitDeny, eval.ImplicitDeny = applies, !applies
 	if undecided {
-		eval.UndecidedDeny = statement.Condition
+		condition := make(types.Condition, len(*statement.Condition))
+		for operator, keys := range *statement.Condition {
+			condition[operator] = maps.Clone(keys)
+		}
+		eval.UndecidedDeny = &condition
 	}
 }
 
 // decideConditions reports whether all conditions surely hold, or whether that
-// depends on a key that is not known. One that surely fails decides it.
+// depends on a key that is not known. One that surely fails decides it. A key that is
+// not known here may still be in the real request, so Null and the operators with
+// IfExists cannot be decided for it either.
 func decideConditions(conditions *types.Condition, ctx *RequestContext) (hold, undecided bool) {
 	for operator, statement := range *conditions {
 		for key, values := range statement {

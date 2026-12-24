@@ -35,6 +35,7 @@ func TestUndecidedDeny(t *testing.T) {
 		"through a service":               {`{"Bool": {"aws:ViaAWSService": "true"}}`, []Condition{{"aws:ViaAWSService", "BoolIfExists", []string{"false"}}}, false},
 		"without MFA":                     {`{"BoolIfExists": {"aws:MultiFactorAuthPresent": "false"}}`, []Condition{{"aws:MultiFactorAuthPresent", "Bool", []string{"true"}}}, false},
 		"a key that nobody knows":         {`{"StringEquals": {"custom:key": "x"}}`, []Condition{{"custom:key", "StringNotEquals", []string{"x"}}}, false},
+		"unless a key is sent":            {`{"Null": {"aws:SourceVpce": "true"}}`, []Condition{{"aws:SourceVpce", "Null", []string{"false"}}}, false},
 		"set operator":                    {`{"ForAnyValue:StringEquals": {"aws:TagKeys": "x"}}`, []Condition{{unknown, "Unknown", []string{"aws:TagKeys ForAnyValue:StringEquals [x]"}}}, false},
 		"two keys, one known to hold":     {`{"StringNotEquals": {"aws:PrincipalOrgID": "o-1", "aws:PrincipalAccount": "222222222222"}}`, []Condition{{unknown, "Unknown", []string{"aws:PrincipalAccount StringNotEquals [222222222222] and aws:PrincipalOrgID StringNotEquals [o-1]"}}}, false},
 		"two keys, one known not to hold": {`{"StringNotEquals": {"aws:PrincipalOrgID": "o-1", "aws:PrincipalAccount": "111111111111"}}`, nil, false},
