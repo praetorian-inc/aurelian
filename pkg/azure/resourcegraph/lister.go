@@ -14,6 +14,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/software"
 	"github.com/praetorian-inc/aurelian/pkg/templates"
 )
 
@@ -174,6 +175,17 @@ func parseARGRow(row any, sub azuretypes.SubscriptionInfo) (output.AzureResource
 	if resource.Properties != nil {
 		tryUnmarshalJSONStrings(resource.Properties)
 	}
+
+	// Detection hooks here rather than the enricher registry: Azure enrichers
+	// take *templates.ARGQueryResult and that stage is wired only into
+	// configuration_scan, while parseARGRow builds every AzureResource.
+	//
+	// After tryUnmarshalJSONStrings, not before: ARG can hand back a nested
+	// object as a JSON string, and a decoder reading a nested path would see
+	// the string instead of the map.
+	//
+	// Assigned, not appended.
+	resource.Technologies = software.Detect(resource.ResourceType, resource.Properties)
 
 	return resource, nil
 }

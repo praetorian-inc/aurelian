@@ -1,0 +1,35 @@
+aks	cpe:2.3:a:kubernetes:kubernetes:1.30.8:*:*:*:*:*:*:*
+app service python	cpe:2.3:a:python:python:3.11:*:*:*:*:*:*:*
+app service python	cpe:2.3:a:python_software_foundation:python:3.11:*:*:*:*:*:*:*
+azure postgres	cpe:2.3:a:postgresql:postgresql:16:*:*:*:*:*:*:*
+azure redis	cpe:2.3:a:redis:redis:6.0:*:*:*:*:*:*:*
+azure redis	cpe:2.3:a:redislabs:redis:6.0:*:*:*:*:*:*:*
+beanstalk python	cpe:2.3:a:python:python:3.11:*:*:*:*:*:*:*
+beanstalk python	cpe:2.3:a:python_software_foundation:python:3.11:*:*:*:*:*:*:*
+cloud function go	cpe:2.3:a:golang:go:1.21:*:*:*:*:*:*:*
+cloud function node	cpe:2.3:a:joyent:node.js:20:*:*:*:*:*:*:*
+cloud function node	cpe:2.3:a:nodejs:node.js:20:*:*:*:*:*:*:*
+cloud function python	cpe:2.3:a:python:python:3.11:*:*:*:*:*:*:*
+cloud function python	cpe:2.3:a:python_software_foundation:python:3.11:*:*:*:*:*:*:*
+cloudsql postgres	cpe:2.3:a:postgresql:postgresql:15:*:*:*:*:*:*:*
+eks	cpe:2.3:a:kubernetes:kubernetes:1.29:*:*:*:*:*:*:*
+elasticache redis	cpe:2.3:a:redis:redis:7.1:*:*:*:*:*:*:*
+elasticache redis	cpe:2.3:a:redislabs:redis:7.1:*:*:*:*:*:*:*
+gke	cpe:2.3:a:kubernetes:kubernetes:1.30.8:*:*:*:*:*:*:*
+lambda dotnet	cpe:2.3:a:microsoft:.net:8:*:*:*:*:*:*:*
+lambda java	cpe:2.3:a:oracle:openjdk:21:*:*:*:*:*:*:*
+lambda java	cpe:2.3:a:sun:openjdk:21:*:*:*:*:*:*:*
+lambda node	cpe:2.3:a:joyent:node.js:20:*:*:*:*:*:*:*
+lambda node	cpe:2.3:a:nodejs:node.js:20:*:*:*:*:*:*:*
+lambda python	cpe:2.3:a:python:python:3.9:*:*:*:*:*:*:*
+lambda python	cpe:2.3:a:python_software_foundation:python:3.9:*:*:*:*:*:*:*
+lambda python 3.12	cpe:2.3:a:python:python:3.12:*:*:*:*:*:*:*
+lambda python 3.12	cpe:2.3:a:python_software_foundation:python:3.12:*:*:*:*:*:*:*
+lambda ruby	cpe:2.3:a:ruby-lang:ruby:3.2:*:*:*:*:*:*:*
+lambda ruby	cpe:2.3:a:yukihiro_matsumoto:ruby:3.2:*:*:*:*:*:*:*
+msk	cpe:2.3:a:apache:kafka:3.6.0:*:*:*:*:*:*:*
+opensearch	cpe:2.3:a:amazon:opensearch:2.11:*:*:*:*:*:*:*
+rds mysql	cpe:2.3:a:mysql:mysql:8.0.35:*:*:*:*:*:*:*
+rds mysql	cpe:2.3:a:mysql_project:mysql:8.0.35:*:*:*:*:*:*:*
+rds mysql	cpe:2.3:a:oracle:mysql:8.0.35:*:*:*:*:*:*:*
+rds postgres	cpe:2.3:a:postgresql:postgresql:15.4:*:*:*:*:*:*:*
