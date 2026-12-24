@@ -110,7 +110,7 @@ func Assemble(in AssembleInput) (*Model, error) {
 		slog.Warn("evaluated_triples does not cover resources that do not exist yet, so paths that create a resource, such as a new Lambda function, are missed. Use policy_summary to find them")
 		m.PermissionSource = PermissionSource{
 			Type:    PermSourceEvaluatedTriples,
-			Triples: collectEvaluatedTriples(in.Relationships),
+			Triples: collectEvaluatedTriples(in.Relationships, in.GAAD),
 		}
 	default: // "policy_summary" is the default
 		m.PermissionSource = PermissionSource{
@@ -158,20 +158,38 @@ func resolveAttacker(attacker string) string {
 }
 
 // collectEvaluatedTriples converts the analyzer's AWSIAMRelationship edges
-// into solver-format EvaluatedTriple entries.
-func collectEvaluatedTriples(relationships store.Map[output.AWSIAMRelationship]) []EvaluatedTriple {
-	if relationships.Len() == 0 {
-		return nil
-	}
+// into solver-format EvaluatedTriple entries. The analyzer ignores a permissions
+// boundary that was not read, so such a principal gets a condition.
+func collectEvaluatedTriples(relationships store.Map[output.AWSIAMRelationship], gaad *types.AuthorizationAccountDetails) []EvaluatedTriple {
 	var triples []EvaluatedTriple
+	marked := make(map[string]bool)
 	relationships.Range(func(_ string, rel output.AWSIAMRelationship) bool {
-		triples = append(triples, EvaluatedTriple{
+		triple := EvaluatedTriple{
 			Principal: rel.Principal.ARN,
 			Action:    rel.Action,
 			Target:    rel.Resource.ARN,
 			Allowed:   true, // relationships are pre-filtered to allowed-only
-		})
+		}
+		if condition := UnreadBoundary(gaad, rel.Principal.ARN); condition != nil {
+			triple.Conditions = []Condition{*condition}
+			marked[rel.Principal.ARN] = true
+		}
+		triples = append(triples, triple)
 		return true
 	})
+	return append(triples, unreadBoundaryTriples(gaad, marked)...)
+}
+
+// unreadBoundaryTriples names the unread boundary of each principal that is not
+// marked yet, because no permission was found for it. The triple grants nothing.
+func unreadBoundaryTriples(gaad *types.AuthorizationAccountDetails, marked map[string]bool) []EvaluatedTriple {
+	var triples []EvaluatedTriple
+	add := func(principal string) {
+		if condition := UnreadBoundary(gaad, principal); condition != nil && !marked[principal] {
+			triples = append(triples, EvaluatedTriple{Principal: principal, Action: "*", Target: "*", Allowed: false, Conditions: []Condition{*condition}})
+		}
+	}
+	gaad.Users.Range(func(_ string, u types.UserDetail) bool { add(u.Arn); return true })
+	gaad.Roles.Range(func(_ string, r types.RoleDetail) bool { add(r.Arn); return true })
 	return triples
 }
