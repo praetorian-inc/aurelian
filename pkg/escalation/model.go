@@ -257,6 +257,8 @@ const (
 	FactGlueEndpointRole       StructuralFactType = "glue_endpoint_role"
 	FactGlueJobRole            StructuralFactType = "glue_job_role"
 	FactSageMakerNotebookRole  StructuralFactType = "sagemaker_notebook_role"
+	// Notebook instance to the lifecycle configuration whose scripts it runs at start.
+	FactSageMakerNotebookLifecycleConfig StructuralFactType = "sagemaker_notebook_lifecycle_config"
 	FactBedrockInterpreterRole StructuralFactType = "bedrock_interpreter_role"
 	FactStepFunctionsStateMachineRole StructuralFactType = "stepfunctions_state_machine_role"
 	FactGroupMembership        StructuralFactType = "group_membership"
