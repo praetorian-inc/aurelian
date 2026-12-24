@@ -151,3 +151,18 @@ func TestCodeBuildEnumerator_FailedPageKeepsTheEarlierOnes(t *testing.T) {
 	assert.Len(t, resources, 1)
 	assertSkipRecorded(t, report, "codebuild", "ListProjects", "us-east-1", "AccessDeniedException")
 }
+
+func TestCodeBuildEnumerator_InvalidARN(t *testing.T) {
+	for _, arn := range []string{
+		"arn:aws:codebuild:us-east-1:123456789012:report-group/build",
+		"arn:aws:codebuild::123456789012:project/build",
+	} {
+		fake := newFakeAWS(t)
+		enumerator := NewCodeBuildEnumerator(plugin.AWSCommonRecon{}, newFakeProvider(fake, "us-east-1"), &SkipReport{})
+		_, err := collectFakeResources(t, func(out *pipeline.P[output.AWSResource]) error {
+			return enumerator.EnumerateByARN(arn, out)
+		})
+		assert.ErrorContains(t, err, "invalid CodeBuild project ARN")
+		assert.Empty(t, fake.requests("BatchGetProjects"))
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	awsarn "github.com/aws/aws-sdk-go-v2/aws/arn"
@@ -49,6 +50,9 @@ func (l *CodeBuildEnumerator) EnumerateByARN(arn string, out *pipeline.P[output.
 	parsed, err := awsarn.Parse(arn)
 	if err != nil {
 		return fmt.Errorf("parse ARN %q: %w", arn, err)
+	}
+	if parsed.Region == "" || !strings.HasPrefix(parsed.Resource, "project/") {
+		return fmt.Errorf("invalid CodeBuild project ARN: %q", arn)
 	}
 	cfg, err := l.provider.GetAWSConfig(parsed.Region)
 	if err != nil {
