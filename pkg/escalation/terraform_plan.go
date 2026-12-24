@@ -273,6 +273,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	if replay, ok := plan.PlannedValues.Outputs[terraformReplayOutput]; ok {
 		applyTerraformReplayOutput(snapshot, replay.Value)
 	}
+	appendTerraformSageMakerSpaces(snapshot, planned, configured, arnsByAddress, opts)
 
 	coverage := snapshot.CollectionCoverage[opts.AccountID]
 	coverage.SSMManagedInstances = coverage.EC2InstanceProfiles && managedNodesKnown(gaad, snapshot.Resources)
