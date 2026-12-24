@@ -19,18 +19,18 @@ type TerraformPlanOptions struct {
 }
 
 type terraformPlan struct {
-	FormatVersion string `json:"format_version"`
+	FormatVersion string   `json:"format_version"`
+	PriorState    struct { // includes the data sources that Terraform has read
+		Values struct {
+			RootModule terraformModule `json:"root_module"`
+		} `json:"values"`
+	} `json:"prior_state"`
 	PlannedValues struct {
 		RootModule terraformModule `json:"root_module"`
 		Outputs    map[string]struct {
 			Value any `json:"value"`
 		} `json:"outputs"`
 	} `json:"planned_values"`
-	PriorState struct { // includes the data sources that Terraform has read
-		Values struct {
-			RootModule terraformModule `json:"root_module"`
-		} `json:"values"`
-	} `json:"prior_state"`
 	Configuration struct {
 		RootModule terraformConfigModule `json:"root_module"`
 	} `json:"configuration"`
