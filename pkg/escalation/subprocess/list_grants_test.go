@@ -31,6 +31,7 @@ func TestListGrants_KeepsTheLimitsOfStatements(t *testing.T) {
 	assert.JSONEq(t, `[
 		{"effect": "Allow", "action": "*", "not_actions": ["iam:*", "sts:*"], "resource": "*"},
 		{"effect": "Deny", "action": "*", "not_actions": ["ec2:RunInstances", "iam:PassRole"], "resource": "*"},
-		{"effect": "Deny", "action": "ec2:*", "resource": "*", "conditions": [{"key": "aws:ViaAWSService", "operator": "Bool", "values": ["true"]}]}]`, statements[user.Arn])
+		{"effect": "Deny", "action": "ec2:*", "resource": "*", "conditions": [{"key": "aws:ViaAWSService", "operator": "Bool", "values": ["true"]}]},
+		{"effect": "Deny", "action": "ec2:*", "resource": "*", "not_resources": ["arn:aws:ec2:us-east-1:*:*"]}]`, statements[user.Arn])
 	assert.Equal(t, "[]", statements[none.Arn], "a list, not null")
 }
