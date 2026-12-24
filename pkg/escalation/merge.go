@@ -133,6 +133,12 @@ func MergeModels(models []*Model) (*Model, error) {
 			merged.ResourcePolicies = append(merged.ResourcePolicies, deepCopyResourcePolicy(rp))
 		}
 
+		for _, sources := range m.IdentitySources {
+			if !slices.ContainsFunc(merged.IdentitySources, func(s IdentitySources) bool { return s.Account == sources.Account }) {
+				merged.IdentitySources = append(merged.IdentitySources, deepCopyIdentitySources(sources))
+			}
+		}
+
 		for _, ce := range m.CollectionErrors {
 			merged.CollectionErrors = append(merged.CollectionErrors, deepCopyCollectionError(ce))
 		}
@@ -298,6 +304,11 @@ func deepCopyResourcePolicy(rp ResourcePolicy) ResourcePolicy {
 	return rp
 }
 
+func deepCopyIdentitySources(s IdentitySources) IdentitySources {
+	s.SAMLProviders = slices.Clone(s.SAMLProviders)
+	return s
+}
+
 func deepCopyCollectionError(ce CollectionError) CollectionError {
 	ce.Regions = append([]string(nil), ce.Regions...)
 	return ce
@@ -385,6 +396,10 @@ func copyModel(m *Model) *Model {
 	out.ResourcePolicies = make([]ResourcePolicy, len(m.ResourcePolicies))
 	for i, rp := range m.ResourcePolicies {
 		out.ResourcePolicies[i] = deepCopyResourcePolicy(rp)
+	}
+	out.IdentitySources = nil
+	for _, sources := range m.IdentitySources {
+		out.IdentitySources = append(out.IdentitySources, deepCopyIdentitySources(sources))
 	}
 	out.CollectionErrors = make([]CollectionError, len(m.CollectionErrors))
 	for i, ce := range m.CollectionErrors {

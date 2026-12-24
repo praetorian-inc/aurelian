@@ -77,6 +77,8 @@ type AWSGraphModule struct {
 	attemptedTypes        []string // resource types that were enumerated
 	oidcProviders         []types.OIDCProvider
 	oidcProvidersErr      error
+	samlProviders         []string
+	samlProvidersErr      error
 	identityPoolsUnread   bool // some Cognito identity pools could not be read
 }
 
@@ -327,6 +329,10 @@ func (m *AWSGraphModule) collectAccountAuthorizationDetails(eg *errgroup.Group, 
 			m.oidcProviders, m.oidcProvidersErr = g.OIDCProviders()
 			if m.oidcProvidersErr != nil {
 				m.log.Warn("OIDC providers not collected: %v", m.oidcProvidersErr)
+			}
+			m.samlProviders, m.samlProvidersErr = g.SAMLProviders()
+			if m.samlProvidersErr != nil {
+				m.log.Warn("SAML providers not collected: %v", m.samlProvidersErr)
 			}
 		}
 		return nil
@@ -786,6 +792,9 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 	if m.oidcProvidersErr != nil {
 		coverage.RecordError("oidc_providers", m.oidcProvidersErr.Error())
 	}
+	if m.samlProvidersErr != nil {
+		coverage.RecordError("saml_providers", m.samlProvidersErr.Error())
+	}
 
 	solverModel, err := escalation.Assemble(escalation.AssembleInput{
 		GAAD:             m.gaadData,
@@ -796,6 +805,7 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 		PermissionFormat: m.PermissionFormat,
 		Attacker:         m.Attacker,
 		OIDCProviders:    m.oidcProviders,
+		SAMLProviders:    m.samlProviders,
 
 		IdentityPoolsUnread: m.identityPoolsUnread,
 	})
