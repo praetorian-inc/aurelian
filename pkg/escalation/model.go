@@ -34,8 +34,9 @@ type Model struct {
 // IsSingleObjectOutput marks Model for bare-object JSON serialization.
 func (*Model) IsSingleObjectOutput() {}
 
-// CollectionCoverage flags which data sources were attempted. true = attempted
-// (even if zero results found), false/absent = not attempted. Pair with
+// CollectionCoverage flags which data sources were attempted. true = attempted in
+// every enabled region (even if zero results found), false/absent = not attempted,
+// or only in some regions. Pair with
 // CollectionErrors to distinguish "empty account" from "collection failed".
 type CollectionCoverage struct {
 	IAMGAAD                bool `json:"iam_gaad,omitempty"`

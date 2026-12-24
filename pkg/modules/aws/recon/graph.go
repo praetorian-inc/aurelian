@@ -684,6 +684,9 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 	}
 
 	coverage := escalation.NewCoverageTracker()
+	if !m.AllRegions {
+		coverage.MarkPartialScan()
+	}
 	coverage.MarkIAMGAAD()
 	if m.gaadIncomplete {
 		coverage.RecordError("iam_gaad", incompleteGAADFile)
