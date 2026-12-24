@@ -34,6 +34,8 @@ type terraformPlan struct {
 	ResourceChanges []terraformResourceChange `json:"resource_changes"`
 	Configuration   struct {
 		RootModule terraformConfigModule `json:"root_module"`
+
+		ProviderConfig map[string]terraformConfigProvider `json:"provider_config"`
 	} `json:"configuration"`
 }
 
@@ -71,6 +73,8 @@ type terraformConfigResource struct {
 	ForEach     terraformExpression            `json:"for_each_expression"`
 	// UnknownVariables are the variables of the module that depend on a resource.
 	UnknownVariables map[string]bool `json:"-"`
+	UnknownRegion    bool            `json:"-"`
+	ProviderKey      string          `json:"provider_config_key"`
 }
 
 type terraformExpression struct {
@@ -132,7 +136,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	}
 
 	planned := flattenTerraformResources(plan.PlannedValues.RootModule)
-	configured := configurationOfPlannedResources(plan.Configuration.RootModule, planned)
+	configured := configurationOfPlannedResources(plan.Configuration.RootModule, planned, plan.providerRegions(planned))
 	gaad := types.NewAuthorizationAccountDetails(opts.AccountID, nil, nil, nil, nil)
 	snapshot := &CollectionSnapshot{
 		Version:  CollectionSnapshotVersion,
@@ -149,7 +153,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	for _, resource := range planned {
 		switch resource.Type {
 		case "aws_ecs_cluster":
-			appendTerraformECSCluster(snapshot, resource, opts)
+			appendTerraformECSCluster(snapshot, resource, configured[resource.Address], opts)
 		case "aws_iam_user":
 			name, ok := knownTerraformIAMName(snapshot, resource)
 			if !ok {
@@ -244,6 +248,10 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			if resource.Type != mapping.TerraformType {
 				continue
 			}
+			opts, ok := opts.inRegionOf(snapshot, resource, configured[resource.Address])
+			if !ok {
+				continue
+			}
 			name := stringValue(resource.Values, mapping.NameField)
 			resourceARN := stringValue(resource.Values, "arn")
 			if resourceARN == "" && name != "" {
@@ -265,7 +273,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			case "aws_sagemaker_notebook_instance":
 				addNotebookLifecycleConfig(snapshot, resource, configured[resource.Address], properties)
 			case "aws_glue_job":
-				if active, known := glueJobHasActiveTrigger(planned, name); known {
+				if active, known := glueJobHasActiveTrigger(planned, resource, name); known {
 					properties["HasActiveTrigger"] = active
 				}
 			}
@@ -310,10 +318,10 @@ func addNotebookLifecycleConfig(snapshot *CollectionSnapshot, resource terraform
 // The answer is unknown if a trigger that depends on other jobs starts it, or if
 // a trigger may start it but the plan does not say. A plan leaves out a value
 // that is unknown until apply.
-func glueJobHasActiveTrigger(planned []terraformResource, job string) (active, known bool) {
+func glueJobHasActiveTrigger(planned []terraformResource, job terraformResource, name string) (active, known bool) {
 	known = true
 	for _, trigger := range planned {
-		if trigger.Type != "aws_glue_trigger" {
+		if trigger.Type != "aws_glue_trigger" || otherRegion(trigger, job) {
 			continue
 		}
 		kind, kindKnown := trigger.Values["type"].(string)
@@ -324,7 +332,7 @@ func glueJobHasActiveTrigger(planned []terraformResource, job string) (active, k
 		if (enabledKnown && startKnown && !enabled && !started) || kind == "ON_DEMAND" || kind == "EVENT" {
 			continue
 		}
-		starts, startsKnown := glueTriggerStartsJob(trigger, job)
+		starts, startsKnown := glueTriggerStartsJob(trigger, name)
 		if startsKnown && !starts {
 			continue
 		}
@@ -354,6 +362,10 @@ func glueTriggerStartsJob(trigger terraformResource, job string) (starts, known 
 const terraformInstanceIDTag = "aurelian:simulated-instance-id"
 
 func appendTerraformInstance(snapshot *CollectionSnapshot, resource terraformResource, config terraformConfigResource, opts TerraformPlanOptions) {
+	opts, ok := opts.inRegionOf(snapshot, resource, config)
+	if !ok {
+		return
+	}
 	tags, _ := resource.Values["tags"].(map[string]any)
 	id := stringValue(tags, terraformInstanceIDTag)
 	if id == "" {
