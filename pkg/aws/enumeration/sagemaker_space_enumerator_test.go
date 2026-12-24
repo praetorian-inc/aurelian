@@ -45,6 +45,7 @@ func TestSageMakerSpaceEnumerator(t *testing.T) {
 		}
 		return denied
 	})
+	fake.on("ListApps", func(string) fakeAWSResponse { return fakeAWSResponse{http.StatusOK, `{"Apps": []}`} })
 	skipReport := NewSkipReport()
 	provider := newFakeProvider(fake, "us-east-1")
 
