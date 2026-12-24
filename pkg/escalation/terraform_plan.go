@@ -216,6 +216,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	planned = append(planned, instancesOfAutoScalingGroups(snapshot, planned, configured, arnsByAddress)...)
 
 	appendTerraformECSTaskDefinitions(snapshot, plan.ResourceChanges, planned, configured, arnsByAddress, opts)
+	appendTerraformECSExecTasks(snapshot, planned, configured, arnsByAddress, opts)
 	for _, resource := range planned {
 		switch resource.Type {
 		case "aws_iam_user_policy":
@@ -284,7 +285,8 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	}
 	addTerraformDelivery(snapshot, planned, configured, opts)
 
-	orgPolicies, err := terraformOrgPolicies(planned, flattenTerraformResources(plan.PriorState.Values.RootModule), configured, opts.AccountID)
+	parents := terraformAccountParents(snapshot, plan.PlannedValues.Outputs[terraformReplayOutput].Value)
+	orgPolicies, err := terraformOrgPolicies(planned, flattenTerraformResources(plan.PriorState.Values.RootModule), configured, opts.AccountID, parents)
 	if err != nil {
 		return nil, err
 	}

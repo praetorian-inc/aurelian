@@ -95,6 +95,8 @@ func Assemble(in AssembleInput) (*Model, error) {
 		}
 	}
 
+	m.CollectionErrors = append(m.CollectionErrors, unreadBoundaryErrors(in.GAAD)...)
+
 	// All input is from one account. Name it, so that errors stay
 	// distinguishable after MergeModels.
 	for i := range m.CollectionErrors {
