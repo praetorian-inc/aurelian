@@ -100,9 +100,8 @@ func TestGraphCollectsAgentRuntimePolicies(t *testing.T) {
 	var unread []string
 	for _, e := range got.CollectionErrors {
 		if e.Source == "bedrock_agentcore_runtime_policies" {
-			unread = append(unread, e.Error)
+			unread = append(unread, e.Resources...)
 		}
 	}
-	require.Len(t, unread, 1)
-	assert.Contains(t, unread[0], endpoint+": ")
+	assert.Equal(t, []string{endpoint}, unread)
 }
