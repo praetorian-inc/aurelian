@@ -75,6 +75,7 @@ func TestCollectIdentityPoolTrust_Pools(t *testing.T) {
 	signedIn := poolStatement("Allow", poolIs+","+usersOnly)
 	anyone := poolStatement("Allow", poolIs)
 	login := map[string]any{"HasLoginProviders": true}
+	open := map[string]any{"HasLoginProviders": true, "UserSignUp": "open"}
 	enhanced := func(role string, more map[string]any) map[string]any {
 		changes := map[string]any{"AllowClassicFlow": false, role: webRoleARN}
 		for key, value := range more {
@@ -109,6 +110,16 @@ func TestCollectIdentityPoolTrust_Pools(t *testing.T) {
 		"user, role mappings can give any role":      {signedIn, map[string]any{"HasLoginProviders": true, "HasRoleMappings": true}, map[string]float64{user: 0.5}},
 		"both, the certain outsider is enough":       {anyone, login, map[string]float64{guest: 1}},
 		"both, a guest that is as uncertain is, too": {anyone, enhanced("unauthenticatedRole", map[string]any{"HasLoginProviders": true, "authenticatedRole": webRoleARN}), map[string]float64{guest: 0.5}},
+
+		// It is known who can sign up.
+		"open sign-up, classic flow":                  {signedIn, map[string]any{"HasLoginProviders": true, "UserSignUp": "open"}, map[string]float64{user: 1}},
+		"open sign-up, enhanced flow":                 {signedIn, enhanced("authenticatedRole", open), map[string]float64{user: 1}},
+		"open sign-up, enhanced flow, another role":   {signedIn, enhanced("unauthenticatedRole", open), nil},
+		"open sign-up, role mappings":                 {signedIn, map[string]any{"HasLoginProviders": true, "UserSignUp": "open", "HasRoleMappings": true, "authenticatedRole": webRoleARN}, map[string]float64{user: 0.5}},
+		"open sign-up, flow settings not known":       {signedIn, map[string]any{"HasLoginProviders": true, "UserSignUp": "open", "AllowClassicFlow": nil}, map[string]float64{user: 0.5}},
+		"open sign-up, only guests are accepted":      {guests, map[string]any{"AllowUnauthenticatedIdentities": false, "HasLoginProviders": true, "UserSignUp": "open"}, nil},
+		"open sign-up is better than a limited guest": {anyone, enhanced("unauthenticatedRole", map[string]any{"HasLoginProviders": true, "UserSignUp": "open", "authenticatedRole": webRoleARN}), map[string]float64{guest: 0.5, user: 1}},
+		"closed sign-up":                              {signedIn, map[string]any{"HasLoginProviders": true, "UserSignUp": "closed"}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			want := tc.want

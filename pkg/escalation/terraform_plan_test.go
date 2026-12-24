@@ -87,6 +87,88 @@ func TestTerraformPlanToCollectionSnapshotNeverGuessesUnknownIAMNames(t *testing
 	require.ErrorContains(t, err, "name")
 }
 
+func TestTerraformPlanReadsTheLifecycleConfigurationOfANotebook(t *testing.T) {
+	const setting = `"lifecycle_config_name":`
+	for name, tc := range map[string]struct {
+		values  string
+		config  any
+		unknown bool
+	}{
+		"set":         {values: "," + setting + `"setup"`, config: "setup"},
+		"null":        {values: "," + setting + "null"},
+		"not planned": {unknown: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			plan := []byte(`{
+  "format_version": "1.2",
+  "planned_values": {"root_module": {"resources": [
+    {"address":"aws_sagemaker_notebook_instance.app","type":"aws_sagemaker_notebook_instance","values":{"name":"app","role_arn":"arn:aws:iam::111111111111:role/service"` + tc.values + `}}
+  ]}},
+  "configuration": {"root_module": {"resources": [
+    {"address":"aws_sagemaker_notebook_instance.app","expressions":{"lifecycle_config_name":{"references":["var.config"]}}}
+  ]}}
+}`)
+			snapshot, err := CollectionSnapshotFromTerraformPlan(plan, TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"})
+			require.NoError(t, err)
+			require.Len(t, snapshot.Resources, 1)
+			require.Equal(t, tc.config, snapshot.Resources[0].Properties["NotebookInstanceLifecycleConfigName"])
+			require.Equal(t, tc.unknown, len(snapshot.Unknowns) == 1)
+		})
+	}
+}
+
+func TestTerraformPlanReadsGlueJobsAndTheTriggersThatStartThem(t *testing.T) {
+	const job = `"actions":[{"job_name":"app"}]`
+	trigger := func(values string) string {
+		return `,{"address":"aws_glue_trigger.t","type":"aws_glue_trigger","values":{` + values + `}}`
+	}
+	conditional := trigger(`"type":"CONDITIONAL","enabled":true,` + job)
+	for name, tc := range map[string]struct {
+		triggers string
+		active   any // nil if the property is left out
+	}{
+		"no trigger":             {active: false},
+		"scheduled":              {trigger(`"type":"SCHEDULED","enabled":true,` + job), true},
+		"disabled":               {trigger(`"type":"SCHEDULED","enabled":false,"start_on_creation":null,` + job), false},
+		"started on creation":    {trigger(`"type":"SCHEDULED","enabled":false,"start_on_creation":true,` + job), true},
+		"conditional":            {conditional, nil},
+		"both":                   {conditional + trigger(`"type":"SCHEDULED","enabled":true,`+job), true},
+		"both, scheduled first":  {trigger(`"type":"SCHEDULED","enabled":true,`+job) + conditional, true},
+		"on demand":              {trigger(`"type":"ON_DEMAND","enabled":true,` + job), false},
+		"event":                  {trigger(`"type":"EVENT","enabled":true,` + job), nil},
+		"event, not started":     {trigger(`"type":"EVENT","enabled":false,"start_on_creation":null,` + job), nil},
+		"event, another job":     {trigger(`"type":"EVENT","enabled":true,"actions":[{"job_name":"other"}]`), false},
+		"another job":            {trigger(`"type":"SCHEDULED","enabled":true,"actions":[{"job_name":"other"}]`), false},
+		"a crawler":              {trigger(`"type":"SCHEDULED","enabled":true,"actions":[{"job_name":null,"crawler_name":"c"}]`), false},
+		"unknown job":            {trigger(`"type":"SCHEDULED","enabled":true,"actions":[{"crawler_name":null}]`), nil},
+		"unknown actions":        {trigger(`"type":"SCHEDULED","enabled":true`), nil},
+		"unknown state":          {trigger(`"type":"SCHEDULED",` + job), nil},
+		"unknown start":          {trigger(`"type":"SCHEDULED","enabled":false,` + job), nil},
+		"unknown type":           {trigger(`"enabled":true,` + job), nil},
+		"disabled, unknown type": {trigger(`"enabled":false,"start_on_creation":null,` + job), nil},
+		"disabled, unknown job":  {trigger(`"type":"SCHEDULED","enabled":false,"start_on_creation":null`), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			plan := []byte(`{
+  "format_version": "1.2",
+  "planned_values": {"root_module": {"resources": [
+    {"address":"aws_glue_job.app","type":"aws_glue_job","values":{"name":"app","role_arn":"arn:aws:iam::111111111111:role/service"}}` + tc.triggers + `
+  ]}},
+  "configuration": {"root_module": {"resources": []}}
+}`)
+			snapshot, err := CollectionSnapshotFromTerraformPlan(plan, TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"})
+			require.NoError(t, err)
+			require.Empty(t, snapshot.Unknowns)
+			require.Len(t, snapshot.Resources, 1)
+			resource := snapshot.Resources[0]
+			require.Equal(t, "AWS::Glue::Job", resource.ResourceType)
+			require.Equal(t, "arn:aws:glue:us-east-1:111111111111:job/app", resource.ARN)
+			require.Equal(t, "arn:aws:iam::111111111111:role/service", resource.Properties["Role"])
+			require.Equal(t, tc.active, resource.Properties["HasActiveTrigger"])
+		})
+	}
+}
+
 func TestTerraformPlanToCollectionSnapshotResolvesReferencesInsideChildModule(t *testing.T) {
 	plan := []byte(`{
   "format_version": "1.2",

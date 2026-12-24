@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/praetorian-inc/aurelian/pkg/aws/enumeration"
 	"github.com/praetorian-inc/aurelian/pkg/escalation"
 	"github.com/praetorian-inc/aurelian/pkg/model"
 	"github.com/praetorian-inc/aurelian/pkg/output"
@@ -264,6 +266,32 @@ func TestCollectInputs_OfflineMode(t *testing.T) {
 	assert.Equal(t, "123456789012", m.gaadData.AccountID)
 }
 
+// Offline analysis finds the permissions behind a wildcard as well as those that a
+// policy names in full.
+func TestOfflineAnalysisExpandsWildcards(t *testing.T) {
+	const statement = `{"Effect": "Allow", %s, "Resource": "*"}`
+	var roles []string
+	for name, actions := range map[string]string{
+		"named": `"Action": "iam:AttachRolePolicy"`, "service": `"Action": "iam:*"`, "all": `"Action": "*"`,
+		"others": `"NotAction": "s3:*"`, "without": `"NotAction": "iam:*"`,
+	} {
+		roles = append(roles, fmt.Sprintf(`{"Arn": "arn:aws:iam::111111111111:role/%[1]s", "RoleName": "%[1]s",
+			"RolePolicyList": [{"PolicyName": "p", "PolicyDocument": {"Statement": [%[2]s]}}]}`, name, fmt.Sprintf(statement, actions)))
+	}
+	m := &AWSGraphModule{}
+	m.log = plugin.NewLogger(nil, true, true)
+	m.Offline = true
+	m.GAADFile = filepath.Join(t.TempDir(), "gaad.json")
+	require.NoError(t, os.WriteFile(m.GAADFile, []byte(`{"RoleDetailList": [`+strings.Join(roles, ",")+`]}`), 0o600))
+	require.NoError(t, m.collectInputs())
+	require.NoError(t, m.analyzeIAMPermissions())
+
+	for role, want := range map[string]bool{"named": true, "service": true, "all": true, "others": true, "without": false} {
+		_, found := m.relationships.Get("arn:aws:iam::111111111111:role/" + role + "|iam:AttachRolePolicy|arn:aws:iam::111111111111:role/named")
+		assert.Equal(t, want, found, role)
+	}
+}
+
 // An offline model must use the login profiles, service trust and SCPs that its
 // files contain, and must tell the operator what they do not contain.
 func TestOfflineSolverModel(t *testing.T) {
@@ -377,4 +405,37 @@ func TestOfflineSolverModel(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEmitEscalationModelReportsManagedNodes(t *testing.T) {
+	m := &AWSGraphModule{}
+	m.AllRegions = true
+	m.log = plugin.NewLogger(nil, true, true)
+	m.gaadData = types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{Arn: "arn:aws:iam::111111111111:role/R", RoleName: "R"}}, nil)
+	m.resourcesWithPolicies = store.NewMap[output.AWSResource]()
+	m.skippedCalls = []enumeration.SkippedOp{
+		{Region: "us-west-2", Service: "ssm", Operation: "DescribeInstanceInformation", ErrorCode: "AccessDeniedException"},
+		{Region: "eu-west-1", Service: "ssm", Operation: "DescribeInstanceInformation", ErrorCode: "AccessDeniedException"},
+		{Region: "us-east-1", Service: "ssm", Operation: "ListDocuments", ErrorCode: "AccessDeniedException"},
+	}
+
+	out := pipeline.New[model.AurelianModel]()
+	var err error
+	go func() {
+		defer out.Close()
+		err = m.emitEscalationModel(out)
+	}()
+	var got *escalation.Model
+	for result := range out.Range() {
+		got, _ = result.(*escalation.Model)
+	}
+
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.True(t, got.CollectionCoverage["111111111111"].SSMManagedInstances)
+	require.Len(t, got.CollectionErrors, 2, "each denied call is reported once")
+	assert.Equal(t, "ssm:ListDocuments", got.CollectionErrors[1].Source)
+	assert.Equal(t, "ssm_managed_instances", got.CollectionErrors[0].Source)
+	assert.Contains(t, got.CollectionErrors[0].Error, "AccessDeniedException")
+	assert.Equal(t, []string{"eu-west-1", "us-west-2"}, got.CollectionErrors[0].Regions)
 }

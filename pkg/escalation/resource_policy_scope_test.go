@@ -17,6 +17,8 @@ func TestCollectPolicySummary_ResourcePolicyScope(t *testing.T) {
 		queue    = "arn:aws:sqs:us-east-1:111111111111:jobs"
 		bucket   = "arn:aws:s3:::data"
 		domain   = "arn:aws:es:us-east-1:111111111111:domain/logs"
+		table    = "arn:aws:dynamodb:us-east-1:111111111111:table/orders"
+		secret   = "arn:aws:secretsmanager:us-east-1:111111111111:secret:db-AbCdEf"
 	)
 	list := func(patterns ...string) *types.DynaString { d := types.DynaString(patterns); return &d }
 	unsure := func(element string, patterns ...string) []Condition {
@@ -49,6 +51,8 @@ func TestCollectPolicySummary_ResourcePolicyScope(t *testing.T) {
 		{"bucket, any resource", "AWS::S3::Bucket", bucket, types.PolicyStatement{Resource: list("*")}, []grant{{bucket, nil}, {bucket + "/*", nil}}},
 		{"bucket, all objects", "AWS::S3::Bucket", bucket, types.PolicyStatement{Resource: list(bucket + "/*")}, []grant{{bucket + "/*", nil}}},
 		{"bucket, one folder in every bucket", "AWS::S3::Bucket", bucket, types.PolicyStatement{Resource: list("arn:aws:s3:::*/in/*")}, []grant{{bucket + "/in/*", nil}, {bucket + "/*/in/*", nil}}},
+		{"table, any resource", "AWS::DynamoDB::Table", table, types.PolicyStatement{Resource: list("*")}, []grant{{table, nil}, {table + "/index/*", nil}}},
+		{"secret, any resource", "AWS::SecretsManager::Secret", secret, types.PolicyStatement{Resource: list("*")}, []grant{{secret, nil}}},
 		{"domain, its indexes", "AWS::OpenSearchService::Domain", domain, types.PolicyStatement{Resource: list(domain + "/*")}, []grant{{domain + "/*", nil}}},
 		{"not another queue", "AWS::SQS::Queue", queue, types.PolicyStatement{NotResource: list(queue + "2")}, []grant{{queue, nil}}},
 		{"not this queue", "AWS::SQS::Queue", queue, types.PolicyStatement{NotResource: list(queue+"2", "arn:aws:sqs:*:*:jobs")}, nil},

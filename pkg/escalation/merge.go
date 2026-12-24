@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"sort"
 )
 
@@ -111,7 +112,7 @@ func MergeModels(models []*Model) (*Model, error) {
 			merged.Resources = append(merged.Resources, r)
 		}
 
-		merged.StructuralFacts = append(merged.StructuralFacts, m.StructuralFacts...)
+		merged.StructuralFacts = append(merged.StructuralFacts, deepCopyFacts(m.StructuralFacts)...)
 
 		for _, rp := range m.ResourcePolicies {
 			if seenResourcePolicies[rp.Resource] {
@@ -214,9 +215,9 @@ func sortedStatements(s []PolicyStatement) []PolicyStatement {
 		if out[i].Source != out[j].Source {
 			return out[i].Source < out[j].Source
 		}
-		ci, _ := json.Marshal(out[i].Conditions)
-		cj, _ := json.Marshal(out[j].Conditions)
-		return string(ci) < string(cj)
+		ri, _ := json.Marshal(out[i])
+		rj, _ := json.Marshal(out[j])
+		return string(ri) < string(rj)
 	})
 	return out
 }
@@ -300,6 +301,7 @@ func deepCopyConditions(src []Condition) []Condition {
 func deepCopyEntry(e PolicySummaryEntry) PolicySummaryEntry {
 	e.EffectiveStatements = append([]PolicyStatement{}, e.EffectiveStatements...) // [] in JSON, not null
 	for i, s := range e.EffectiveStatements {
+		e.EffectiveStatements[i].NotActions = slices.Clone(s.NotActions)
 		e.EffectiveStatements[i].Conditions = deepCopyConditions(s.Conditions)
 	}
 	return e
@@ -308,6 +310,14 @@ func deepCopyEntry(e PolicySummaryEntry) PolicySummaryEntry {
 func deepCopyTriple(t EvaluatedTriple) EvaluatedTriple {
 	t.Conditions = deepCopyConditions(t.Conditions)
 	return t
+}
+
+func deepCopyFacts(facts []StructuralFact) []StructuralFact {
+	out := append([]StructuralFact(nil), facts...)
+	for i := range out {
+		out[i].Conditions = deepCopyConditions(out[i].Conditions)
+	}
+	return out
 }
 
 func orMergeCoverage(dst, src *CollectionCoverage) {
@@ -350,7 +360,7 @@ func copyModel(m *Model) *Model {
 	}
 	out.Principals = append([]Principal{}, m.Principals...)
 	out.Resources = append([]Resource(nil), m.Resources...)
-	out.StructuralFacts = append([]StructuralFact(nil), m.StructuralFacts...)
+	out.StructuralFacts = deepCopyFacts(m.StructuralFacts)
 	out.ResourcePolicies = make([]ResourcePolicy, len(m.ResourcePolicies))
 	for i, rp := range m.ResourcePolicies {
 		out.ResourcePolicies[i] = deepCopyResourcePolicy(rp)

@@ -21,7 +21,10 @@ func TestCollectStructuralFacts_UnrepresentedTrust(t *testing.T) {
 	}{
 		"not principal":                {types.PolicyStatement{Effect: "Allow", NotPrincipal: &types.Principal{AWS: list("arn:aws:iam::111111111111:user/u")}, Action: assume}, map[string]float64{"NotPrincipal": 1}},
 		"with a condition":             {types.PolicyStatement{Effect: "Allow", NotPrincipal: &types.Principal{AWS: list("arn:aws:iam::111111111111:user/u")}, Action: assume, Condition: condition}, map[string]float64{"NotPrincipal": 0.5}},
-		"federated by name":            {types.PolicyStatement{Effect: "Allow", Principal: &types.Principal{Federated: list("accounts.google.com", "arn:aws:iam::111111111111:saml-provider/P")}, Action: list("sts:AssumeRoleWithWebIdentity")}, map[string]float64{"accounts.google.com": 1}},
+		"federated by name":            {types.PolicyStatement{Effect: "Allow", Principal: &types.Principal{Federated: list("accounts.google.com", "arn:aws:iam::111111111111:saml-provider/P")}, Action: list("sts:AssumeRoleWithWebIdentity")}, map[string]float64{}},
+		"federated, every action":      {types.PolicyStatement{Effect: "Allow", Principal: &types.Principal{Federated: list("accounts.google.com")}, Action: list("sts:*")}, map[string]float64{}},
+		"identity pools":               {types.PolicyStatement{Effect: "Allow", Principal: &types.Principal{Federated: list("cognito-identity.amazonaws.com")}, Action: list("sts:AssumeRoleWithWebIdentity"), Condition: condition}, map[string]float64{}},
+		"same name, but no provider":   {types.PolicyStatement{Effect: "Allow", Principal: &types.Principal{AWS: list("accounts.google.com")}, Action: assume}, map[string]float64{"accounts.google.com": 1}},
 		"account ID":                   {types.PolicyStatement{Effect: "Allow", Principal: &types.Principal{AWS: list("222222222222")}, Action: assume}, map[string]float64{"222222222222": 1}},
 		"service, cannot assume":       {types.PolicyStatement{Effect: "Allow", Principal: &types.Principal{Service: list("pods.eks.amazonaws.com")}, Action: list("sts:TagSession")}, map[string]float64{}},
 		"not principal, cannot assume": {types.PolicyStatement{Effect: "Allow", NotPrincipal: &types.Principal{AWS: list("arn:aws:iam::111111111111:user/u")}, Action: list("sts:TagSession", "sts:SetSourceIdentity")}, map[string]float64{}},

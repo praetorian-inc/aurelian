@@ -2,6 +2,7 @@ package resourcepolicies
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -9,11 +10,13 @@ import (
 	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/efs"
 	"github.com/aws/aws-sdk-go-v2/service/elasticsearchservice"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/opensearch"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/praetorian-inc/aurelian/pkg/aws/enumeration"
@@ -32,6 +35,11 @@ type ResourcePolicyCollector struct {
 	opts             plugin.AWSCommonRecon
 	crossRegionActor *ratelimit.CrossRegionActor
 	configProvider   *enumeration.AWSConfigProvider
+
+	// EmitEmptyPolicies also sends resources without a policy, with an empty one.
+	// This tells them apart from resources whose policy could not be read. Set it
+	// before collecting.
+	EmitEmptyPolicies bool
 
 	mu       sync.Mutex
 	failures []Failure
@@ -78,6 +86,8 @@ func (c *ResourcePolicyCollector) registry() map[string]policyMethod {
 		"AWS::EFS::FileSystem":           c.efsPolicy,
 		"AWS::OpenSearchService::Domain": c.openSearchPolicy,
 		"AWS::Elasticsearch::Domain":     c.elasticsearchPolicy,
+		"AWS::DynamoDB::Table":           c.dynamoDBTablePolicy,
+		"AWS::SecretsManager::Secret":    c.secretPolicy,
 	}
 }
 
@@ -104,6 +114,19 @@ func (c *ResourcePolicyCollector) recordFailure(resource output.AWSResource, err
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.failures = append(c.failures, Failure{resource, err})
+}
+
+// sendPolicy sends a resource whose policy was read. A nil policy means that the
+// resource has none.
+func (c *ResourcePolicyCollector) sendPolicy(resource output.AWSResource, policy *types.Policy, out *pipeline.P[output.AWSResource]) {
+	if policy == nil {
+		if !c.EmitEmptyPolicies {
+			return
+		}
+		policy = &types.Policy{Version: "2012-10-17", Statement: &types.PolicyStatementList{}}
+	}
+	resource.ResourcePolicy = policy
+	out.Send(resource)
 }
 
 // Collect fetches the resource policy for a single resource and sends it into
@@ -135,6 +158,9 @@ func (c *ResourcePolicyCollector) Collect(resource output.AWSResource, out *pipe
 				err = fmt.Errorf("the resource was listed without its %s", property)
 			}
 		}
+		if resource.ResourceType == "AWS::S3::Bucket" && resource.ResourceID == "" && err == nil {
+			err = errors.New("the bucket was listed without its name")
+		}
 		if err != nil {
 			slog.Warn("fetching resource policy, skipping resource",
 				"resource", resource.ResourceID,
@@ -144,10 +170,7 @@ func (c *ResourcePolicyCollector) Collect(resource output.AWSResource, out *pipe
 			return nil
 		}
 
-		if policy != nil {
-			resource.ResourcePolicy = policy
-			out.Send(resource)
-		}
+		c.sendPolicy(resource, policy, out)
 
 		return nil
 	})
@@ -188,4 +211,12 @@ func (c *ResourcePolicyCollector) openSearchPolicy(ctx context.Context, cfg aws.
 func (c *ResourcePolicyCollector) elasticsearchPolicy(ctx context.Context, cfg aws.Config, r *output.AWSResource) (*types.Policy, error) {
 	client := elasticsearchservice.NewFromConfig(cfg)
 	return FetchElasticsearchPolicy(ctx, client, r)
+}
+
+func (c *ResourcePolicyCollector) dynamoDBTablePolicy(ctx context.Context, cfg aws.Config, r *output.AWSResource) (*types.Policy, error) {
+	return FetchDynamoDBTablePolicy(ctx, dynamodb.NewFromConfig(cfg), r)
+}
+
+func (c *ResourcePolicyCollector) secretPolicy(ctx context.Context, cfg aws.Config, r *output.AWSResource) (*types.Policy, error) {
+	return FetchSecretPolicy(ctx, secretsmanager.NewFromConfig(cfg), r)
 }

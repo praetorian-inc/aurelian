@@ -13,14 +13,17 @@ func TestCollectStructuralFacts_SageMakerSpaceConfidence(t *testing.T) {
 	const roleARN = "arn:aws:iam::111111111111:role/R"
 	for name, tc := range map[string]struct {
 		sharing, remoteAccess, trusted string
+		running                        any
 		want                           float64 // 0: no fact
 	}{
-		"private, remote access on": {"Private", "ENABLED", "sagemaker.amazonaws.com", 1},
-		"shared, remote access on":  {"Shared", "ENABLED", "sagemaker.amazonaws.com", 1},
-		"no sharing settings":       {"", "ENABLED", "sagemaker.amazonaws.com", 0.5},
-		"remote access off":         {"Private", "DISABLED", "sagemaker.amazonaws.com", 0.5},
-		"remote access not set":     {"Private", "", "sagemaker.amazonaws.com", 0.5},
-		"role of another service":   {"Private", "", "lambda.amazonaws.com", 0},
+		"private, remote access on": {"Private", "ENABLED", "sagemaker.amazonaws.com", true, 1},
+		"shared, remote access on":  {"Shared", "ENABLED", "sagemaker.amazonaws.com", true, 1},
+		"stopped":                   {"Private", "ENABLED", "sagemaker.amazonaws.com", false, 0.5},
+		"apps not read":             {"Private", "ENABLED", "sagemaker.amazonaws.com", nil, 0.5},
+		"no sharing settings":       {"", "ENABLED", "sagemaker.amazonaws.com", true, 0.5},
+		"remote access off":         {"Private", "DISABLED", "sagemaker.amazonaws.com", true, 0.5},
+		"remote access not set":     {"Private", "", "sagemaker.amazonaws.com", true, 0.5},
+		"role of another service":   {"Private", "", "lambda.amazonaws.com", true, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			service, assume := types.DynaString{tc.trusted}, types.DynaString{"sts:AssumeRole"}
@@ -32,7 +35,7 @@ func TestCollectStructuralFacts_SageMakerSpaceConfidence(t *testing.T) {
 			resources := store.NewMap[output.AWSResource]()
 			resources.Set("space", output.AWSResource{
 				ResourceType: "AWS::SageMaker::Space", ARN: "space",
-				Properties: map[string]any{"ExecutionRole": roleARN, "SharingType": tc.sharing, "RemoteAccess": tc.remoteAccess},
+				Properties: map[string]any{"ExecutionRole": roleARN, "SharingType": tc.sharing, "RemoteAccess": tc.remoteAccess, "Running": tc.running},
 			})
 			got := 0.0
 			for _, fact := range CollectStructuralFacts(gaad, resources) {

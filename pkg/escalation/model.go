@@ -41,6 +41,7 @@ func (*Model) IsSingleObjectOutput() {}
 type CollectionCoverage struct {
 	IAMGAAD                bool `json:"iam_gaad,omitempty"`
 	EC2InstanceProfiles    bool `json:"ec2_instance_profiles,omitempty"`
+	SSMManagedInstances    bool `json:"ssm_managed_instances,omitempty"`
 	LambdaExecutionRoles   bool `json:"lambda_execution_roles,omitempty"`
 	ECSTaskRoles           bool `json:"ecs_task_roles,omitempty"`
 	CodeBuildServiceRoles  bool `json:"codebuild_service_roles,omitempty"`
@@ -50,6 +51,9 @@ type CollectionCoverage struct {
 	KMSKeyPolicies         bool `json:"kms_key_policies,omitempty"`
 	RoleInstanceProfiles   bool `json:"role_instance_profiles,omitempty"`
 	SNSTopicPolicies       bool `json:"sns_topic_policies,omitempty"`
+	DynamoDBTablePolicies  bool `json:"dynamodb_table_policies,omitempty"`
+	SecretPolicies         bool `json:"secretsmanager_secret_policies,omitempty"`
+	AgentRuntimePolicies   bool `json:"bedrock_agentcore_runtime_policies,omitempty"`
 }
 
 // CollectionError records a failure during data collection.
@@ -58,6 +62,8 @@ type CollectionError struct {
 	Source  string `json:"source"`  // data source key (matches collection_coverage keys)
 	Error   string `json:"error"`   // error message
 	Regions []string `json:"regions,omitempty"` // affected regions, if regional
+
+	Resources []string `json:"resources,omitempty"` // affected resources, if known
 }
 
 // Account represents an AWS account in scope.
@@ -103,11 +109,18 @@ const (
 	ResourceTypeGlueJob          ResourceType = "glue_job"
 
 	ResourceTypeAppRunnerService          ResourceType = "apprunner_service"
+	ResourceTypeBatchJobQueue             ResourceType = "batch_job_queue"
 	ResourceTypeCodeInterpreter           ResourceType = "bedrock_agentcore_code_interpreter_custom"
 	ResourceTypeEC2LaunchTemplate         ResourceType = "ec2_launch_template"
+	ResourceTypeECSCluster                ResourceType = "ecs_cluster"
+	ResourceTypeECSExecTask               ResourceType = "ecs_exec_task" // a running task that accepts ExecuteCommand
 	ResourceTypeGlueDevEndpoint           ResourceType = "glue_devendpoint"
 	ResourceTypeSageMakerNotebookInstance ResourceType = "sagemaker_notebook_instance"
+	ResourceTypeDynamoDBTable             ResourceType = "dynamodb_table"
 	ResourceTypeStateMachine              ResourceType = "states_statemachine"
+	ResourceTypeAgentRuntime              ResourceType = "bedrock_agentcore_runtime"
+	ResourceTypeAgentRuntimeEndpoint      ResourceType = "bedrock_agentcore_runtime_endpoint"
+	ResourceTypeCloudFormationStack       ResourceType = "cloudformation_stack"
 )
 
 // Resource is a non-IAM resource in the model.
@@ -206,8 +219,11 @@ type PolicySummaryEntry struct {
 // PolicyStatement is a collapsed IAM statement (Allow or Deny) with a single
 // action and resource pattern.
 type PolicyStatement struct {
-	Effect     string      `json:"effect"`
-	Action     string      `json:"action"`
+	Effect string `json:"effect"`
+	Action string `json:"action"`
+	// NotActions are the entries of a NotAction, as in the policy. The statement
+	// covers no action that matches one of them.
+	NotActions []string    `json:"not_actions,omitempty"`
 	Resource   string      `json:"resource"`
 	Source     string      `json:"source,omitempty"`
 	Conditions []Condition `json:"conditions,omitempty"`
@@ -245,6 +261,7 @@ const (
 	FactGlueJobWithoutActiveTrigger StructuralFactType = "glue_job_without_active_trigger"
 	FactTrustRelationship      StructuralFactType = "trust_relationship"
 	FactAppRunnerServiceRole   StructuralFactType = "apprunner_service_role"
+	FactTrustDenied            StructuralFactType = "trust_denied"
 	FactServiceTrust           StructuralFactType = "service_trust"
 	// Stack that can be updated to its service role.
 	FactCloudFormationStackRole StructuralFactType = "cloudformation_stack_role"
@@ -256,6 +273,10 @@ const (
 	FactECSTaskCluster StructuralFactType = "ecs_task_cluster"
 	FactAthenaWorkgroupRole    StructuralFactType = "athena_workgroup_role"
 	FactSageMakerSpaceRole     StructuralFactType = "sagemaker_space_role"
+	// Launch template to the role that its latest or default version gives to
+	// instances, if an Auto Scaling group launches that version.
+	FactLaunchTemplateLatestRole  StructuralFactType = "launch_template_latest_role"
+	FactLaunchTemplateDefaultRole StructuralFactType = "launch_template_default_role"
 	FactGlueEndpointRole       StructuralFactType = "glue_endpoint_role"
 	FactGlueJobRole            StructuralFactType = "glue_job_role"
 	FactSageMakerNotebookRole  StructuralFactType = "sagemaker_notebook_role"
@@ -281,6 +302,8 @@ type StructuralFact struct {
 	From       string             `json:"from"`
 	To         string             `json:"to"`
 	Confidence float64            `json:"confidence,omitempty"`
+	// Conditions of the policy statement behind the fact. All must hold.
+	Conditions []Condition `json:"conditions,omitempty"`
 }
 
 // ResourcePolicy holds a resource-based IAM policy attached to a specific resource.
