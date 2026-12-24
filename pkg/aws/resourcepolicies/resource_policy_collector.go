@@ -9,11 +9,13 @@ import (
 	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/efs"
 	"github.com/aws/aws-sdk-go-v2/service/elasticsearchservice"
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/opensearch"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
 	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/praetorian-inc/aurelian/pkg/aws/enumeration"
@@ -78,6 +80,8 @@ func (c *ResourcePolicyCollector) registry() map[string]policyMethod {
 		"AWS::EFS::FileSystem":           c.efsPolicy,
 		"AWS::OpenSearchService::Domain": c.openSearchPolicy,
 		"AWS::Elasticsearch::Domain":     c.elasticsearchPolicy,
+		"AWS::DynamoDB::Table":           c.dynamoDBTablePolicy,
+		"AWS::SecretsManager::Secret":    c.secretPolicy,
 	}
 }
 
@@ -188,4 +192,12 @@ func (c *ResourcePolicyCollector) openSearchPolicy(ctx context.Context, cfg aws.
 func (c *ResourcePolicyCollector) elasticsearchPolicy(ctx context.Context, cfg aws.Config, r *output.AWSResource) (*types.Policy, error) {
 	client := elasticsearchservice.NewFromConfig(cfg)
 	return FetchElasticsearchPolicy(ctx, client, r)
+}
+
+func (c *ResourcePolicyCollector) dynamoDBTablePolicy(ctx context.Context, cfg aws.Config, r *output.AWSResource) (*types.Policy, error) {
+	return FetchDynamoDBTablePolicy(ctx, dynamodb.NewFromConfig(cfg), r)
+}
+
+func (c *ResourcePolicyCollector) secretPolicy(ctx context.Context, cfg aws.Config, r *output.AWSResource) (*types.Policy, error) {
+	return FetchSecretPolicy(ctx, secretsmanager.NewFromConfig(cfg), r)
 }

@@ -50,6 +50,8 @@ type CollectionCoverage struct {
 	SQSQueuePolicies       bool `json:"sqs_queue_policies,omitempty"`
 	KMSKeyPolicies         bool `json:"kms_key_policies,omitempty"`
 	SNSTopicPolicies       bool `json:"sns_topic_policies,omitempty"`
+	DynamoDBTablePolicies  bool `json:"dynamodb_table_policies,omitempty"`
+	SecretPolicies         bool `json:"secretsmanager_secret_policies,omitempty"`
 }
 
 // CollectionError records a failure during data collection.

@@ -870,6 +870,10 @@ func (ct *CoverageTracker) MarkAttempted(resourceType string) {
 		ct.coverage.SNSTopicPolicies = true
 	case "AWS::KMS::Key":
 		ct.coverage.KMSKeyPolicies = true
+	case "AWS::DynamoDB::Table":
+		ct.coverage.DynamoDBTablePolicies = true
+	case "AWS::SecretsManager::Secret":
+		ct.coverage.SecretPolicies = true
 	}
 }
 
@@ -892,6 +896,8 @@ var policySources = map[string]string{
 	"AWS::EFS::FileSystem":           "efs_file_system_policies",
 	"AWS::OpenSearchService::Domain": "opensearch_domain_policies",
 	"AWS::Elasticsearch::Domain":     "elasticsearch_domain_policies",
+	"AWS::DynamoDB::Table":           "dynamodb_table_policies",
+	"AWS::SecretsManager::Secret":    "secretsmanager_secret_policies",
 }
 
 // RecordUnreadPolicy records that the resource policy of a resource could not be
