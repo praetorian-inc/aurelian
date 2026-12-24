@@ -742,7 +742,7 @@ func (m *AWSGraphModule) analyzeIAMPermissions() error {
 	m.log.Info("analyzing IAM permissions")
 	analyzer := gaadpkg.NewGaadAnalyzer()
 	if m.Offline {
-		analyzer = gaadpkg.NewGaadAnalyzerWithActions(iampkg.KnownResourceActions())
+		analyzer = gaadpkg.NewGaadAnalyzerWithActions(iampkg.PrivEscActions())
 	}
 	relationships, err := analyzer.Analyze(m.gaadData, m.OrgPolicies, m.resourcesWithPolicies)
 	if err != nil {
