@@ -6,7 +6,7 @@
 // The backend is selected at build time via build tags:
 //
 //	go build                    # default: in-memory
-//	go build -tags cache_sqlite # SQLite-backed (disk, lower memory)
+//	go build -tags compute      # SQLite-backed (disk, lower memory)
 package store
 
 // MapMethods is the backend interface for key-value storage.

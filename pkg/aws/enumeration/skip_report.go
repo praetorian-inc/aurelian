@@ -19,7 +19,9 @@ type SkippedOp struct {
 	Service   string `json:"service"`    // short service name, e.g. "amplify", "ec2", "iam"
 	Operation string `json:"operation"`  // AWS API operation, e.g. "ListApps", "DescribeImages"
 	ErrorCode string `json:"error_code"` // smithy code or "RegionUnsupported" / "Unknown"
-	Detail    string `json:"detail"`     // truncated raw error string (<= 500 chars)
+	// ResourceType is set when the operation does not tell what was enumerated.
+	ResourceType string `json:"resource_type,omitempty"`
+	Detail       string `json:"detail"` // truncated raw error string (<= 500 chars)
 }
 
 const maxDetailLen = 500

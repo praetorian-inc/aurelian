@@ -421,8 +421,8 @@ func (e *PolicyEvaluator) evaluatePolicyType(action, resource string, ctx *Reque
 
 	evals := make([]*StatementEvaluation, 0)
 
-	// Skip SCP evaluation for service-linked roles
-	if evalType == EvalTypeSCP && ctx.IsServiceLinkedRole() {
+	// SCPs and RCPs do not apply to service-linked roles
+	if (evalType == EvalTypeSCP || evalType == EvalTypeRCP) && ctx.IsServiceLinkedRole() {
 		eval := &StatementEvaluation{
 			ExplicitAllow:    true,
 			ExplicitDeny:     false,
@@ -430,7 +430,7 @@ func (e *PolicyEvaluator) evaluatePolicyType(action, resource string, ctx *Reque
 			MatchedAction:    true,
 			MatchedResource:  true,
 			MatchedPrincipal: true,
-			Origin:           "SCP - Service-Linked Role Bypass",
+			Origin:           string(evalType) + " - Service-Linked Role Bypass",
 		}
 		evals = append(evals, eval)
 		return evals, nil
