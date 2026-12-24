@@ -123,15 +123,16 @@ func TestGraphTellsMissingFromUnread(t *testing.T) {
 			data, err := json.Marshal(got.CollectionCoverage["111111111111"])
 			require.NoError(t, err)
 			require.NoError(t, json.Unmarshal(data, &flags))
+			assert.True(t, flags["iam_gaad"])
+			for _, fromIAM := range []string{"iam_gaad", "role_instance_profiles"} {
+				delete(flags, fromIAM) // without the IAM snapshot, there is no model
+			}
 			if tc.partial {
-				assert.Equal(t, map[string]bool{"iam_gaad": true}, flags)
+				assert.Empty(t, flags)
 				return
 			}
-			assert.Len(t, flags, 13, "all flags except kms_key_policies, whose source is not collected")
+			assert.Len(t, flags, 12, "all flags except kms_key_policies, whose source is not collected")
 			for flag := range flags {
-				if flag == "iam_gaad" {
-					continue // without it, there is no model
-				}
 				slices.Sort(unread[flag])
 				assert.Equal(t, tc.unread, slices.Compact(unread[flag]), flag)
 			}
