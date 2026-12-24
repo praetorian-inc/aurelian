@@ -39,7 +39,9 @@ type CollectionSnapshot struct {
 	CollectionErrors   []CollectionError                  `json:"collection_errors,omitempty"`
 	// OIDCProviders is null when the providers were not collected.
 	OIDCProviders []types.OIDCProvider `json:"oidc_providers"`
-	Unknowns      []CollectionUnknown  `json:"unknowns,omitempty"`
+	// SAMLProviders is null when the providers were not collected.
+	SAMLProviders []string            `json:"saml_providers"`
+	Unknowns      []CollectionUnknown `json:"unknowns,omitempty"`
 }
 
 // LoadCollectionSnapshot decodes and validates an offline collector replay.
@@ -79,6 +81,7 @@ func (s *CollectionSnapshot) Assemble() (*Model, error) {
 		CollectionCoverage: s.CollectionCoverage,
 		CollectionErrors:   s.CollectionErrors,
 		OIDCProviders:      s.OIDCProviders,
+		SAMLProviders:      s.SAMLProviders,
 	})
 }
 

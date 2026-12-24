@@ -33,6 +33,10 @@ type AssembleInput struct {
 	// were not collected.
 	OIDCProviders []types.OIDCProvider
 
+	// SAMLProviders are the ARNs of the account's SAML providers. nil means that
+	// they were not collected.
+	SAMLProviders []string
+
 	// IdentityPoolsUnread is set if not all Cognito identity pools could be read.
 	IdentityPoolsUnread bool
 
@@ -71,6 +75,10 @@ func Assemble(in AssembleInput) (*Model, error) {
 			Type:     GoalReachAdmin,
 			Attacker: resolveAttacker(in.Attacker),
 		},
+	}
+
+	if in.SAMLProviders != nil {
+		m.IdentitySources = []IdentitySources{{Account: in.GAAD.AccountID, SAMLProviders: in.SAMLProviders}}
 	}
 
 	if len(in.CollectionCoverage) > 0 {

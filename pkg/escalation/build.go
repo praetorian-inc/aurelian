@@ -401,6 +401,7 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 
 	// Trust relationships: from role being assumed → to principal trusted to assume it
 	gaad.Roles.Range(func(_ string, r types.RoleDetail) bool {
+		facts = append(facts, samlLoginFacts(r)...)
 		facts = append(facts, serviceTrustFacts(r)...)
 		facts = append(facts, unrepresentedTrustFacts(r)...)
 		facts = append(facts, trustFacts(r)...)
