@@ -197,6 +197,7 @@ var awsResourceTypeToSolver = map[string]ResourceType{
 	"AWS::EC2::LaunchTemplate":               ResourceTypeEC2LaunchTemplate,
 	"AWS::Glue::DevEndpoint":                 ResourceTypeGlueDevEndpoint,
 	"AWS::SageMaker::NotebookInstance":       ResourceTypeSageMakerNotebookInstance,
+	"AWS::DynamoDB::Table":                   ResourceTypeDynamoDBTable,
 	"AWS::StepFunctions::StateMachine":       ResourceTypeStateMachine,
 }
 
@@ -349,7 +350,7 @@ func CollectResources(resources store.Map[output.AWSResource]) []Resource {
 // CollectStructuralFacts extracts non-permission relationships from GAAD data
 // and resources.
 func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources store.Map[output.AWSResource]) []StructuralFact {
-	var facts []StructuralFact
+	facts := deliveryFacts(resources)
 	groupsByName := BuildGroupsByName(gaad)
 
 	// SetDefaultPolicyVersion can activate an administrative version that is
