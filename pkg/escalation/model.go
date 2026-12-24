@@ -46,6 +46,10 @@ type CollectionCoverage struct {
 	LambdaExecutionRoles   bool `json:"lambda_execution_roles,omitempty"`
 	ECSTaskRoles           bool `json:"ecs_task_roles,omitempty"`
 	CodeBuildServiceRoles  bool `json:"codebuild_service_roles,omitempty"`
+	CloudFormationStacks   bool `json:"cloudformation_stacks,omitempty"`
+	AppRunnerServices      bool `json:"apprunner_services,omitempty"`
+	LaunchTemplates        bool `json:"launch_templates,omitempty"` // and the Auto Scaling groups that use them
+	StateMachines          bool `json:"stepfunctions_state_machines,omitempty"`
 	S3BucketPolicies       bool `json:"s3_bucket_policies,omitempty"`
 	LambdaResourcePolicies bool `json:"lambda_resource_policies,omitempty"`
 	SQSQueuePolicies       bool `json:"sqs_queue_policies,omitempty"`

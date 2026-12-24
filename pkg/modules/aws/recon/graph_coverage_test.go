@@ -127,7 +127,7 @@ func TestGraphTellsMissingFromUnread(t *testing.T) {
 				assert.Equal(t, map[string]bool{"iam_gaad": true}, flags)
 				return
 			}
-			assert.Len(t, flags, 13, "all flags except kms_key_policies, whose source is not collected")
+			assert.Len(t, flags, 17, "all flags except kms_key_policies, whose source is not collected")
 			for flag := range flags {
 				if flag == "iam_gaad" {
 					continue // without it, there is no model
@@ -135,7 +135,7 @@ func TestGraphTellsMissingFromUnread(t *testing.T) {
 				slices.Sort(unread[flag])
 				assert.Equal(t, tc.unread, slices.Compact(unread[flag]), flag)
 			}
-			assert.ElementsMatch(t, tc.unread, unread["stepfunctions:ListStateMachines"], "a source without a flag")
+			assert.ElementsMatch(t, tc.unread, unread["elasticmapreduce:ListClusters"], "a source without a flag")
 			for _, want := range tc.wantInside {
 				assert.True(t, slices.ContainsFunc(got.Resources, func(r escalation.Resource) bool { return r.ARN == want }), want)
 			}

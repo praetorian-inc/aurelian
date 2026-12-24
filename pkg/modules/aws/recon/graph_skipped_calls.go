@@ -17,13 +17,21 @@ var notOffered = []string{"RegionUnsupported", "TypeNotFoundException", "Unsuppo
 // typeOfCall names the resource type that a call reads, for the types with a
 // coverage flag. A call for another type has the type in its SkippedOp.
 var typeOfCall = map[string]string{
-	"lambda:ListFunctions":       "AWS::Lambda::Function",
-	"ec2:DescribeInstances":      "AWS::EC2::Instance",
-	"codebuild:ListProjects":     "AWS::CodeBuild::Project",
-	"codebuild:BatchGetProjects": "AWS::CodeBuild::Project",
-	"ecs:ListTaskDefinitions":    "AWS::ECS::TaskDefinition",
-	"ecs:DescribeTaskDefinition": "AWS::ECS::TaskDefinition",
-	"s3:ListBuckets":             "AWS::S3::Bucket",
+	"lambda:ListFunctions":                  "AWS::Lambda::Function",
+	"ec2:DescribeInstances":                 "AWS::EC2::Instance",
+	"codebuild:ListProjects":                "AWS::CodeBuild::Project",
+	"codebuild:BatchGetProjects":            "AWS::CodeBuild::Project",
+	"ecs:ListTaskDefinitions":               "AWS::ECS::TaskDefinition",
+	"ecs:DescribeTaskDefinition":            "AWS::ECS::TaskDefinition",
+	"s3:ListBuckets":                        "AWS::S3::Bucket",
+	"cloudformation:DescribeStacks":         "AWS::CloudFormation::Stack",
+	"apprunner:ListServices":                "AWS::AppRunner::Service",
+	"apprunner:DescribeService":             "AWS::AppRunner::Service",
+	"ec2:DescribeLaunchTemplates":           "AWS::EC2::LaunchTemplate",
+	"ec2:DescribeLaunchTemplateVersions":    "AWS::EC2::LaunchTemplate",
+	"autoscaling:DescribeAutoScalingGroups": "AWS::EC2::LaunchTemplate",
+	"stepfunctions:ListStateMachines":       "AWS::StepFunctions::StateMachine",
+	"stepfunctions:DescribeStateMachine":    "AWS::StepFunctions::StateMachine",
 
 	"bedrock-agentcore:ListAgentRuntimes":         "AWS::BedrockAgentCore::Runtime",
 	"bedrock-agentcore:GetAgentRuntime":           "AWS::BedrockAgentCore::Runtime",
