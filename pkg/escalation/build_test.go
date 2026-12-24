@@ -451,6 +451,71 @@ func TestCollectStructuralFacts_EmptyInputs(t *testing.T) {
 	assert.Empty(t, facts)
 }
 
+// The status from Systems Manager wins over what the role allows. The permissions
+// of the role decide only if nobody asked Systems Manager.
+func TestCollectStructuralFacts_ManagedInstance(t *testing.T) {
+	const roleARN = "arn:aws:iam::111111111111:role/R"
+	const profileARN = "arn:aws:iam::111111111111:instance-profile/P"
+	const instanceARN = "arn:aws:ec2:us-east-1:111111111111:instance/i-1"
+	policy := func(action, service string, condition *types.Condition) types.Policy {
+		statement := types.PolicyStatement{Effect: "Allow", Action: &types.DynaString{action}, Condition: condition}
+		if service == "" {
+			statement.Resource = &types.DynaString{"*"}
+		} else {
+			statement.Principal = &types.Principal{Service: &types.DynaString{service}}
+		}
+		return types.Policy{Statement: &types.PolicyStatementList{statement}}
+	}
+	condition := &types.Condition{"StringEquals": types.ConditionStatement{"aws:SourceAccount": types.DynaString{"111111111111"}}}
+
+	for name, tc := range map[string]struct {
+		status  any // nil: nobody asked Systems Manager
+		action  string
+		service string
+		trust   *types.Condition
+		want    float64 // 0: no fact
+	}{
+		"online":                         {"Online", "ssm*:*", "ec2.amazonaws.com", nil, 1},
+		"online without SSM permissions": {"Online", "s3:*", "ec2.amazonaws.com", nil, 1},
+		"online under a trust condition": {"Online", "ssm*:*", "ec2.amazonaws.com", condition, 1},
+		"online with an untrusted role":  {"Online", "ssm*:*", "lambda.amazonaws.com", nil, 1},
+		"connection lost":                {"ConnectionLost", "ssm*:*", "ec2.amazonaws.com", nil, 0.5},
+		"inactive":                       {"Inactive", "ssm*:*", "ec2.amazonaws.com", nil, 0},
+		"not managed":                    {"", "ssm*:*", "ec2.amazonaws.com", nil, 0},
+		"not known":                      {"Unknown", "ssm*:*", "ec2.amazonaws.com", nil, 0},
+		"not asked":                      {nil, "ssm*:*", "ec2.amazonaws.com", nil, 1},
+		"not asked, no SSM permissions":  {nil, "s3:*", "ec2.amazonaws.com", nil, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{
+				Arn: roleARN, RoleName: "R", AssumeRolePolicyDocument: policy("sts:AssumeRole", tc.service, tc.trust),
+				RolePolicyList: []types.InlinePolicy{{PolicyName: "p", PolicyDocument: policy(tc.action, "", nil)}},
+				InstanceProfileList: []types.InstanceProfile{{
+					Arn: profileARN, InstanceProfileName: "P", Roles: []types.InstanceProfileRole{{Arn: roleARN}},
+				}},
+			}}, nil)
+			properties := map[string]any{"IamInstanceProfile": profileARN}
+			if tc.status != nil {
+				properties["SSMPingStatus"] = tc.status
+			}
+			resources := store.NewMap[output.AWSResource]()
+			resources.Set(instanceARN, output.AWSResource{ResourceType: "AWS::EC2::Instance", ARN: instanceARN, Properties: properties})
+
+			var got []StructuralFact
+			for _, fact := range CollectStructuralFacts(gaad, resources) {
+				if fact.Type == FactSSMManagedInstance {
+					got = append(got, fact)
+				}
+			}
+			var want []StructuralFact
+			if tc.want > 0 {
+				want = []StructuralFact{{Type: FactSSMManagedInstance, From: instanceARN, To: roleARN, Confidence: tc.want}}
+			}
+			assert.Equal(t, want, got)
+		})
+	}
+}
+
 func TestCollectStructuralFacts_ProfileNameIndexDoesNotAliasARNIndex(t *testing.T) {
 	roleA := "arn:aws:iam::111111111111:role/A"
 	roleB := "arn:aws:iam::111111111111:role/B"

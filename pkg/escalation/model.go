@@ -41,6 +41,7 @@ func (*Model) IsSingleObjectOutput() {}
 type CollectionCoverage struct {
 	IAMGAAD                bool `json:"iam_gaad,omitempty"`
 	EC2InstanceProfiles    bool `json:"ec2_instance_profiles,omitempty"`
+	SSMManagedInstances    bool `json:"ssm_managed_instances,omitempty"`
 	LambdaExecutionRoles   bool `json:"lambda_execution_roles,omitempty"`
 	ECSTaskRoles           bool `json:"ecs_task_roles,omitempty"`
 	CodeBuildServiceRoles  bool `json:"codebuild_service_roles,omitempty"`

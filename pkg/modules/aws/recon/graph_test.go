@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/praetorian-inc/aurelian/pkg/aws/enumeration"
 	"github.com/praetorian-inc/aurelian/pkg/escalation"
 	"github.com/praetorian-inc/aurelian/pkg/model"
 	"github.com/praetorian-inc/aurelian/pkg/output"
@@ -377,4 +378,37 @@ func TestOfflineSolverModel(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEmitEscalationModelReportsManagedNodes(t *testing.T) {
+	m := &AWSGraphModule{}
+	m.AllRegions = true
+	m.log = plugin.NewLogger(nil, true, true)
+	m.gaadData = types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{Arn: "arn:aws:iam::111111111111:role/R", RoleName: "R"}}, nil)
+	m.resourcesWithPolicies = store.NewMap[output.AWSResource]()
+	m.skippedCalls = []enumeration.SkippedOp{
+		{Region: "us-west-2", Service: "ssm", Operation: "DescribeInstanceInformation", ErrorCode: "AccessDeniedException"},
+		{Region: "eu-west-1", Service: "ssm", Operation: "DescribeInstanceInformation", ErrorCode: "AccessDeniedException"},
+		{Region: "us-east-1", Service: "ssm", Operation: "ListDocuments", ErrorCode: "AccessDeniedException"},
+	}
+
+	out := pipeline.New[model.AurelianModel]()
+	var err error
+	go func() {
+		defer out.Close()
+		err = m.emitEscalationModel(out)
+	}()
+	var got *escalation.Model
+	for result := range out.Range() {
+		got, _ = result.(*escalation.Model)
+	}
+
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.True(t, got.CollectionCoverage["111111111111"].SSMManagedInstances)
+	require.Len(t, got.CollectionErrors, 2, "each denied call is reported once")
+	assert.Equal(t, "ssm:ListDocuments", got.CollectionErrors[1].Source)
+	assert.Equal(t, "ssm_managed_instances", got.CollectionErrors[0].Source)
+	assert.Contains(t, got.CollectionErrors[0].Error, "AccessDeniedException")
+	assert.Equal(t, []string{"eu-west-1", "us-west-2"}, got.CollectionErrors[0].Regions)
 }

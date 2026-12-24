@@ -506,11 +506,7 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 				if roles, found := ipToRoles[profileRef]; found {
 					for _, roleARN := range roles {
 						facts = appendRuntimeRoleFact(facts, gaad, FactInstanceProfile, r.ARN, roleARN, "ec2.amazonaws.com")
-						if role, ok := gaad.Roles.Get(roleARN); ok && canRegisterWithSSM(role, gaad) {
-							if confidence := serviceTrustConfidence(role, "ec2.amazonaws.com"); confidence > 0 {
-								facts = append(facts, StructuralFact{Type: FactSSMManagedInstance, From: r.ARN, To: roleARN, Confidence: confidence})
-							}
-						}
+						facts = appendManagedInstanceFact(facts, gaad, r, roleARN)
 					}
 				}
 			}
@@ -598,35 +594,110 @@ var ssmAgentActions = []string{
 	"ssmmessages:OpenDataChannel",
 }
 
-// canRegisterWithSSM reports whether an instance that runs as role can become
-// an SSM managed node. It shows that the role allows it, not that an agent is
-// running. A permissions boundary counts like it does for any other request.
-func canRegisterWithSSM(role types.RoleDetail, gaad *types.AuthorizationAccountDetails) bool {
-	identity := collectAllRoleStatements(role, gaad)
-	boundary := gaad.ResolveManagedPolicyStatements(role.PermissionsBoundary.PolicyArn)
-	for _, action := range ssmAgentActions {
-		if !allowsOnAnyResource(identity, action) || (boundary != nil && !allowsOnAnyResource(*boundary, action)) {
+// lostConnectionConfidence scales the fact of a managed node whose agent does not
+// answer. A command waits for the agent, but expires if it does not come back.
+const lostConnectionConfidence = 0.5
+
+// appendManagedInstanceFact emits ssm_managed_instance if Systems Manager manages
+// the instance. Whether the role trusts EC2 is part of the instance_profile fact.
+// If nobody asked Systems Manager, as for a Terraform plan, the role decides.
+func appendManagedInstanceFact(facts []StructuralFact, gaad *types.AuthorizationAccountDetails, instance output.AWSResource, roleARN string) []StructuralFact {
+	status, collected := instance.Properties["SSMPingStatus"]
+	if !collected {
+		role, ok := gaad.Roles.Get(roleARN)
+		if registers, _ := canRegisterWithSSM(role, gaad); !ok || !registers {
+			return facts
+		}
+		return appendRuntimeRoleFact(facts, gaad, FactSSMManagedInstance, instance.ARN, roleARN, "ec2.amazonaws.com")
+	}
+	fact := StructuralFact{Type: FactSSMManagedInstance, From: instance.ARN, To: roleARN}
+	switch status {
+	case "Online":
+		fact.Confidence = 1
+	case "ConnectionLost":
+		fact.Confidence = lostConnectionConfidence
+	default:
+		return facts
+	}
+	return append(facts, fact)
+}
+
+// managedNodesKnown reports whether the roles of all instances show if Systems
+// Manager can manage them. An instance without a profile counts as not managed,
+// although Default Host Management Configuration could manage it.
+func managedNodesKnown(gaad *types.AuthorizationAccountDetails, resources []output.AWSResource) bool {
+	for _, r := range resources {
+		profile, _ := extractProperty(r, "IamInstanceProfile")
+		if r.ResourceType != "AWS::EC2::Instance" || profile == "" {
+			continue
+		}
+		known := false
+		gaad.Roles.Range(func(_ string, role types.RoleDetail) bool {
+			if slices.ContainsFunc(role.InstanceProfileList, func(p types.InstanceProfile) bool {
+				return p.Arn == profile || p.InstanceProfileName == profile
+			}) {
+				_, known = canRegisterWithSSM(role, gaad)
+				return false
+			}
+			return true
+		})
+		if !known {
 			return false
 		}
 	}
 	return true
 }
 
-// allowsOnAnyResource reports whether stmts allow action on "*" without
-// conditions. A conditional Deny counts as a Deny.
-func allowsOnAnyResource(stmts []types.PolicyStatement, action string) bool {
-	allowed := false
+// canRegisterWithSSM reports whether an instance that runs as role can become
+// an SSM managed node. It shows that the role allows it, not that an agent is
+// running. A permissions boundary counts like it does for any other request.
+// known is false if that depends on a condition or on a resource pattern.
+func canRegisterWithSSM(role types.RoleDetail, gaad *types.AuthorizationAccountDetails) (registers, known bool) {
+	identity := collectAllRoleStatements(role, gaad)
+	boundary := gaad.ResolveManagedPolicyStatements(role.PermissionsBoundary.PolicyArn)
+	known = true
+	for _, action := range ssmAgentActions {
+		allowed, certain := allowsOnAnyResource(identity, action)
+		if boundary != nil && (allowed || !certain) {
+			if inBoundary, boundaryCertain := allowsOnAnyResource(*boundary, action); !inBoundary {
+				allowed, certain = false, boundaryCertain
+			}
+		}
+		if !allowed && certain {
+			return false, true
+		}
+		known = known && certain
+	}
+	return known, known // no action is surely refused, so it registers if all are certain
+}
+
+// allowsOnAnyResource reports whether stmts allow action on "*". certain is false
+// if that depends on a condition or on a resource pattern; allowed is then false.
+func allowsOnAnyResource(stmts []types.PolicyStatement, action string) (allowed, certain bool) {
+	matches := func(patterns *types.DynaString) bool {
+		return patterns != nil && slices.ContainsFunc(*patterns, func(a string) bool { return iam.MatchesPattern(a, action) })
+	}
+	maybeAllowed, maybeDenied := false, false
 	for _, stmt := range stmts {
-		if !resourceMatchesStar(stmt.Resource) || stmt.Action == nil ||
-			!slices.ContainsFunc(*stmt.Action, func(a string) bool { return iam.MatchesPattern(a, action) }) {
+		if !matches(stmt.Action) && (stmt.NotAction == nil || matches(stmt.NotAction)) {
 			continue
 		}
-		if strings.EqualFold(stmt.Effect, "Deny") {
-			return false
+		plain := stmt.Condition == nil && resourceMatchesStar(stmt.Resource)
+		switch deny := strings.EqualFold(stmt.Effect, "Deny"); {
+		case deny && plain:
+			return false, true
+		case deny:
+			maybeDenied = true
+		case plain:
+			allowed = true
+		default:
+			maybeAllowed = true
 		}
-		allowed = allowed || stmt.Condition == nil
 	}
-	return allowed
+	if maybeDenied && (allowed || maybeAllowed) {
+		return false, false
+	}
+	return allowed, allowed || !maybeAllowed
 }
 
 func hasInactiveAdminVersion(policy types.ManagedPolicyDetail) bool {
@@ -771,6 +842,12 @@ func NewCoverageTracker() *CoverageTracker {
 
 // MarkIAMGAAD marks IAM GAAD as attempted.
 func (ct *CoverageTracker) MarkIAMGAAD() { ct.coverage.IAMGAAD = true }
+
+// SourceSSMManagedInstances is the source of errors about SSM managed nodes.
+const SourceSSMManagedInstances = "ssm_managed_instances"
+
+// MarkSSMManagedInstances marks the list of SSM managed nodes as attempted.
+func (ct *CoverageTracker) MarkSSMManagedInstances() { ct.coverage.SSMManagedInstances = true }
 
 // MarkAttempted marks a resource type as attempted. Call this for every type
 // the enumerator tried, regardless of whether it found results.

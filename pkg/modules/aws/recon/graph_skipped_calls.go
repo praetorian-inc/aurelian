@@ -25,6 +25,9 @@ func recordSkippedCalls(coverage *escalation.CoverageTracker, ops []enumeration.
 			continue
 		}
 		call := op.Service + ":" + op.Operation
+		if call == "ssm:DescribeInstanceInformation" {
+			continue // markManagedNodes reports it
+		}
 		source := op.ResourceType
 		if source == "" {
 			source = call

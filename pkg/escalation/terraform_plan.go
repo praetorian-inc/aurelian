@@ -245,6 +245,9 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 		applyTerraformReplayOutput(snapshot, replay.Value)
 	}
 
+	coverage := snapshot.CollectionCoverage[opts.AccountID]
+	coverage.SSMManagedInstances = coverage.EC2InstanceProfiles && managedNodesKnown(gaad, snapshot.Resources)
+
 	return snapshot, nil
 }
 

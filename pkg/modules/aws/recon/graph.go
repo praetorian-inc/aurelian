@@ -3,6 +3,7 @@ package recon
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 
@@ -560,7 +561,9 @@ func (m *AWSGraphModule) collectResources(eg *errgroup.Group, c GraphConfig, lab
 
 func (m *AWSGraphModule) collectEC2Instances(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "EC2 instances", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
-		return enumeration.NewEC2InstanceEnumerator(o, p, s)
+		instances := enumeration.NewEC2InstanceEnumerator(o, p, s)
+		instances.ListManagedNodes = m.Format == "escalation-solver-v1"
+		return instances
 	}, &m.ec2Instances)
 }
 
@@ -738,6 +741,7 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 	if m.gaadIncomplete {
 		coverage.RecordError("iam_gaad", incompleteGAADFile)
 	}
+	markManagedNodes(coverage, m.skippedCalls)
 
 	for _, failure := range m.unreadPolicies {
 		coverage.RecordUnreadPolicy(failure.Resource, failure.Err)
@@ -773,6 +777,22 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 
 	out.Send(solverModel)
 	return nil
+}
+
+// markManagedNodes records that the SSM managed nodes were listed, with one error
+// for each reason why regions could not be.
+func markManagedNodes(coverage *escalation.CoverageTracker, skipped []enumeration.SkippedOp) {
+	coverage.MarkSSMManagedInstances()
+	regions := map[string][]string{}
+	for _, op := range skipped {
+		if op.Service == "ssm" && op.Operation == "DescribeInstanceInformation" {
+			regions[op.ErrorCode] = append(regions[op.ErrorCode], op.Region)
+		}
+	}
+	for _, code := range slices.Sorted(maps.Keys(regions)) {
+		slices.Sort(regions[code])
+		coverage.RecordError(escalation.SourceSSMManagedInstances, "ssm:DescribeInstanceInformation: "+code, regions[code]...)
+	}
 }
 
 func (m *AWSGraphModule) emitOutputs(out *pipeline.P[model.AurelianModel]) {

@@ -351,6 +351,56 @@ func TestTerraformPlanManagedNode(t *testing.T) {
 	}
 }
 
+// Without the fact, the flag says that a node is not managed. So it must not be
+// set if the plan does not show whether the role can register the node.
+func TestTerraformPlanManagedNodesCoverage(t *testing.T) {
+	const agent = `"ssm:UpdateInstanceInformation","ssmmessages:*"`
+	const condition = `"Condition":{"Bool":{"aws:SecureTransport":"true"}},`
+	allow := `{"Effect":"Allow","Action":[` + agent + `],"Resource":"*"}`
+	for name, tc := range map[string]struct {
+		statements, boundary, profile string
+		managed, known                bool
+	}{
+		"allowed":                     {statements: allow, managed: true, known: true},
+		"allowed by NotAction":        {statements: `{"Effect":"Allow","NotAction":"iam:*","Resource":"*"}`, managed: true, known: true},
+		"nothing allowed":             {statements: `{"Effect":"Allow","Action":"s3:*","Resource":"*"}`, known: true},
+		"one action not allowed":      {statements: `{"Effect":"Allow",` + condition + `"Action":"ssmmessages:*","Resource":"*"}`, known: true},
+		"denied":                      {statements: allow + `,{"Effect":"Deny","Action":"ssmmessages:*","Resource":"*"}`, known: true},
+		"denied by NotAction":         {statements: allow + `,{"Effect":"Deny","NotAction":"s3:*","Resource":"*"}`, known: true},
+		"boundary leaves them out":    {statements: allow, boundary: planReadDoc, known: true},
+		"allowed under a condition":   {statements: `{"Effect":"Allow",` + condition + `"Action":[` + agent + `],"Resource":"*"}`},
+		"denied under a condition":    {statements: allow + `,{"Effect":"Deny",` + condition + `"Action":"ssm:*","Resource":"*"}`},
+		"allowed on another resource": {statements: `{"Effect":"Allow","Action":[` + agent + `],"Resource":"arn:aws:ec2:*:*:instance/*"}`},
+		"profile is not in the plan":  {statements: allow, profile: "other-profile"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			role := planResource{address: "aws_iam_role.node", values: map[string]any{"name": "node", "assume_role_policy": planEC2Trust}}
+			profile := tc.profile
+			if profile == "" {
+				profile = "node-profile"
+			}
+			resources := []planResource{
+				{address: "aws_iam_role_policy.p", values: map[string]any{"name": "p", "role": "node", "policy": `{"Statement":[` + tc.statements + `]}`}},
+				{address: "aws_iam_instance_profile.node", values: map[string]any{"name": "node-profile", "role": "node"}},
+				{address: "aws_instance.node", values: map[string]any{"iam_instance_profile": profile, "tags": map[string]any{terraformInstanceIDTag: "i-0123456789abcdef0"}}},
+				{address: "aws_instance.plain", values: map[string]any{"tags": map[string]any{terraformInstanceIDTag: "i-0123456789abcdef1"}}},
+			}
+			if tc.boundary != "" {
+				role.values["permissions_boundary"] = planAccount + "policy/limit"
+				resources = append(resources, planPolicy("limit", tc.boundary))
+			}
+			model, err := snapshotFromPlan(t, nil, append(resources, role)...).Assemble()
+			require.NoError(t, err)
+			managed := false
+			for _, fact := range model.StructuralFacts {
+				managed = managed || fact.Type == FactSSMManagedInstance
+			}
+			require.Equal(t, tc.managed, managed, "fact")
+			require.Equal(t, tc.known, model.CollectionCoverage["111111111111"].SSMManagedInstances, "flag")
+		})
+	}
+}
+
 func TestTerraformPlanRecordsUnknownInstance(t *testing.T) {
 	requireUnknown(t, snapshotFromPlan(t, nil, planResource{address: "aws_instance.node"}), "id")
 	requireUnknown(t, snapshotFromPlan(t, nil, planResource{
