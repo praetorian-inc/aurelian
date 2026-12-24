@@ -85,8 +85,24 @@ func (ga *GaadAnalyzer) Analyze(
 
 	// Add synthetic permission edges for attack patterns the evaluator can't discover
 	ga.generateSyntheticPermissions(results, state)
+	markUnreadBoundaries(results, gaad)
 
 	return results, nil
+}
+
+// markUnreadBoundaries names the permissions boundary in each edge of a principal
+// whose boundary was not read. The evaluation ignores such a boundary.
+func markUnreadBoundaries(results store.Map[output.AWSIAMRelationship], gaad *types.AuthorizationAccountDetails) {
+	marked := make(map[string]output.AWSIAMRelationship)
+	results.Range(func(key string, rel output.AWSIAMRelationship) bool {
+		if rel.UnreadBoundary = gaad.UnreadBoundary(rel.Principal.ARN); rel.UnreadBoundary != "" {
+			marked[key] = rel
+		}
+		return true
+	})
+	for key, rel := range marked {
+		results.Set(key, rel)
+	}
 }
 
 // spawnProducers iterates over a store.Map and launches a goroutine per item,

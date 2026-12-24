@@ -1,7 +1,6 @@
 package escalation
 
 import (
-	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -290,10 +289,8 @@ func unreadBoundaryCondition(policyARN string) Condition {
 // UnreadBoundary returns a condition that nobody can evaluate if the user or role
 // has a permissions boundary whose content was not read, and nil otherwise.
 func UnreadBoundary(gaad *types.AuthorizationAccountDetails, principalARN string) *Condition {
-	user, _ := gaad.Users.Get(principalARN)
-	role, _ := gaad.Roles.Get(principalARN)
-	boundary := cmp.Or(user.PermissionsBoundary.PolicyArn, role.PermissionsBoundary.PolicyArn)
-	if boundary == "" || gaad.ResolveManagedPolicyStatements(boundary) != nil {
+	boundary := gaad.UnreadBoundary(principalARN)
+	if boundary == "" {
 		return nil
 	}
 	condition := unreadBoundaryCondition(boundary)
