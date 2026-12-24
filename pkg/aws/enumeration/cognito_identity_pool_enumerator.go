@@ -134,6 +134,13 @@ func (l *CognitoIdentityPoolEnumerator) describePool(client *cognitoidentity.Cli
 	}
 
 	resource := buildIdentityPoolResource(poolID, poolName, detail.AllowUnauthenticatedIdentities, roles.Roles, accountID, region)
+	// Who can get which role: see escalation.CollectIdentityPoolTrust.
+	if detail.AllowClassicFlow != nil {
+		resource.Properties["AllowClassicFlow"] = *detail.AllowClassicFlow
+	}
+	resource.Properties["HasRoleMappings"] = len(roles.RoleMappings) > 0
+	resource.Properties["HasLoginProviders"] = len(detail.CognitoIdentityProviders)+len(detail.SupportedLoginProviders)+
+		len(detail.OpenIdConnectProviderARNs)+len(detail.SamlProviderARNs) > 0 || aws.ToString(detail.DeveloperProviderName) != ""
 	return &resource, nil
 }
 
