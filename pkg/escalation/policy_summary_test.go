@@ -65,69 +65,55 @@ func TestCollectPolicySummary_RoleWithInlineAdmin(t *testing.T) {
 	assert.True(t, found, "admin role should have Allow *:*")
 }
 
+// The entries of a NotAction belong together: separate statements would each
+// cover the actions that another entry excludes.
 func TestFlattenStatements_NotAction(t *testing.T) {
-	stmts := types.PolicyStatementList{
-		{
-			Effect:    "Deny",
-			NotAction: &types.DynaString{"iam:*"},
-			Resource:  &types.DynaString{"*"},
-		},
+	for _, effect := range []string{"Allow", "Deny"} {
+		result := flattenStatements(&types.PolicyStatementList{{
+			Effect:    effect,
+			NotAction: &types.DynaString{"iam:*", "organizations:*"},
+			Resource:  &types.DynaString{"a", "b"},
+		}}, "test")
+		assert.Equal(t, []PolicyStatement{
+			{Effect: effect, Action: "*", NotActions: []string{"iam:*", "organizations:*"}, Resource: "a", Source: "test"},
+			{Effect: effect, Action: "*", NotActions: []string{"iam:*", "organizations:*"}, Resource: "b", Source: "test"},
+		}, result)
 	}
-
-	result := flattenStatements(&stmts, "test")
-	require.Len(t, result, 1)
-	assert.Equal(t, "NotAction:iam:*", result[0].Action)
-	assert.Equal(t, "Deny", result[0].Effect)
 }
 
-func TestFlattenStatements_NotResource_DenyDropped(t *testing.T) {
-	// Deny+NotResource is dropped entirely because the solver cannot model
-	// inverse resource matching. Replacing with "*" would over-deny and create
-	// false negatives. Dropping the deny under-denies, which is conservative-safe.
-	stmts := types.PolicyStatementList{
-		{
-			Effect:      "Deny",
-			Action:      &types.DynaString{"s3:*"},
-			NotResource: &types.DynaString{"arn:aws:s3:::my-bucket"},
-		},
-	}
-
-	result := flattenStatements(&stmts, "test")
-	require.Len(t, result, 0, "Deny+NotResource should be dropped entirely")
+func TestIndexResourcePolicyGrants_NotAction(t *testing.T) {
+	const user = "arn:aws:iam::111111111111:user/dev"
+	resources := store.NewMap[output.AWSResource]()
+	resources.Set("queue", output.AWSResource{ARN: "queue", ResourcePolicy: &types.Policy{Statement: &types.PolicyStatementList{{
+		Effect:    "Allow",
+		Principal: &types.Principal{AWS: &types.DynaString{user}},
+		NotAction: &types.DynaString{"sqs:DeleteQueue", "sqs:SetQueueAttributes"},
+		Resource:  &types.DynaString{"queue"},
+	}}}})
+	assert.Equal(t, map[string][]PolicyStatement{user: {{
+		Effect: "Allow", Action: "*", NotActions: []string{"sqs:DeleteQueue", "sqs:SetQueueAttributes"},
+		Resource: "queue", Source: "resource_policy:queue",
+	}}}, indexResourcePolicyGrants(resources))
 }
 
-func TestFlattenStatements_NotResource_Allow(t *testing.T) {
-	// Allow+NotResource should also be treated as wildcard resource.
-	stmts := types.PolicyStatementList{
-		{
-			Effect:      "Allow",
-			Action:      &types.DynaString{"iam:PassRole"},
-			NotResource: &types.DynaString{"arn:aws:iam::111111111111:role/restricted"},
-		},
+func TestFlattenStatements_NotResource(t *testing.T) {
+	exempt := []string{"arn:aws:s3:::bucket-a/*", "arn:aws:s3:::${aws:username}/*"}
+	for _, effect := range []string{"Allow", "Deny"} {
+		notResource := types.DynaString(exempt)
+		result := flattenStatements(&types.PolicyStatementList{
+			{Effect: effect, Action: &types.DynaString{"s3:GetObject", "s3:PutObject"}, NotResource: &notResource},
+			{Effect: effect, NotAction: &types.DynaString{"iam:*"}, NotResource: &notResource},
+		}, "test")
+		assert.Equal(t, []PolicyStatement{
+			{Effect: effect, Action: "s3:GetObject", Resource: "*", NotResources: exempt, Source: "test"},
+			{Effect: effect, Action: "s3:PutObject", Resource: "*", NotResources: exempt, Source: "test"},
+			{Effect: effect, Action: "*", NotActions: []string{"iam:*"}, Resource: "*", NotResources: exempt, Source: "test"},
+		}, result)
 	}
-
-	result := flattenStatements(&stmts, "test")
-	require.Len(t, result, 1)
-	assert.Equal(t, "*", result[0].Resource, "Allow+NotResource should be treated as wildcard")
-	assert.Equal(t, "Allow", result[0].Effect)
-}
-
-func TestFlattenStatements_NotResource_DenyMultipleDropped(t *testing.T) {
-	// Deny with multiple NotResource entries should also be dropped.
-	stmts := types.PolicyStatementList{
-		{
-			Effect:      "Deny",
-			Action:      &types.DynaString{"s3:DeleteObject"},
-			NotResource: &types.DynaString{"arn:aws:s3:::bucket-a/*", "arn:aws:s3:::bucket-b/*"},
-		},
-	}
-
-	result := flattenStatements(&stmts, "test")
-	require.Len(t, result, 0, "Deny+NotResource should be dropped entirely")
 }
 
 func TestCollectPolicySummary_IdentityDenyWithNotResource(t *testing.T) {
-	// The Deny leaves the approved role usable, so it must not become a Deny on "*".
+	// The Deny leaves the approved role usable, so it must not become a plain Deny on "*".
 	allow := types.PolicyStatement{Effect: "Allow", Action: &types.DynaString{"iam:PassRole"}, Resource: &types.DynaString{"*"}}
 	deny := types.PolicyStatement{Effect: "Deny", Action: &types.DynaString{"iam:PassRole"}, NotResource: &types.DynaString{"arn:aws:iam::111111111111:role/approved"}}
 	policies := []types.InlinePolicy{{PolicyName: "p", PolicyDocument: types.Policy{Statement: &types.PolicyStatementList{allow, deny}}}}
@@ -138,8 +124,9 @@ func TestCollectPolicySummary_IdentityDenyWithNotResource(t *testing.T) {
 		"role":  collectRoleEffectiveStatements(types.RoleDetail{RoleName: "dev", RolePolicyList: policies}, gaad),
 		"group": collectGroupEffectiveStatements(types.GroupDetail{GroupName: "dev", GroupPolicyList: policies}, gaad),
 	} {
-		if assert.Len(t, stmts, 1, kind) {
-			assert.Equal(t, "Allow", stmts[0].Effect, kind)
+		if assert.Len(t, stmts, 2, kind) {
+			assert.Empty(t, stmts[0].NotResources, kind)
+			assert.Equal(t, []string{"arn:aws:iam::111111111111:role/approved"}, stmts[1].NotResources, kind)
 		}
 	}
 }

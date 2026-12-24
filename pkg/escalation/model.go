@@ -217,9 +217,15 @@ type PolicySummaryEntry struct {
 // PolicyStatement is a collapsed IAM statement (Allow or Deny) with a single
 // action and resource pattern.
 type PolicyStatement struct {
-	Effect     string      `json:"effect"`
-	Action     string      `json:"action"`
-	Resource   string      `json:"resource"`
+	Effect string `json:"effect"`
+	Action string `json:"action"`
+	// NotActions are the entries of a NotAction, as in the policy. The statement
+	// covers no action that matches one of them.
+	NotActions []string `json:"not_actions,omitempty"`
+	Resource   string   `json:"resource"`
+	// NotResources are the entries of a NotResource, as in the policy. The
+	// statement covers no resource that matches one of them.
+	NotResources []string    `json:"not_resources,omitempty"`
 	Source     string      `json:"source,omitempty"`
 	Conditions []Condition `json:"conditions,omitempty"`
 }

@@ -125,7 +125,7 @@ func indexResourcePolicyGrants(resources store.Map[output.AWSResource]) map[stri
 			if len(principals) == 0 {
 				continue
 			}
-			actions := expandStmtActions(&stmt)
+			actions, notActions := expandStmtActions(&stmt)
 			covered := resourcePolicyScope(r, &stmt)
 			source := fmt.Sprintf("resource_policy:%s", r.ARN)
 
@@ -140,11 +140,13 @@ func indexResourcePolicyGrants(resources store.Map[output.AWSResource]) map[stri
 							conditions = append(conditions, *resource.doubt)
 						}
 						grants[principal] = append(grants[principal], PolicyStatement{
-							Effect:     "Allow",
-							Action:     action,
-							Resource:   resource.pattern,
-							Source:     source,
-							Conditions: conditions,
+							Effect:       "Allow",
+							Action:       action,
+							NotActions:   notActions,
+							Resource:     resource.pattern,
+							NotResources: resource.except,
+							Source:       source,
+							Conditions:   conditions,
 						})
 					}
 				}
@@ -276,38 +278,26 @@ func boundaryStatements(gaad *types.AuthorizationAccountDetails, boundary types.
 // flattenStatements converts AWS PolicyStatements into the solver's flat format.
 // Each (action, resource) pair in a statement becomes a separate PolicyStatement
 // so the solver can evaluate them individually.
-//
-// Deny statements with NotResource are dropped because the solver cannot
-// represent inverse resource matching. Replacing NotResource with "*" would
-// over-deny and create false negatives (e.g. Allow PassRole to * + Deny
-// PassRole with NotResource "approved-role" should leave the approved role
-// usable, but a wildcard deny blocks it). Dropping the deny under-denies,
-// which is conservative-safe: it may surface more escalation paths, avoiding
-// false negatives.
 func flattenStatements(stmts *types.PolicyStatementList, source string) []PolicyStatement {
 	if stmts == nil {
 		return nil
 	}
 	var result []PolicyStatement
 	for _, stmt := range *stmts {
-		// Drop Deny+NotResource: we cannot model the inverse, and replacing
-		// with "*" would over-deny (false negatives). Under-denying is safer.
-		if strings.EqualFold(stmt.Effect, "Deny") && stmt.NotResource != nil {
-			continue
-		}
-
-		actions := expandStmtActions(&stmt)
-		resources := expandStmtResources(&stmt)
+		actions, notActions := expandStmtActions(&stmt)
+		resources, notResources := expandStmtResources(&stmt)
 		conditions := convertConditions(stmt.Condition)
 
 		for _, action := range actions {
 			for _, resource := range resources {
 				result = append(result, PolicyStatement{
-					Effect:     normalizeEffect(stmt.Effect),
-					Action:     action,
-					Resource:   resource,
-					Source:     source,
-					Conditions: conditions,
+					Effect:       normalizeEffect(stmt.Effect),
+					Action:       action,
+					NotActions:   notActions,
+					Resource:     resource,
+					NotResources: notResources,
+					Source:       source,
+					Conditions:   conditions,
 				})
 			}
 		}
@@ -315,37 +305,29 @@ func flattenStatements(stmts *types.PolicyStatementList, source string) []Policy
 	return result
 }
 
-// expandStmtActions returns all action patterns from a statement.
-// For NotAction, we emit a special "NotAction:..." prefix that the solver
-// understands as an inverse match.
-func expandStmtActions(stmt *types.PolicyStatement) []string {
+// expandStmtActions returns the action patterns of a statement and the patterns
+// that it excludes from them. A NotAction covers every action except its entries.
+func expandStmtActions(stmt *types.PolicyStatement) (actions, notActions []string) {
 	if stmt.Action != nil {
-		return []string(*stmt.Action)
+		return []string(*stmt.Action), nil
 	}
 	if stmt.NotAction != nil {
-		actions := make([]string, len(*stmt.NotAction))
-		for i, a := range *stmt.NotAction {
-			actions[i] = "NotAction:" + a
-		}
-		return actions
+		return []string{"*"}, []string(*stmt.NotAction)
 	}
-	return []string{"*"}
+	return []string{"*"}, nil
 }
 
-// expandStmtResources returns all resource patterns from a statement.
-// For Allow+NotResource, the resource is conservatively treated as "*" (applies
-// to everything) because the solver cannot natively evaluate inverse resource
-// matching and the over-allow interpretation avoids false negatives.
-// Deny+NotResource is handled upstream in flattenStatements (the statement is
-// dropped entirely), so this function only sees Allow+NotResource.
-func expandStmtResources(stmt *types.PolicyStatement) []string {
+// expandStmtResources returns the resource patterns of a statement and the
+// patterns that it excludes from them. A NotResource covers every resource
+// except its entries.
+func expandStmtResources(stmt *types.PolicyStatement) (resources, notResources []string) {
 	if stmt.Resource != nil {
-		return []string(*stmt.Resource)
+		return []string(*stmt.Resource), nil
 	}
 	if stmt.NotResource != nil {
-		return []string{"*"}
+		return []string{"*"}, []string(*stmt.NotResource)
 	}
-	return []string{"*"}
+	return []string{"*"}, nil
 }
 
 // convertConditions transforms AWS IAM conditions into the solver's format.

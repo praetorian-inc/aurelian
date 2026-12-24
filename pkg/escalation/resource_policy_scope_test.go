@@ -27,6 +27,7 @@ func TestCollectPolicySummary_ResourcePolicyScope(t *testing.T) {
 	type grant struct {
 		resource   string
 		conditions []Condition
+		except     []string
 	}
 
 	for _, tt := range []struct {
@@ -36,29 +37,29 @@ func TestCollectPolicySummary_ResourcePolicyScope(t *testing.T) {
 		statement    types.PolicyStatement
 		want         []grant
 	}{
-		{"function, any resource", "AWS::Lambda::Function", function, types.PolicyStatement{Resource: list("*")}, []grant{{function, nil}, {function + ":*", nil}}},
-		{"function, itself", "AWS::Lambda::Function", function, types.PolicyStatement{Resource: list(function)}, []grant{{function, nil}}},
-		{"function, one alias", "AWS::Lambda::Function", function, types.PolicyStatement{Resource: list(function + ":live")}, []grant{{function + ":live", nil}}},
-		{"function, all functions", "AWS::Lambda::Function", function, types.PolicyStatement{Resource: list("arn:aws:lambda:us-east-1:111111111111:function:*")}, []grant{{function, nil}, {function + ":*", nil}}},
+		{"function, any resource", "AWS::Lambda::Function", function, types.PolicyStatement{Resource: list("*")}, []grant{{function, nil, nil}, {function + ":*", nil, nil}}},
+		{"function, itself", "AWS::Lambda::Function", function, types.PolicyStatement{Resource: list(function)}, []grant{{function, nil, nil}}},
+		{"function, one alias", "AWS::Lambda::Function", function, types.PolicyStatement{Resource: list(function + ":live")}, []grant{{function + ":live", nil, nil}}},
+		{"function, all functions", "AWS::Lambda::Function", function, types.PolicyStatement{Resource: list("arn:aws:lambda:us-east-1:111111111111:function:*")}, []grant{{function, nil, nil}, {function + ":*", nil, nil}}},
 		{"function, another function", "AWS::Lambda::Function", function, types.PolicyStatement{Resource: list(function + "2")}, nil},
-		{"alias, any resource", "AWS::Lambda::Alias", function + ":live", types.PolicyStatement{Resource: list("*")}, []grant{{function + ":live", nil}}},
-		{"queue, no resource", "AWS::SQS::Queue", queue, types.PolicyStatement{}, []grant{{queue, nil}}},
-		{"queue, wider pattern", "AWS::SQS::Queue", queue, types.PolicyStatement{Resource: list("arn:aws:sqs:*:111111111111:job?")}, []grant{{queue, nil}}},
-		{"queue, the same resource twice", "AWS::SQS::Queue", queue, types.PolicyStatement{Resource: list("*", queue)}, []grant{{queue, nil}}},
-		{"queue, policy variable", "AWS::SQS::Queue", queue, types.PolicyStatement{Resource: list("arn:aws:sqs:us-east-1:111111111111:${aws:PrincipalTag/queue}")}, []grant{{queue, unsure("Resource", "arn:aws:sqs:us-east-1:111111111111:${aws:PrincipalTag/queue}")}}},
-		{"queue, certain in spite of a policy variable", "AWS::SQS::Queue", queue, types.PolicyStatement{Resource: list("arn:aws:sqs:us-east-1:111111111111:${aws:username}", queue)}, []grant{{queue, nil}}},
+		{"alias, any resource", "AWS::Lambda::Alias", function + ":live", types.PolicyStatement{Resource: list("*")}, []grant{{function + ":live", nil, nil}}},
+		{"queue, no resource", "AWS::SQS::Queue", queue, types.PolicyStatement{}, []grant{{queue, nil, nil}}},
+		{"queue, wider pattern", "AWS::SQS::Queue", queue, types.PolicyStatement{Resource: list("arn:aws:sqs:*:111111111111:job?")}, []grant{{queue, nil, nil}}},
+		{"queue, the same resource twice", "AWS::SQS::Queue", queue, types.PolicyStatement{Resource: list("*", queue)}, []grant{{queue, nil, nil}}},
+		{"queue, policy variable", "AWS::SQS::Queue", queue, types.PolicyStatement{Resource: list("arn:aws:sqs:us-east-1:111111111111:${aws:PrincipalTag/queue}")}, []grant{{queue, unsure("Resource", "arn:aws:sqs:us-east-1:111111111111:${aws:PrincipalTag/queue}"), nil}}},
+		{"queue, certain in spite of a policy variable", "AWS::SQS::Queue", queue, types.PolicyStatement{Resource: list("arn:aws:sqs:us-east-1:111111111111:${aws:username}", queue)}, []grant{{queue, nil, nil}}},
 		{"queue, policy variable that cannot match", "AWS::SQS::Queue", queue, types.PolicyStatement{Resource: list("arn:aws:sqs:us-east-1:111111111111:x-${aws:username}")}, nil},
-		{"bucket, any resource", "AWS::S3::Bucket", bucket, types.PolicyStatement{Resource: list("*")}, []grant{{bucket, nil}, {bucket + "/*", nil}}},
-		{"bucket, all objects", "AWS::S3::Bucket", bucket, types.PolicyStatement{Resource: list(bucket + "/*")}, []grant{{bucket + "/*", nil}}},
-		{"bucket, one folder in every bucket", "AWS::S3::Bucket", bucket, types.PolicyStatement{Resource: list("arn:aws:s3:::*/in/*")}, []grant{{bucket + "/in/*", nil}, {bucket + "/*/in/*", nil}}},
-		{"table, any resource", "AWS::DynamoDB::Table", table, types.PolicyStatement{Resource: list("*")}, []grant{{table, nil}, {table + "/index/*", nil}}},
-		{"secret, any resource", "AWS::SecretsManager::Secret", secret, types.PolicyStatement{Resource: list("*")}, []grant{{secret, nil}}},
-		{"domain, its indexes", "AWS::OpenSearchService::Domain", domain, types.PolicyStatement{Resource: list(domain + "/*")}, []grant{{domain + "/*", nil}}},
-		{"not another queue", "AWS::SQS::Queue", queue, types.PolicyStatement{NotResource: list(queue + "2")}, []grant{{queue, nil}}},
+		{"bucket, any resource", "AWS::S3::Bucket", bucket, types.PolicyStatement{Resource: list("*")}, []grant{{bucket, nil, nil}, {bucket + "/*", nil, nil}}},
+		{"bucket, all objects", "AWS::S3::Bucket", bucket, types.PolicyStatement{Resource: list(bucket + "/*")}, []grant{{bucket + "/*", nil, nil}}},
+		{"bucket, one folder in every bucket", "AWS::S3::Bucket", bucket, types.PolicyStatement{Resource: list("arn:aws:s3:::*/in/*")}, []grant{{bucket + "/in/*", nil, nil}, {bucket + "/*/in/*", nil, nil}}},
+		{"table, any resource", "AWS::DynamoDB::Table", table, types.PolicyStatement{Resource: list("*")}, []grant{{table, nil, nil}, {table + "/index/*", nil, nil}}},
+		{"secret, any resource", "AWS::SecretsManager::Secret", secret, types.PolicyStatement{Resource: list("*")}, []grant{{secret, nil, nil}}},
+		{"domain, its indexes", "AWS::OpenSearchService::Domain", domain, types.PolicyStatement{Resource: list(domain + "/*")}, []grant{{domain + "/*", nil, nil}}},
+		{"not another queue", "AWS::SQS::Queue", queue, types.PolicyStatement{NotResource: list(queue + "2")}, []grant{{queue, nil, nil}}},
 		{"not this queue", "AWS::SQS::Queue", queue, types.PolicyStatement{NotResource: list(queue+"2", "arn:aws:sqs:*:*:jobs")}, nil},
-		{"not a policy variable", "AWS::SQS::Queue", queue, types.PolicyStatement{NotResource: list("arn:aws:sqs:us-east-1:111111111111:${aws:username}")}, []grant{{queue, unsure("NotResource", "arn:aws:sqs:us-east-1:111111111111:${aws:username}")}}},
-		{"bucket, not its objects", "AWS::S3::Bucket", bucket, types.PolicyStatement{NotResource: list(bucket + "/*")}, []grant{{bucket, nil}}},
-		{"bucket, not one folder", "AWS::S3::Bucket", bucket, types.PolicyStatement{NotResource: list(bucket + "/private/*")}, []grant{{bucket, nil}, {bucket + "/*", unsure("NotResource", bucket+"/private/*")}}},
+		{"not a policy variable", "AWS::SQS::Queue", queue, types.PolicyStatement{NotResource: list("arn:aws:sqs:us-east-1:111111111111:${aws:username}")}, []grant{{queue, nil, []string{"arn:aws:sqs:us-east-1:111111111111:${aws:username}"}}}},
+		{"bucket, not its objects", "AWS::S3::Bucket", bucket, types.PolicyStatement{NotResource: list(bucket + "/*")}, []grant{{bucket, nil, nil}}},
+		{"bucket, not one folder", "AWS::S3::Bucket", bucket, types.PolicyStatement{NotResource: list(bucket + "/private/*")}, []grant{{bucket, nil, nil}, {bucket + "/*", nil, []string{bucket + "/private/*"}}}},
 		{"denied", "AWS::Lambda::Function", function, types.PolicyStatement{Effect: "Deny", Resource: list("*")}, nil},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -78,7 +79,7 @@ func TestCollectPolicySummary_ResourcePolicyScope(t *testing.T) {
 			var got []grant
 			for _, s := range entries[0].EffectiveStatements {
 				assert.Equal(t, "Allow", s.Effect)
-				got = append(got, grant{s.Resource, s.Conditions})
+				got = append(got, grant{s.Resource, s.Conditions, s.NotResources})
 			}
 			assert.ElementsMatch(t, tt.want, got)
 		})
@@ -96,7 +97,7 @@ func TestResourcePolicyScopeKeepsConditions(t *testing.T) {
 	grants := indexResourcePolicyGrants(resources)["p"]
 
 	require.Len(t, grants, 1)
-	require.Len(t, grants[0].Conditions, 2)
+	require.Len(t, grants[0].Conditions, 1)
 	assert.Equal(t, "aws:MultiFactorAuthPresent", grants[0].Conditions[0].Key)
-	assert.Equal(t, "NotResource", grants[0].Conditions[1].Key)
+	assert.Equal(t, []string{"*${aws:username}"}, grants[0].NotResources)
 }
