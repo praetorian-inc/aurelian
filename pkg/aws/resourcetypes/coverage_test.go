@@ -145,6 +145,7 @@ var reviewedRegionalServices = map[string]struct{}{
 	"AutoScaling":            {},
 	"CloudFormation":         {},
 	"CloudWatch":             {},
+	"CodeBuild":              {},
 	"Cognito":                {},
 	"DynamoDB":               {},
 	"EC2":                    {},
