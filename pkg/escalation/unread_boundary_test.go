@@ -10,16 +10,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A principal whose boundary was not read must not look as if it had none: the
-// boundary may block everything that the identity policies allow.
+// A boundary that was not read may block everything that the identity policies
+// allow. The model says so, but does not hide a likely administrator. Only a boundary
+// that was read takes administrator access away.
 func TestAssemble_UnreadBoundary(t *testing.T) {
 	const (
 		account  = "111111111111"
 		unread   = "arn:aws:iam::111111111111:policy/unread"
 		noText   = "arn:aws:iam::111111111111:policy/no-default-version"
 		readable = "arn:aws:iam::111111111111:policy/readable"
+		narrow   = "arn:aws:iam::111111111111:policy/narrow"
 	)
 	everything := types.PolicyStatementList{statement("Allow", "*")}
+	reading := types.PolicyStatementList{statement("Allow", "s3:GetObject")}
 	inline := []types.InlinePolicy{{PolicyName: "p", PolicyDocument: types.Policy{Statement: &everything}}}
 	boundary := func(arn string) types.ManagedPolicy { return types.ManagedPolicy{PolicyArn: arn} }
 	role := func(name, boundaryARN string) types.RoleDetail {
@@ -28,10 +31,11 @@ func TestAssemble_UnreadBoundary(t *testing.T) {
 	gaad := types.NewAuthorizationAccountDetails(account,
 		[]types.UserDetail{{Arn: "arn:aws:iam::111111111111:user/unread", UserName: "unread", UserPolicyList: inline, PermissionsBoundary: boundary(unread)}},
 		nil,
-		[]types.RoleDetail{role("unread", unread), role("no-text", noText), role("readable", readable), role("none", "")},
+		[]types.RoleDetail{role("unread", unread), role("no-text", noText), role("readable", readable), role("narrow", narrow), role("none", "")},
 		[]types.ManagedPolicyDetail{
 			{Arn: noText, PolicyVersionList: []types.PolicyVersion{{VersionId: "v1"}}},
 			{Arn: readable, PolicyVersionList: []types.PolicyVersion{{VersionId: "v1", IsDefaultVersion: true, Document: types.Policy{Statement: &everything}}}},
+			{Arn: narrow, PolicyVersionList: []types.PolicyVersion{{VersionId: "v1", IsDefaultVersion: true, Document: types.Policy{Statement: &reading}}}},
 		})
 
 	m, err := Assemble(AssembleInput{GAAD: gaad, Resources: store.NewMap[output.AWSResource](), Coverage: NewCoverageTracker()})
@@ -45,10 +49,11 @@ func TestAssemble_UnreadBoundary(t *testing.T) {
 		admin    bool
 		boundary []PolicyStatement
 	}{
-		"arn:aws:iam::111111111111:user/unread":   {false, limit(unread)},
-		"arn:aws:iam::111111111111:role/unread":   {false, limit(unread)},
-		"arn:aws:iam::111111111111:role/no-text":  {false, limit(noText)},
+		"arn:aws:iam::111111111111:user/unread":   {true, limit(unread)},
+		"arn:aws:iam::111111111111:role/unread":   {true, limit(unread)},
+		"arn:aws:iam::111111111111:role/no-text":  {true, limit(noText)},
 		"arn:aws:iam::111111111111:role/readable": {true, []PolicyStatement{{Effect: "Allow", Action: "*", Resource: "*", Source: "boundary:" + readable}}},
+		"arn:aws:iam::111111111111:role/narrow":   {false, []PolicyStatement{{Effect: "Allow", Action: "s3:GetObject", Resource: "*", Source: "boundary:" + narrow}}},
 		"arn:aws:iam::111111111111:role/none":     {true, nil},
 	}
 	admins := map[string]bool{}

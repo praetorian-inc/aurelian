@@ -36,14 +36,15 @@ func isAdmin(stmts []types.PolicyStatement) bool {
 
 // isAdminWithin is isAdmin for a principal with a permissions boundary. The
 // identity policies and the boundary must both allow administrator access, and
-// their Deny statements count together. With a boundary that was not read, it is
-// not known whether the principal is an administrator, so it does not count as one.
+// their Deny statements count together. A boundary that was not read does not count:
+// it may block administrator access, but the target must not be hidden for that.
+// boundaryStatements and unreadBoundaryErrors report it.
 func isAdminWithin(stmts []types.PolicyStatement, boundary types.ManagedPolicy, gaad *types.AuthorizationAccountDetails) bool {
-	if boundary.PolicyArn == "" {
+	limits := gaad.ResolveManagedPolicyStatements(boundary.PolicyArn)
+	if limits == nil {
 		return isAdmin(stmts)
 	}
-	limits := gaad.ResolveManagedPolicyStatements(boundary.PolicyArn)
-	return limits != nil && allowsAdmin(stmts) && allowsAdmin(*limits) && !deniesAdmin(slices.Concat(stmts, *limits))
+	return allowsAdmin(stmts) && allowsAdmin(*limits) && !deniesAdmin(slices.Concat(stmts, *limits))
 }
 
 // allowsAdmin checks two heuristics from the spec (section 3.3):
