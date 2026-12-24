@@ -291,29 +291,29 @@ func TestOfflineSolverModel(t *testing.T) {
 	}{
 		"complete files": {
 			alice: enriched + "true", bob: enriched + "false", orgPolicies: true,
-			wantFacts: []escalation.StructuralFactType{"service_trust", "user_with_login_profile", "user_without_login_profile"},
+			wantFacts: []escalation.StructuralFactType{"service_trust", "trust_policy_read", "user_with_login_profile", "user_without_login_profile"},
 			silent:    []string{unknownUsers, truncated, noSCPs},
 		},
 		"AWS CLI output without SCPs": {
-			wantFacts: []escalation.StructuralFactType{"service_trust"},
+			wantFacts: []escalation.StructuralFactType{"service_trust", "trust_policy_read"},
 			warns:     []string{unknownUsers, noSCPs},
 			silent:    []string{truncated},
 		},
 		"one page of the API response": {
 			alice: enriched + "true", bob: enriched + "false", orgPolicies: true, extra: `"IsTruncated": true,`,
-			wantFacts: []escalation.StructuralFactType{"service_trust", "user_with_login_profile", "user_without_login_profile"},
+			wantFacts: []escalation.StructuralFactType{"service_trust", "trust_policy_read", "user_with_login_profile", "user_without_login_profile"},
 			warns:     []string{truncated},
 			silent:    []string{unknownUsers, noSCPs}, incomplete: true,
 		},
 		"AWS CLI output with --max-items": {
 			alice: enriched + "true", bob: enriched + "false", orgPolicies: true, extra: `"NextToken": "eyJNYXJrZXIiOiAibTEifQ==",`,
-			wantFacts: []escalation.StructuralFactType{"service_trust", "user_with_login_profile", "user_without_login_profile"},
+			wantFacts: []escalation.StructuralFactType{"service_trust", "trust_policy_read", "user_with_login_profile", "user_without_login_profile"},
 			warns:     []string{truncated},
 			silent:    []string{unknownUsers, noSCPs}, incomplete: true,
 		},
 		"last page of the API response": {
 			alice: enriched + "true", bob: enriched + "false", orgPolicies: true, extra: `"IsTruncated": false,`,
-			wantFacts: []escalation.StructuralFactType{"service_trust", "user_with_login_profile", "user_without_login_profile"},
+			wantFacts: []escalation.StructuralFactType{"service_trust", "trust_policy_read", "user_with_login_profile", "user_without_login_profile"},
 			silent:    []string{unknownUsers, truncated, noSCPs},
 		},
 	} {

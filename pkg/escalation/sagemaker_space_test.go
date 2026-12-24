@@ -14,7 +14,7 @@ func TestCollectStructuralFacts_SageMakerSpaceConfidence(t *testing.T) {
 	for name, tc := range map[string]struct {
 		sharing, remoteAccess, trusted string
 		running                        any
-		want                           float64 // 0: no fact
+		want                           float64
 	}{
 		"private, remote access on": {"Private", "ENABLED", "sagemaker.amazonaws.com", true, 1},
 		"shared, remote access on":  {"Shared", "ENABLED", "sagemaker.amazonaws.com", true, 1},
@@ -23,7 +23,7 @@ func TestCollectStructuralFacts_SageMakerSpaceConfidence(t *testing.T) {
 		"no sharing settings":       {"", "ENABLED", "sagemaker.amazonaws.com", true, 0.5},
 		"remote access off":         {"Private", "DISABLED", "sagemaker.amazonaws.com", true, 0.5},
 		"remote access not set":     {"Private", "", "sagemaker.amazonaws.com", true, 0.5},
-		"role of another service":   {"Private", "", "lambda.amazonaws.com", true, 0},
+		"role of another service":   {"Private", "", "lambda.amazonaws.com", true, 0.5},
 	} {
 		t.Run(name, func(t *testing.T) {
 			service, assume := types.DynaString{tc.trusted}, types.DynaString{"sts:AssumeRole"}
