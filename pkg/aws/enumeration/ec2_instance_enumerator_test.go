@@ -1,11 +1,14 @@
 package enumeration
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestBuildInstanceResource(t *testing.T) {
@@ -42,4 +45,51 @@ func TestBuildInstanceResourceNilFields(t *testing.T) {
 	assert.Equal(t, "arn:aws:ec2:us-west-2:123456789012:instance/i-abc123", r.ARN)
 	assert.Equal(t, "", r.Properties["State"])
 	assert.Equal(t, "", r.Properties["IamInstanceProfile"])
+}
+
+func TestEC2InstanceEnumeratorManagedNodes(t *testing.T) {
+	for name, tc := range map[string]struct {
+		listManagedNodes, denied bool
+		want                     map[string]any
+	}{
+		"listed":    {listManagedNodes: true, want: map[string]any{"i-online": "Online", "i-lost": "ConnectionLost", "i-unmanaged": ""}},
+		"denied":    {listManagedNodes: true, denied: true, want: map[string]any{"i-online": "Unknown", "i-lost": "Unknown", "i-unmanaged": "Unknown"}},
+		"not asked": {want: map[string]any{"i-online": nil, "i-lost": nil, "i-unmanaged": nil}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := newFakeAWS(t)
+			fake.reply("DescribeInstances", `<DescribeInstancesResponse><reservationSet><item><instancesSet>
+				<item><instanceId>i-online</instanceId></item><item><instanceId>i-lost</instanceId></item><item><instanceId>i-unmanaged</instanceId></item>
+				</instancesSet></item></reservationSet></DescribeInstancesResponse>`)
+			pages := 0
+			fake.on("DescribeInstanceInformation", func(string) fakeAWSResponse {
+				pages++
+				if pages == 1 {
+					return fakeAWSResponse{http.StatusOK, `{"NextToken": "page2", "InstanceInformationList": [
+						{"InstanceId": "i-online", "PingStatus": "Online"}, {"InstanceId": "mi-0123456789abcdef0", "PingStatus": "Online"}]}`}
+				}
+				if tc.denied {
+					return fakeAWSResponse{http.StatusBadRequest, jsonError("AccessDeniedException")}
+				}
+				return fakeAWSResponse{http.StatusOK, `{"InstanceInformationList": [{"InstanceId": "i-lost", "PingStatus": "ConnectionLost"}]}`}
+			})
+			skipReport := NewSkipReport()
+			enum := NewEC2InstanceEnumerator(plugin.AWSCommonRecon{Regions: []string{"us-east-1"}, Concurrency: 1}, newFakeProvider(fake, "us-east-1"), skipReport)
+			enum.ListManagedNodes = tc.listManagedNodes
+
+			resources, err := collectFakeResources(t, enum.EnumerateAll)
+
+			require.NoError(t, err)
+			got := map[string]any{}
+			for id, r := range byResourceID(resources) {
+				got[id] = r.Properties["SSMPingStatus"]
+			}
+			assert.Equal(t, tc.want, got)
+			if tc.denied {
+				assertSkipRecorded(t, skipReport, "ssm", "DescribeInstanceInformation", "us-east-1", "AccessDeniedException")
+			} else {
+				assert.Zero(t, skipReport.Len())
+			}
+		})
+	}
 }

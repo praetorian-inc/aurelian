@@ -4,6 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
+	"strings"
+	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/efs"
@@ -29,6 +32,27 @@ type ResourcePolicyCollector struct {
 	opts             plugin.AWSCommonRecon
 	crossRegionActor *ratelimit.CrossRegionActor
 	configProvider   *enumeration.AWSConfigProvider
+
+	mu       sync.Mutex
+	failures []Failure
+}
+
+// Failure is a resource whose policy could not be read. A resource without a
+// policy is not a failure.
+type Failure struct {
+	Resource output.AWSResource
+	Err      error
+}
+
+// policyIdentifiers names the property by which each type's policy is requested.
+// Without it, the fetchers report no policy although they requested none.
+var policyIdentifiers = map[string]string{
+	"AWS::Lambda::Function":          "FunctionName",
+	"AWS::SNS::Topic":                "TopicArn",
+	"AWS::SQS::Queue":                "QueueUrl",
+	"AWS::EFS::FileSystem":           "FileSystemId",
+	"AWS::OpenSearchService::Domain": "DomainName",
+	"AWS::Elasticsearch::Domain":     "DomainName",
 }
 
 // New creates a new ResourcePolicyCollector.
@@ -67,6 +91,21 @@ func (c *ResourcePolicyCollector) SupportedResourceTypes() []string {
 	return out
 }
 
+// Failures returns the resources whose policy could not be read so far, by ARN.
+func (c *ResourcePolicyCollector) Failures() []Failure {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	failures := slices.Clone(c.failures)
+	slices.SortStableFunc(failures, func(a, b Failure) int { return strings.Compare(a.Resource.ARN, b.Resource.ARN) })
+	return failures
+}
+
+func (c *ResourcePolicyCollector) recordFailure(resource output.AWSResource, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.failures = append(c.failures, Failure{resource, err})
+}
+
 // Collect fetches the resource policy for a single resource and sends it into
 // out if a policy exists. Its signature matches pipeline.Pipe's fn parameter.
 func (c *ResourcePolicyCollector) Collect(resource output.AWSResource, out *pipeline.P[output.AWSResource]) error {
@@ -86,15 +125,22 @@ func (c *ResourcePolicyCollector) Collect(resource output.AWSResource, out *pipe
 		if err != nil {
 			slog.Warn("creating AWS config for resource policies, skipping resource",
 				"resource", resource.ResourceID, "region", resource.Region, "error", err)
+			c.recordFailure(resource, err)
 			return nil
 		}
 
 		policy, err := method(context.Background(), *awsCfg, &resource)
+		if property, ok := policyIdentifiers[resource.ResourceType]; ok && err == nil {
+			if id, _ := resource.Properties[property].(string); id == "" {
+				err = fmt.Errorf("the resource was listed without its %s", property)
+			}
+		}
 		if err != nil {
 			slog.Warn("fetching resource policy, skipping resource",
 				"resource", resource.ResourceID,
 				"type", resource.ResourceType,
 				"error", err)
+			c.recordFailure(resource, err)
 			return nil
 		}
 

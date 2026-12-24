@@ -1,7 +1,6 @@
 package escalation
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 
@@ -28,20 +27,9 @@ func appendTerraformECSCluster(snapshot *CollectionSnapshot, resource terraformR
 // assigns the revision, so a plan does not state the ARN of a new one. A family
 // that the plan creates starts at revision 1. In other cases the revision is
 // unknown.
-func appendTerraformECSTaskDefinitions(snapshot *CollectionSnapshot, data []byte, planned []terraformResource, configured map[string]terraformConfigResource, arns map[string]string, opts TerraformPlanOptions) error {
-	var plan struct {
-		ResourceChanges []struct {
-			Address string `json:"address"`
-			Change  struct {
-				Actions []string `json:"actions"`
-			} `json:"change"`
-		} `json:"resource_changes"`
-	}
-	if err := json.Unmarshal(data, &plan); err != nil {
-		return fmt.Errorf("decode terraform resource changes: %w", err)
-	}
+func appendTerraformECSTaskDefinitions(snapshot *CollectionSnapshot, changes []terraformResourceChange, planned []terraformResource, configured map[string]terraformConfigResource, arns map[string]string, opts TerraformPlanOptions) {
 	existing := make(map[string]bool)
-	for _, change := range plan.ResourceChanges {
+	for _, change := range changes {
 		existing[change.Address] = !slices.Equal(change.Change.Actions, []string{"create"})
 	}
 	perFamily := make(map[string]int)
@@ -87,5 +75,4 @@ func appendTerraformECSTaskDefinitions(snapshot *CollectionSnapshot, data []byte
 		})
 		snapshot.CollectionCoverage[opts.AccountID].ECSTaskRoles = true
 	}
-	return nil
 }
