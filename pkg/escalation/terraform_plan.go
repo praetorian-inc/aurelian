@@ -45,7 +45,9 @@ type terraformResource struct {
 type terraformConfigModule struct {
 	Resources   []terraformConfigResource `json:"resources"`
 	ModuleCalls map[string]struct {
-		Module terraformConfigModule `json:"module"`
+		Module      terraformConfigModule          `json:"module"`
+		Expressions map[string]terraformExpression `json:"expressions"`
+		ForEach     terraformExpression            `json:"for_each_expression"`
 	} `json:"module_calls"`
 }
 
@@ -53,6 +55,9 @@ type terraformConfigResource struct {
 	Address     string                         `json:"address"`
 	Expressions map[string]terraformExpression `json:"expressions"`
 	ModulePath  string                         `json:"-"`
+	ForEach     terraformExpression            `json:"for_each_expression"`
+	// UnknownVariables are the variables of the module that depend on a resource.
+	UnknownVariables map[string]bool `json:"-"`
 }
 
 type terraformExpression struct {
@@ -289,7 +294,7 @@ func appendTerraformInstance(snapshot *CollectionSnapshot, resource terraformRes
 	profile := stringValue(resource.Values, "iam_instance_profile")
 	if profile != "" {
 		properties["IamInstanceProfile"] = profile
-	} else if _, configured := config.Expressions["iam_instance_profile"]; configured {
+	} else if expression, configured := config.Expressions["iam_instance_profile"]; configured && !knownAtPlan(expression, config.ForEach, config.UnknownVariables) {
 		appendTerraformUnknown(snapshot, resource.Address, "iam_instance_profile", "instance profile is unknown after plan")
 		return
 	}
