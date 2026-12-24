@@ -40,7 +40,7 @@ func TestAWSFindSecretsSSMDocumentVersions(t *testing.T) {
 	fixture := testutil.NewAWSFixture(t, "aws/recon/find-secrets")
 	fixture.Setup()
 
-	const region = lastModifiedTestRegion
+	const region = findSecretsRegion
 	docName := fixture.Output("ssm_versioned_document_name")
 	docARN := fixture.Output("ssm_versioned_document_arn")
 	require.NotEmpty(t, docName, "fixture output ssm_versioned_document_name")

@@ -4,6 +4,13 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Org gate requires a 7-day cooldown on every entry. Internal modules
+    # (titus et al.) are exempt so their releases land without delay;
+    # any external module later added to `allow` gets the full wait.
+    cooldown:
+      default-days: 7
+      exclude:
+        - "github.com/praetorian-inc/*"
     allow:
       - dependency-name: "github.com/praetorian-inc/titus"
     commit-message:
