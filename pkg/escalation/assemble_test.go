@@ -1,7 +1,9 @@
 package escalation
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"testing"
 
 	"github.com/praetorian-inc/aurelian/pkg/output"
@@ -156,6 +158,22 @@ func TestAssemble_EvaluatedTriples_NoRelationships(t *testing.T) {
 	assert.Nil(t, m.PermissionSource.Triples, "should be nil when no relationships")
 }
 
+// Evaluated triples name existing resources only, so the operator must learn
+// that attacks which create a resource are missed.
+func TestAssemble_EvaluatedTriplesWarnAboutNewResources(t *testing.T) {
+	var log bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	defer slog.SetDefault(previous)
+
+	for format, warns := range map[string]bool{"evaluated_triples": true, "policy_summary": false} {
+		log.Reset()
+		_, err := Assemble(AssembleInput{GAAD: newTestGAAD(), Resources: newTestResources(), PermissionFormat: format})
+		require.NoError(t, err)
+		assert.Equal(t, warns, bytes.Contains(log.Bytes(), []byte("create a resource")), "%s: %s", format, log.String())
+	}
+}
+
 func TestAssemble_DefaultFormat(t *testing.T) {
 	gaad := newTestGAAD()
 	resources := newTestResources()
@@ -194,6 +212,9 @@ func TestAssemble_AppendsSerializedAndLiveCollectionErrors(t *testing.T) {
 	require.Len(t, m.CollectionErrors, 2)
 	assert.Equal(t, "snapshot", m.CollectionErrors[0].Source)
 	assert.Equal(t, "live", m.CollectionErrors[1].Source)
+	for _, collectionError := range m.CollectionErrors {
+		assert.Equal(t, newTestGAAD().AccountID, collectionError.Account, collectionError.Source)
+	}
 }
 
 func TestAssemble_PreservesRootTrust(t *testing.T) {

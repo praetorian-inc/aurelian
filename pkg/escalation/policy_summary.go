@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws/arn"
+	"github.com/praetorian-inc/aurelian/pkg/aws/iam"
 	"github.com/praetorian-inc/aurelian/pkg/aws/iam/orgpolicies"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/store"
@@ -27,6 +28,7 @@ func CollectPolicySummary(in PolicySummaryInput) []PolicySummaryEntry {
 
 	// Build an index of resource policies that grant access to specific principals.
 	resourcePolicyGrants := indexResourcePolicyGrants(in.Resources)
+	addTrustPolicyGrants(resourcePolicyGrants, in.GAAD)
 	groupsByName := BuildGroupsByName(in.GAAD)
 
 	in.GAAD.Users.Range(func(_ string, u types.UserDetail) bool {
@@ -80,8 +82,10 @@ func collectGroupEffectiveStatements(group types.GroupDetail, gaad *types.Author
 // A level with unread policies must not rule anything out by a missing Allow, so
 // it only gives its Denies. They have the source "unread_scp:<ID>", because the
 // solver requires an Allow in every "scp:" source.
+//
+// SCPs do not apply to service-linked roles, so those get no statements.
 func scpStatements(principalArn string, orgPolicies *orgpolicies.OrgPolicies) []PolicyStatement {
-	if orgPolicies == nil {
+	if orgPolicies == nil || iam.IsServiceLinkedRole(principalArn) {
 		return nil
 	}
 	parsed, err := arn.Parse(principalArn)
@@ -151,6 +155,54 @@ func indexResourcePolicyGrants(resources store.Map[output.AWSResource]) map[stri
 	return grants
 }
 
+// addTrustPolicyGrants adds the roles that a user or role may assume because a
+// trust policy in its own account names it. AWS then needs no identity policy.
+// A trust policy that names the account, or a principal of another account,
+// only permits what an identity policy grants, so it adds nothing here.
+func addTrustPolicyGrants(grants map[string][]PolicyStatement, gaad *types.AuthorizationAccountDetails) {
+	gaad.Roles.Range(func(_ string, role types.RoleDetail) bool {
+		roleARN, err := arn.Parse(role.Arn)
+		if err != nil || role.AssumeRolePolicyDocument.Statement == nil {
+			return true
+		}
+		denied := make(map[string]bool)
+		allowed := make(map[string][]PolicyStatement)
+		for _, stmt := range *role.AssumeRolePolicyDocument.Statement {
+			if stmt.Principal == nil || stmt.Principal.AWS == nil || stmt.Action == nil ||
+				!slices.ContainsFunc(*stmt.Action, func(a string) bool { return iam.MatchesPattern(a, "sts:AssumeRole") }) {
+				continue
+			}
+			for _, principal := range *stmt.Principal.AWS {
+				if strings.EqualFold(stmt.Effect, "Deny") {
+					// A Deny with a condition may not apply, so it hides nothing.
+					denied[principal] = denied[principal] || stmt.Condition == nil
+					continue
+				}
+				if parsed, err := arn.Parse(principal); err != nil || parsed.AccountID != roleARN.AccountID {
+					continue
+				}
+				allowed[principal] = append(allowed[principal], PolicyStatement{
+					Effect:     "Allow",
+					Action:     "sts:AssumeRole",
+					Resource:   role.Arn,
+					Source:     "resource_policy:" + role.Arn,
+					Conditions: convertConditions(stmt.Condition),
+				})
+			}
+		}
+		root := "arn:" + roleARN.Partition + ":iam::" + roleARN.AccountID + ":root"
+		if denied["*"] || denied[roleARN.AccountID] || denied[root] {
+			return true
+		}
+		for principal, statements := range allowed {
+			if !denied[principal] {
+				grants[principal] = append(grants[principal], statements...)
+			}
+		}
+		return true
+	})
+}
+
 // collectUserEffectiveStatements gathers all identity statements for a user
 // (inline, managed, group) plus permission boundary statements.
 func collectUserEffectiveStatements(user types.UserDetail, gaad *types.AuthorizationAccountDetails, groupsByName map[string]types.GroupDetail) []PolicyStatement {
@@ -187,21 +239,7 @@ func collectRoleEffectiveStatements(role types.RoleDetail, gaad *types.Authoriza
 func walkToFlatStatements(walk func(visit StatementVisitor)) []PolicyStatement {
 	var stmts []PolicyStatement
 	walk(func(origin PolicyOrigin, s types.PolicyStatement) {
-		source := originToSource(origin)
-		actions := expandStmtActions(&s)
-		resources := expandStmtResources(&s)
-		conditions := convertConditions(s.Condition)
-		for _, action := range actions {
-			for _, resource := range resources {
-				stmts = append(stmts, PolicyStatement{
-					Effect:     normalizeEffect(s.Effect),
-					Action:     action,
-					Resource:   resource,
-					Source:     source,
-					Conditions: conditions,
-				})
-			}
-		}
+		stmts = append(stmts, flattenStatements(&types.PolicyStatementList{s}, originToSource(origin))...)
 	})
 	return stmts
 }

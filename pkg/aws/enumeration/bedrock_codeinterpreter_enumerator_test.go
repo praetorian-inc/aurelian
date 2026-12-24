@@ -12,7 +12,7 @@ import (
 func TestBuildCodeInterpreterResource(t *testing.T) {
 	detail := &bedrockcc.GetCodeInterpreterOutput{
 		CodeInterpreterId:  aws.String("ci-abc123"),
-		CodeInterpreterArn: aws.String("arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter/ci-abc123"),
+		CodeInterpreterArn: aws.String("arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/ci-abc123"),
 		Name:               aws.String("analytics-ci"),
 		Status:             bedrocktypes.CodeInterpreterStatusReady,
 		ExecutionRoleArn:   aws.String("arn:aws:iam::123456789012:role/ci-exec-role"),
@@ -22,7 +22,7 @@ func TestBuildCodeInterpreterResource(t *testing.T) {
 
 	assert.Equal(t, "AWS::BedrockAgentCore::CodeInterpreter", r.ResourceType)
 	assert.Equal(t, "ci-abc123", r.ResourceID)
-	assert.Equal(t, "arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter/ci-abc123", r.ARN)
+	assert.Equal(t, "arn:aws:bedrock-agentcore:us-east-1:123456789012:code-interpreter-custom/ci-abc123", r.ARN)
 	assert.Equal(t, "123456789012", r.AccountRef)
 	assert.Equal(t, "us-east-1", r.Region)
 	assert.Equal(t, "READY", r.Properties["Status"])
@@ -39,7 +39,7 @@ func TestBuildCodeInterpreterResourceNoRole(t *testing.T) {
 	// role ARN, so no HAS_ROLE edge is created.
 	detail := &bedrockcc.GetCodeInterpreterOutput{
 		CodeInterpreterId:  aws.String("ci-noroleid"),
-		CodeInterpreterArn: aws.String("arn:aws:bedrock-agentcore:us-west-2:123456789012:code-interpreter/ci-noroleid"),
+		CodeInterpreterArn: aws.String("arn:aws:bedrock-agentcore:us-west-2:123456789012:code-interpreter-custom/ci-noroleid"),
 	}
 
 	r := buildCodeInterpreterResource(detail, "123456789012", "us-west-2")
@@ -56,7 +56,15 @@ func TestBuildCodeInterpreterResourceNilArn(t *testing.T) {
 
 	r := buildCodeInterpreterResource(detail, "123456789012", "eu-west-1")
 
-	assert.Equal(t, "arn:aws:bedrock-agentcore:eu-west-1:123456789012:code-interpreter/ci-noarn", r.ARN)
+	assert.Equal(t, "arn:aws:bedrock-agentcore:eu-west-1:123456789012:code-interpreter-custom/ci-noarn", r.ARN)
 	assert.Equal(t, "ci-noarn", r.ResourceID)
 	assert.Equal(t, "", r.Properties["ExecutionRoleArn"])
+}
+
+func TestBuildCodeInterpreterResourceNilArnInOtherPartitions(t *testing.T) {
+	for region, partition := range map[string]string{"cn-north-1": "aws-cn", "us-gov-west-1": "aws-us-gov"} {
+		detail := &bedrockcc.GetCodeInterpreterOutput{CodeInterpreterId: aws.String("ci-noarn")}
+		assert.Equal(t, "arn:"+partition+":bedrock-agentcore:"+region+":123456789012:code-interpreter-custom/ci-noarn",
+			buildCodeInterpreterResource(detail, "123456789012", region).ARN)
+	}
 }

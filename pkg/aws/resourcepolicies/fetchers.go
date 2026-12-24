@@ -81,9 +81,11 @@ func FetchLambdaPolicy(ctx context.Context, client LambdaClient, resource *outpu
 		return nil, nil
 	}
 
-	out, err := client.GetPolicy(ctx, &lambda.GetPolicyInput{
-		FunctionName: &functionName,
-	})
+	return fetchLambdaPolicy(ctx, client, &lambda.GetPolicyInput{FunctionName: &functionName})
+}
+
+func fetchLambdaPolicy(ctx context.Context, client LambdaClient, input *lambda.GetPolicyInput) (*types.Policy, error) {
+	out, err := client.GetPolicy(ctx, input)
 	if err != nil {
 		var notFound *lambdatypes.ResourceNotFoundException
 		if errors.As(err, &notFound) {
