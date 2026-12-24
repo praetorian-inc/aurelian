@@ -16,7 +16,8 @@ func (a *Action) Service() string {
 }
 
 func IsPrivEscAction(action string) bool {
-	return slices.Contains(privEscActions, action)
+	_, ok := PrivEscActionName(action)
+	return ok
 }
 
 // PrivEscActions returns the actions for which IsPrivEscAction is true, spelled as
