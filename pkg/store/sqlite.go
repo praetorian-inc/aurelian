@@ -14,6 +14,18 @@ import (
 
 var tableCounter atomic.Int64
 
+// stopped is set when StopCache deletes the database under a running scan.
+var stopped atomic.Bool
+
+// waitIfStopped never returns once the database is being deleted. Every read ends
+// with it, also a successful one: while the files are deleted one by one, a new
+// connection can see the database without its newest rows.
+func waitIfStopped() {
+	if stopped.Load() {
+		select {}
+	}
+}
+
 const defaultFlushThreshold = 1000
 
 type pendingWrite struct {
@@ -134,12 +146,14 @@ func (m *SQLiteMap[T]) flush() {
 	}
 
 	if err := m.ensureTransaction(); err != nil {
+		waitIfStopped()
 		slog.Error("store: flush ensure tx", "table", m.table, "error", err)
 		return
 	}
 
 	txStmt, err := m.tx.Prepare(m.insertSQL)
 	if err != nil {
+		waitIfStopped()
 		slog.Error("store: flush prepare", "table", m.table, "error", err)
 		return
 	}
@@ -147,11 +161,13 @@ func (m *SQLiteMap[T]) flush() {
 
 	for _, w := range m.pending {
 		if _, err := txStmt.Exec(w.key, w.raw); err != nil {
+			waitIfStopped()
 			slog.Error("store: tx insert", "table", m.table, "key", w.key, "error", err)
 		}
 	}
 
 	if err := m.commitTransaction(); err != nil {
+		waitIfStopped()
 		slog.Error("store: flush commit", "table", m.table, "error", err)
 	}
 
@@ -160,6 +176,7 @@ func (m *SQLiteMap[T]) flush() {
 }
 
 func (m *SQLiteMap[T]) Get(key string) (T, bool) {
+	defer waitIfStopped()
 	m.mu.Lock()
 
 	// Check the write buffer first (unflushed data).
@@ -220,6 +237,7 @@ func (m *SQLiteMap[T]) Set(key string, value T) {
 }
 
 func (m *SQLiteMap[T]) Range(fn func(string, T) bool) {
+	defer waitIfStopped()
 	m.mu.Lock()
 	m.flush()
 	m.mu.Unlock()
@@ -251,9 +269,13 @@ func (m *SQLiteMap[T]) Range(fn func(string, T) bool) {
 			return
 		}
 	}
+	if err := rows.Err(); err != nil {
+		slog.Error("store: range", "table", m.table, "error", err)
+	}
 }
 
 func (m *SQLiteMap[T]) RangeWithKeyFilter(filter func(string) bool, fn func(string, T) bool) {
+	defer waitIfStopped()
 	m.mu.Lock()
 	m.flush()
 	m.mu.Unlock()
@@ -284,9 +306,13 @@ func (m *SQLiteMap[T]) RangeWithKeyFilter(filter func(string) bool, fn func(stri
 			return
 		}
 	}
+	if err := rows.Err(); err != nil {
+		slog.Error("store: range", "table", m.table, "error", err)
+	}
 }
 
 func (m *SQLiteMap[T]) Len() int {
+	defer waitIfStopped()
 	m.mu.Lock()
 	m.flush()
 	m.mu.Unlock()
@@ -349,6 +375,13 @@ func OpenSQLiteDB(path string) (*sql.DB, error) {
 	dsn := fmt.Sprintf("file:%s?_pragma=journal_mode(WAL)&_pragma=synchronous(OFF)&_pragma=temp_store(MEMORY)&_pragma=busy_timeout(5000)", path)
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
+		return nil, fmt.Errorf("store: open sqlite %s: %w", path, err)
+	}
+
+	// The first connection switches the file to WAL mode, which fails with
+	// SQLITE_BUSY if several connections try it at the same time.
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("store: open sqlite %s: %w", path, err)
 	}
 

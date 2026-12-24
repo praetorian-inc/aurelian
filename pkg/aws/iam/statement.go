@@ -238,7 +238,13 @@ type RequestContext struct {
 }
 
 func (rc *RequestContext) IsServiceLinkedRole() bool {
-	return strings.Contains(rc.PrincipalArn, ":role/aws-service-role/")
+	return IsServiceLinkedRole(rc.PrincipalArn)
+}
+
+// IsServiceLinkedRole reports whether an ARN names a service-linked role. SCPs
+// and RCPs never apply to these roles. Their path is reserved by AWS.
+func IsServiceLinkedRole(principalArn string) bool {
+	return strings.Contains(principalArn, ":role/aws-service-role/")
 }
 
 func Bool(b bool) *bool {
