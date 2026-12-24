@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -445,22 +446,12 @@ func (e *Evaluator) CheckAnyTarget(principal, action string) (*CheckResponse, er
 		return &CheckResponse{Result: "denied", ResourceConstraint: nil}, nil
 	}
 
-	// Check for an explicit Deny on this action with Resource "*". A Deny
-	// scoped to a narrower resource does not block all targets, so we only
-	// check wildcard denies here.
+	// A Deny blocks all targets only if it has no condition and covers every
+	// resource. Any other Deny is left to the check of a single target.
 	for _, stmt := range *identityStmts {
-		if !strings.EqualFold(stmt.Effect, "Deny") {
-			continue
-		}
-		if stmt.Action == nil {
-			continue
-		}
-		for _, a := range *stmt.Action {
-			if iam.MatchesPattern(a, action) {
-				if stmt.Resource == nil || resourceContainsWildcard(stmt.Resource) {
-					return &CheckResponse{Result: "denied", ResourceConstraint: nil}, nil
-				}
-			}
+		everywhere := resourceContainsWildcard(stmt.Resource) || stmt.Resource == nil && stmt.NotResource == nil
+		if strings.EqualFold(stmt.Effect, "Deny") && stmt.Condition == nil && everywhere && coversAction(&stmt, action) {
+			return &CheckResponse{Result: "denied", ResourceConstraint: nil}, nil
 		}
 	}
 
@@ -468,24 +459,9 @@ func (e *Evaluator) CheckAnyTarget(principal, action string) (*CheckResponse, er
 	// at least one boundary statement. A boundary that has no matching Allow
 	// (or only Deny) blocks the action regardless of identity policies.
 	if boundaryStmts != nil && len(*boundaryStmts) > 0 {
-		boundaryAllows := false
-		for _, stmt := range *boundaryStmts {
-			if !strings.EqualFold(stmt.Effect, "Allow") {
-				continue
-			}
-			if stmt.Action == nil {
-				continue
-			}
-			for _, a := range *stmt.Action {
-				if iam.MatchesPattern(a, action) {
-					boundaryAllows = true
-					break
-				}
-			}
-			if boundaryAllows {
-				break
-			}
-		}
+		boundaryAllows := slices.ContainsFunc(*boundaryStmts, func(stmt types.PolicyStatement) bool {
+			return strings.EqualFold(stmt.Effect, "Allow") && coversAction(&stmt, action)
+		})
 		if !boundaryAllows {
 			return &CheckResponse{Result: "denied", ResourceConstraint: nil}, nil
 		}
@@ -495,20 +471,7 @@ func (e *Evaluator) CheckAnyTarget(principal, action string) (*CheckResponse, er
 	var constraint *string
 	found := false
 	for _, stmt := range *identityStmts {
-		if !strings.EqualFold(stmt.Effect, "Allow") {
-			continue
-		}
-		if stmt.Action == nil {
-			continue
-		}
-		actionMatches := false
-		for _, a := range *stmt.Action {
-			if iam.MatchesPattern(a, action) {
-				actionMatches = true
-				break
-			}
-		}
-		if !actionMatches {
+		if !strings.EqualFold(stmt.Effect, "Allow") || !coversAction(&stmt, action) {
 			continue
 		}
 		found = true
@@ -537,6 +500,16 @@ func (e *Evaluator) CheckAnyTarget(principal, action string) (*CheckResponse, er
 		Conditions:         nil,
 		ResourceConstraint: constraint,
 	}, nil
+}
+
+// coversAction reports whether the statement applies to the action, through Action
+// or NotAction.
+func coversAction(stmt *types.PolicyStatement, action string) bool {
+	matches := func(pattern string) bool { return iam.MatchesPattern(pattern, action) }
+	if stmt.NotAction != nil {
+		return !slices.ContainsFunc(*stmt.NotAction, matches)
+	}
+	return stmt.Action != nil && slices.ContainsFunc(*stmt.Action, matches)
 }
 
 // resourceContainsWildcard reports whether a resource list contains "*".
