@@ -53,6 +53,7 @@ type AWSGraphModule struct {
 	cfnStacks             store.Map[output.AWSResource]
 	cfnStackSets          store.Map[output.AWSResource]
 	batchJobDefs          store.Map[output.AWSResource]
+	batchJobQueues        store.Map[output.AWSResource]
 	codeInterpreters      store.Map[output.AWSResource]
 	bedrockRuntimes       store.Map[output.AWSResource]
 	codeBuildProjects     store.Map[output.AWSResource]
@@ -163,6 +164,9 @@ func (m *AWSGraphModule) collectInputs() error {
 	m.collectCloudFormationStacks(&eg, m.GraphConfig, provider, skipReport)
 	m.collectCloudFormationStackSets(&eg, m.GraphConfig, provider, skipReport)
 	m.collectBatchJobDefinitions(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectBatchJobQueues(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectCodeInterpreters(&eg, m.GraphConfig, provider, skipReport)
 	if m.Format == "escalation-solver-v1" {
 		m.collectBedrockRuntimes(&eg, m.GraphConfig, provider, skipReport)
@@ -250,6 +254,7 @@ func (m *AWSGraphModule) collectInputs() error {
 		m.glueJobs,
 		m.glueDevEndpoints,
 		m.appRunnerServices,
+		m.batchJobQueues,
 		m.ecsTaskDefinitions,
 		m.ecsClusters,
 		m.ecsExecTasks,
@@ -557,6 +562,12 @@ func (m *AWSGraphModule) collectBatchJobDefinitions(eg *errgroup.Group, c GraphC
 	m.collectResources(eg, c, "Batch job definitions", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewBatchJobDefinitionEnumerator(o, p, s)
 	}, &m.batchJobDefs)
+}
+
+func (m *AWSGraphModule) collectBatchJobQueues(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "Batch job queues", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewBatchJobQueueEnumerator(o, p, s)
+	}, &m.batchJobQueues)
 }
 
 func (m *AWSGraphModule) collectCodeInterpreters(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
