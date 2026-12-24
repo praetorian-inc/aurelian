@@ -107,6 +107,9 @@ const (
 	ResourceTypeGlueDevEndpoint           ResourceType = "glue_devendpoint"
 	ResourceTypeSageMakerNotebookInstance ResourceType = "sagemaker_notebook_instance"
 	ResourceTypeStateMachine              ResourceType = "states_statemachine"
+	ResourceTypeAgentRuntime              ResourceType = "bedrock_agentcore_runtime"
+	ResourceTypeAgentRuntimeEndpoint      ResourceType = "bedrock_agentcore_runtime_endpoint"
+	ResourceTypeCloudFormationStack       ResourceType = "cloudformation_stack"
 )
 
 // Resource is a non-IAM resource in the model.
