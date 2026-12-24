@@ -484,7 +484,11 @@ func TestCollectResources_ExistingComputeTypes(t *testing.T) {
 		"AWS::SageMaker::Space":                  "sagemaker_space",
 		"AWS::Glue::Job":                         "glue_job",
 		"AWS::AppRunner::Service":                "apprunner_service",
+		"AWS::Batch::JobQueue":                   "batch_job_queue",
 		"AWS::BedrockAgentCore::CodeInterpreter": "bedrock_agentcore_code_interpreter_custom",
+		"AWS::BedrockAgentCore::Runtime":         "bedrock_agentcore_runtime",
+		"AWS::BedrockAgentCore::RuntimeEndpoint": "bedrock_agentcore_runtime_endpoint",
+		"AWS::CloudFormation::Stack":             "cloudformation_stack",
 		"AWS::EC2::LaunchTemplate":               "ec2_launch_template",
 		"AWS::Glue::DevEndpoint":                 "glue_devendpoint",
 		"AWS::SageMaker::NotebookInstance":       "sagemaker_notebook_instance",
@@ -661,6 +665,8 @@ func TestCollectStructuralFacts_RuntimeRoleFollowsServiceTrust(t *testing.T) {
 		{"AWS::SageMaker::Space", "ExecutionRole", roleARN, "sagemaker.amazonaws.com", FactSageMakerSpaceRole},
 		{"AWS::SageMaker::Space", "ExecutionRoleArn", roleARN, "sagemaker.amazonaws.com", FactSageMakerSpaceRole},
 		{"AWS::SageMaker::NotebookInstance", "RoleArn", roleARN, "sagemaker.amazonaws.com", FactSageMakerNotebookRole},
+		{"AWS::EC2::LaunchTemplate", "GroupLatestInstanceProfile", profileARN, "ec2.amazonaws.com", "launch_template_latest_role"},
+		{"AWS::EC2::LaunchTemplate", "GroupDefaultInstanceProfile", profileARN, "ec2.amazonaws.com", "launch_template_default_role"},
 		{"AWS::Glue::DevEndpoint", "RoleArn", roleARN, "glue.amazonaws.com", FactGlueEndpointRole},
 		{"AWS::Glue::Job", "Role", roleARN, "glue.amazonaws.com", FactGlueJobRole},
 		{"AWS::Glue::Job", "Role", "R", "glue.amazonaws.com", FactGlueJobRole}, // AWS accepts a role name too
@@ -720,11 +726,20 @@ func TestCollectStructuralFacts_GlueJobRoleNameThatWasNotCollected(t *testing.T)
 
 // Only a Spark session runs code as the role of its workgroup. A SQL workgroup
 // uses the role for Identity Center users instead.
-func TestCollectStructuralFacts_AthenaRoleNeedsSpark(t *testing.T) {
-	for engine, want := range map[string]int{
-		"PySpark engine version 3": 1,
-		"Apache Spark version 3.5": 1,
-		"Athena engine version 3":  0,
+func TestCollectStructuralFacts_AthenaEngine(t *testing.T) {
+	const with, without = FactAthenaWithSparkConnect, FactAthenaWithoutSparkConnect
+	for engine, want := range map[string][]StructuralFactType{
+		"PySpark engine version 3":   {FactAthenaWorkgroupRole, without},
+		"Apache Spark version 3.4":   {FactAthenaWorkgroupRole, without},
+		"Apache Spark version 3.5":   {FactAthenaWorkgroupRole, with},
+		"Apache Spark version 3.5.6": {FactAthenaWorkgroupRole, with},
+		"Apache Spark version 3.10":  {FactAthenaWorkgroupRole, with},
+		"Apache Spark version 4.0":   {FactAthenaWorkgroupRole, with},
+		"Apache Spark version 4":     {FactAthenaWorkgroupRole},
+		"PySpark engine version 4":   {FactAthenaWorkgroupRole},
+		"":                           {FactAthenaWorkgroupRole},
+		"Athena engine version 3":    nil,
+		"AUTO":                       nil,
 	} {
 		resources := store.NewMap[output.AWSResource]()
 		resources.Set("wg", output.AWSResource{
@@ -732,8 +747,14 @@ func TestCollectStructuralFacts_AthenaRoleNeedsSpark(t *testing.T) {
 			ARN:          "wg",
 			Properties:   map[string]any{"ExecutionRole": "arn:aws:iam::111111111111:role/R", "EngineVersion": engine},
 		})
-		gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
-		assert.Len(t, CollectStructuralFacts(gaad, resources), want, engine)
+		var got []StructuralFactType
+		for _, fact := range CollectStructuralFacts(types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil), resources) {
+			got = append(got, fact.Type)
+			if fact.Type != FactAthenaWorkgroupRole {
+				assert.Equal(t, StructuralFact{Type: fact.Type, From: "wg", To: "wg", Confidence: 1}, fact, engine)
+			}
+		}
+		assert.ElementsMatch(t, want, got, engine)
 	}
 }
 
