@@ -614,17 +614,23 @@ func (m *AWSGraphModule) collectBedrockRuntimes(eg *errgroup.Group, c GraphConfi
 }
 
 // collectAgentRuntimePolicies adds the resource policies of the AgentCore runtimes
-// and their endpoints. A runtime with a policy replaces its copy without one.
+// and their endpoints. A resource that is already listed keeps its properties.
 func (m *AWSGraphModule) collectAgentRuntimePolicies(collector *resourcepolicies.ResourcePolicyCollector) error {
 	m.attemptedTypes = appendUnique(m.attemptedTypes, "AWS::BedrockAgentCore::Runtime")
 	var runtimes []output.AWSResource
 	m.bedrockRuntimes.Range(func(_ string, r output.AWSResource) bool {
-		runtimes = append(runtimes, r)
+		if r.ResourceType == "AWS::BedrockAgentCore::Runtime" { // not its endpoints
+			runtimes = append(runtimes, r)
+		}
 		return true
 	})
 	collected := pipeline.New[output.AWSResource]()
 	pipeline.Pipe(pipeline.From(runtimes...), collector.CollectAgentRuntime, collected, &pipeline.PipeOpts{Concurrency: m.Concurrency})
 	for r := range collected.Range() {
+		if listed, ok := m.resourcesWithPolicies.Get(r.ARN); ok {
+			listed.ResourcePolicy = r.ResourcePolicy
+			r = listed
+		}
 		m.resourcesWithPolicies.Set(r.ARN, r)
 	}
 	if err := collected.Wait(); err != nil {

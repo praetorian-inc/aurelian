@@ -21,6 +21,7 @@ import (
 func TestGraphCollectsAgentRuntimePolicies(t *testing.T) {
 	const runtime = "arn:aws:bedrock-agentcore:us-east-1:111111111111:runtime/agent-1"
 	const endpoint = runtime + "/runtime-endpoint/DEFAULT"
+	const shared = runtime + "/runtime-endpoint/shared"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, _ := io.ReadAll(r.Body)
 		body := string(data)
@@ -32,10 +33,10 @@ func TestGraphCollectsAgentRuntimePolicies(t *testing.T) {
 		case r.Method == http.MethodPost && r.URL.Path == "/runtimes/":
 			_, _ = fmt.Fprint(w, `{"agentRuntimes": [{"agentRuntimeId": "agent-1"}]}`)
 		case r.URL.Path == "/runtimes/agent-1/":
-			_, _ = fmt.Fprintf(w, `{"agentRuntimeId": "agent-1", "agentRuntimeArn": %q, "roleArn": "arn:aws:iam::111111111111:role/agent"}`, runtime)
+			_, _ = fmt.Fprintf(w, `{"agentRuntimeId": "agent-1", "agentRuntimeArn": %q, "roleArn": "arn:aws:iam::111111111111:role/agent", "metadataConfiguration": {"requireMMDSV2": true}}`, runtime)
 		case r.URL.Path == "/runtimes/agent-1/runtime-endpoints/":
-			_, _ = fmt.Fprintf(w, `{"runtimeEndpoints": [{"name": "DEFAULT", "agentRuntimeEndpointArn": %q}]}`, endpoint)
-		case r.URL.Path == "/resourcepolicy/"+runtime:
+			_, _ = fmt.Fprintf(w, `{"runtimeEndpoints": [{"name": "DEFAULT", "agentRuntimeEndpointArn": %q}, {"name": "shared", "agentRuntimeEndpointArn": %q}]}`, endpoint, shared)
+		case r.URL.Path == "/resourcepolicy/"+runtime, r.URL.Path == "/resourcepolicy/"+shared:
 			_, _ = fmt.Fprint(w, `{"policy": "{\"Version\": \"2012-10-17\", \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"AWS\": \"222222222222\"}, \"Action\": \"*\", \"Resource\": \"*\"}]}"}`)
 		default:
 			w.Header().Set("X-Amzn-ErrorType", "AccessDeniedException")
@@ -74,8 +75,15 @@ func TestGraphCollectsAgentRuntimePolicies(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	require.Len(t, got.ResourcePolicies, 1)
-	assert.Equal(t, runtime, got.ResourcePolicies[0].Resource)
+	var policies []string
+	for _, p := range got.ResourcePolicies {
+		policies = append(policies, p.Resource)
+	}
+	assert.ElementsMatch(t, []string{runtime, shared}, policies)
+	// The endpoints keep the link to their runtime, with or without a policy.
+	for _, arn := range []string{endpoint, shared} {
+		assert.Contains(t, got.StructuralFacts, escalation.StructuralFact{Type: escalation.FactBedrockRuntimeEndpoint, From: runtime, To: arn, Confidence: 1})
+	}
 	assert.Contains(t, got.Resources, escalation.Resource{ARN: runtime, Type: "bedrock_agentcore_runtime", Account: "111111111111"})
 	coverage, err := json.Marshal(got.CollectionCoverage)
 	require.NoError(t, err)
