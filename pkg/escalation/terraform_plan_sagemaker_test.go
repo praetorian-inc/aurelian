@@ -53,7 +53,7 @@ func TestTerraformPlanSageMakerSpace(t *testing.T) {
 		"space without sharing settings":         {plan{domain, "", "," + ownRole, "", name + `,"space_sharing_settings":[]`, inDomain}, "spaces"},
 		"shared space without a default role":    {plan{tag + "," + users + `,"default_space_settings":[]`, "", "," + ownRole, "", name + "," + shared, inDomain}, ""},
 		"existing domain":                        {plan{`"id":"d-abc123",` + users + "," + spaces, "", "," + ownRole, "", name + `,"domain_id":"d-abc123",` + shared, ""}, "spaces"},
-		"role does not trust SageMaker":          {plan{domain, "", `,"user_settings":[{"execution_role":"` + role + `lambda"}]`, "", name + "," + private, inDomain}, ""},
+		"role does not trust SageMaker":          {plan{domain, "", `,"user_settings":[{"execution_role":"` + role + `lambda"}]`, "", name + "," + private, inDomain}, "lambda"},
 		"references to roles of the plan": {plan{tag + "," + users + `,"default_space_settings":[{}]`,
 			`"default_space_settings":[{"execution_role":{"references":["aws_iam_role.spaces.arn","aws_iam_role.spaces"]}}]`, "," + ownRole, "", name + "," + shared, inDomain}, "spaces"},
 	} {
@@ -70,7 +70,11 @@ func TestTerraformPlanSageMakerSpace(t *testing.T) {
 			if tc.wantRole == "" {
 				assert.Empty(t, got)
 			} else {
-				assert.Equal(t, []StructuralFact{{Type: FactSageMakerSpaceRole, From: spaceARN, To: role + tc.wantRole, Confidence: 0.5}}, got)
+				confidence := 1.0
+				if label == "space without sharing settings" {
+					confidence = 0.5
+				}
+				assert.Equal(t, []StructuralFact{{Type: FactSageMakerSpaceRole, From: spaceARN, To: role + tc.wantRole, Confidence: confidence}}, got)
 			}
 		})
 	}

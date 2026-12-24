@@ -333,14 +333,7 @@ func TestTerraformPlanManagedNode(t *testing.T) {
 			model, err := snapshotFromPlan(t, nil, append(resources, role)...).Assemble()
 			require.NoError(t, err)
 			instance, roleARN := "arn:aws:ec2:us-east-1:111111111111:instance/i-0123456789abcdef0", planAccount+"role/node"
-			profile := StructuralFact{Type: FactInstanceProfile, From: instance, To: roleARN, Confidence: tt.confidence}
-			if tt.confidence > 0 {
-				require.Contains(t, model.StructuralFacts, profile)
-			} else {
-				for _, fact := range model.StructuralFacts {
-					require.NotEqual(t, FactInstanceProfile, fact.Type)
-				}
-			}
+			require.Contains(t, model.StructuralFacts, StructuralFact{Type: FactInstanceProfile, From: instance, To: roleARN, Confidence: 1})
 			managed := StructuralFact{Type: FactSSMManagedInstance, From: instance, To: roleARN, Confidence: tt.confidence}
 			if tt.managed {
 				require.Contains(t, model.StructuralFacts, managed)

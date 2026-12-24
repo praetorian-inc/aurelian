@@ -98,14 +98,12 @@ func (l *SageMakerSpaceEnumerator) listSpacesInRegion(region, accountID string, 
 				"SharingType":   sharing,
 				"RemoteAccess":  remoteAccess,
 			}
-			if remoteAccess == string(sagemakertypes.FeatureStatusEnabled) {
-				running, known, err := roles.running(domainID, name)
-				if err != nil {
-					return err
-				}
-				if known {
-					properties["Running"] = running
-				}
+			running, known, err := roles.running(domainID, name)
+			if err != nil {
+				return err
+			}
+			if known {
+				properties["Running"] = running
 			}
 			out.Send(output.AWSResource{
 				ResourceType: "AWS::SageMaker::Space",
