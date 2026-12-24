@@ -122,7 +122,8 @@ func buildSageMakerNotebookInstanceResource(detail *sagemaker.DescribeNotebookIn
 			// RoleArn is the role the notebook instance assumes; resource_service_role.yaml
 			// substring-matches this quoted ARN value inside the flattened `properties` JSON
 			// string to create the (NotebookInstance)-[:HAS_ROLE]->(Role) edge.
-			"RoleArn": aws.ToString(detail.RoleArn),
+			"RoleArn":                             aws.ToString(detail.RoleArn),
+			"NotebookInstanceLifecycleConfigName": aws.ToString(detail.NotebookInstanceLifecycleConfigName),
 		},
 	}
 }

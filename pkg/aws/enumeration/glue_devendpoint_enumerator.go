@@ -2,11 +2,15 @@ package enumeration
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/glue"
 	gluetypes "github.com/aws/aws-sdk-go-v2/service/glue/types"
+	smithy "github.com/aws/smithy-go"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
@@ -71,6 +75,10 @@ func (l *GlueDevEndpointEnumerator) listDevEndpointsInRegion(region, accountID s
 	for paginator.HasMorePages() {
 		page, err := paginator.NextPage(context.Background())
 		if err != nil {
+			if devEndpointsDisabled(err) {
+				slog.Debug("AWS disabled Glue development endpoints", "region", region, "error", err)
+				break
+			}
 			if op := ClassifySkippable(err, "glue", "GetDevEndpoints", region); op != nil {
 				skipped = append(skipped, *op)
 				break
@@ -107,4 +115,11 @@ func buildGlueDevEndpointResource(endpoint gluetypes.DevEndpoint, accountID, reg
 			"RoleArn": aws.ToString(endpoint.RoleArn),
 		},
 	}
+}
+
+// devEndpointsDisabled reports whether AWS switched the operation off. The error
+// code is the same as for a missing permission, but there is nothing to read.
+func devEndpointsDisabled(err error) bool {
+	var apiErr smithy.APIError
+	return errors.As(err, &apiErr) && strings.Contains(apiErr.ErrorMessage(), "operation is currently disabled")
 }

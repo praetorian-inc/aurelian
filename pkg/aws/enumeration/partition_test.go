@@ -24,8 +24,7 @@ func TestEnumeratorsUseThePartitionOfTheRegion(t *testing.T) {
 
 func TestS3EnumeratorFindsABucketByARNInEveryPartition(t *testing.T) {
 	fake := newFakeAWS(t)
-	// S3 requests name no operation, so the fake routes them as "".
-	fake.reply("", ``)
+	fake.reply("HEAD /b", ``)
 	provider := newFakeProvider(fake, "us-gov-west-1")
 	list := func(arn string) ([]output.AWSResource, error) {
 		return collectFakeResources(t, func(out *pipeline.P[output.AWSResource]) error {

@@ -31,6 +31,7 @@ type CognitoIdentityPoolEnumerator struct {
 	plugin.AWSCommonRecon
 	provider   *AWSConfigProvider
 	skipReport *SkipReport
+	userPools  func(region string) (userPoolClient, error) // nil: do not read user pools
 }
 
 // NewCognitoIdentityPoolEnumerator creates a CognitoIdentityPoolEnumerator that uses the native cognito-identity SDK.
@@ -135,6 +136,22 @@ func (l *CognitoIdentityPoolEnumerator) describePool(client *cognitoidentity.Cli
 	}
 
 	resource := buildIdentityPoolResource(poolID, poolName, detail.AllowUnauthenticatedIdentities, roles.Roles, accountID, region)
+	// Who can get which role: see escalation.CollectIdentityPoolTrust.
+	if detail.AllowClassicFlow != nil {
+		resource.Properties["AllowClassicFlow"] = *detail.AllowClassicFlow
+	}
+	resource.Properties["HasRoleMappings"] = len(roles.RoleMappings) > 0
+	resource.Properties["HasLoginProviders"] = len(detail.CognitoIdentityProviders)+len(detail.SupportedLoginProviders)+
+		len(detail.OpenIdConnectProviderARNs)+len(detail.SamlProviderARNs) > 0 || aws.ToString(detail.DeveloperProviderName) != ""
+	if l.userPools != nil {
+		signUp, err := userSignUp(detail, l.userPools, skipped)
+		if err != nil {
+			return nil, err
+		}
+		if signUp != "" {
+			resource.Properties["UserSignUp"] = signUp
+		}
+	}
 	return &resource, nil
 }
 

@@ -65,19 +65,35 @@ func TestCollectPolicySummary_RoleWithInlineAdmin(t *testing.T) {
 	assert.True(t, found, "admin role should have Allow *:*")
 }
 
+// The entries of a NotAction belong together: separate statements would each
+// cover the actions that another entry excludes.
 func TestFlattenStatements_NotAction(t *testing.T) {
-	stmts := types.PolicyStatementList{
-		{
-			Effect:    "Deny",
-			NotAction: &types.DynaString{"iam:*"},
-			Resource:  &types.DynaString{"*"},
-		},
+	for _, effect := range []string{"Allow", "Deny"} {
+		result := flattenStatements(&types.PolicyStatementList{{
+			Effect:    effect,
+			NotAction: &types.DynaString{"iam:*", "organizations:*"},
+			Resource:  &types.DynaString{"a", "b"},
+		}}, "test")
+		assert.Equal(t, []PolicyStatement{
+			{Effect: effect, Action: "*", NotActions: []string{"iam:*", "organizations:*"}, Resource: "a", Source: "test"},
+			{Effect: effect, Action: "*", NotActions: []string{"iam:*", "organizations:*"}, Resource: "b", Source: "test"},
+		}, result)
 	}
+}
 
-	result := flattenStatements(&stmts, "test")
-	require.Len(t, result, 1)
-	assert.Equal(t, "NotAction:iam:*", result[0].Action)
-	assert.Equal(t, "Deny", result[0].Effect)
+func TestIndexResourcePolicyGrants_NotAction(t *testing.T) {
+	const user = "arn:aws:iam::111111111111:user/dev"
+	resources := store.NewMap[output.AWSResource]()
+	resources.Set("queue", output.AWSResource{ARN: "queue", ResourcePolicy: &types.Policy{Statement: &types.PolicyStatementList{{
+		Effect:    "Allow",
+		Principal: &types.Principal{AWS: &types.DynaString{user}},
+		NotAction: &types.DynaString{"sqs:DeleteQueue", "sqs:SetQueueAttributes"},
+		Resource:  &types.DynaString{"queue"},
+	}}}})
+	assert.Equal(t, map[string][]PolicyStatement{user: {{
+		Effect: "Allow", Action: "*", NotActions: []string{"sqs:DeleteQueue", "sqs:SetQueueAttributes"},
+		Resource: "queue", Source: "resource_policy:queue",
+	}}}, indexResourcePolicyGrants(resources))
 }
 
 func TestFlattenStatements_NotResource_DenyDropped(t *testing.T) {
@@ -124,6 +140,24 @@ func TestFlattenStatements_NotResource_DenyMultipleDropped(t *testing.T) {
 
 	result := flattenStatements(&stmts, "test")
 	require.Len(t, result, 0, "Deny+NotResource should be dropped entirely")
+}
+
+func TestCollectPolicySummary_IdentityDenyWithNotResource(t *testing.T) {
+	// The Deny leaves the approved role usable, so it must not become a Deny on "*".
+	allow := types.PolicyStatement{Effect: "Allow", Action: &types.DynaString{"iam:PassRole"}, Resource: &types.DynaString{"*"}}
+	deny := types.PolicyStatement{Effect: "Deny", Action: &types.DynaString{"iam:PassRole"}, NotResource: &types.DynaString{"arn:aws:iam::111111111111:role/approved"}}
+	policies := []types.InlinePolicy{{PolicyName: "p", PolicyDocument: types.Policy{Statement: &types.PolicyStatementList{allow, deny}}}}
+	gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
+
+	for kind, stmts := range map[string][]PolicyStatement{
+		"user":  collectUserEffectiveStatements(types.UserDetail{UserName: "dev", UserPolicyList: policies}, gaad, nil),
+		"role":  collectRoleEffectiveStatements(types.RoleDetail{RoleName: "dev", RolePolicyList: policies}, gaad),
+		"group": collectGroupEffectiveStatements(types.GroupDetail{GroupName: "dev", GroupPolicyList: policies}, gaad),
+	} {
+		if assert.Len(t, stmts, 1, kind) {
+			assert.Equal(t, "Allow", stmts[0].Effect, kind)
+		}
+	}
 }
 
 func TestFlattenStatements_MultipleActionsAndResources(t *testing.T) {
@@ -484,6 +518,42 @@ func TestCollectPolicySummary_SCPLevels(t *testing.T) {
 // A level with an SCP that could not be read keeps its Denies, but must not rule
 // anything out by a missing Allow. The solver requires an Allow in every source
 // that starts with "scp:".
+func TestCollectPolicySummary_SCPsDoNotApplyToServiceLinkedRoles(t *testing.T) {
+	const (
+		account    = "111111111111"
+		linkedRole = "arn:aws:iam::111111111111:role/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS"
+		// Customers can create roles under service-role/, so SCPs do apply to them.
+		serviceRole = "arn:aws:iam::111111111111:role/service-role/R"
+	)
+	scpARN := "arn:aws:organizations::222222222222:policy/deny"
+	deny := types.PolicyStatementList{{Effect: "Deny", Action: &types.DynaString{"*"}, Resource: &types.DynaString{"*"}}}
+	grant := []types.InlinePolicy{{PolicyName: "p", PolicyDocument: types.Policy{Statement: &types.PolicyStatementList{
+		{Effect: "Allow", Action: &types.DynaString{"ec2:*"}, Resource: &types.DynaString{"*"}},
+	}}}}
+	entries := CollectPolicySummary(PolicySummaryInput{
+		GAAD: types.NewAuthorizationAccountDetails(account, nil, nil, []types.RoleDetail{
+			{Arn: linkedRole, RoleName: "AWSServiceRoleForECS", RolePolicyList: grant},
+			{Arn: serviceRole, RoleName: "R"},
+		}, nil),
+		OrgPolicies: orgpolicies.BuildOrgPoliciesFromHierarchy(
+			&orgpolicies.OrgUnit{ID: "r-1", Accounts: []orgpolicies.Account{{ID: account}}},
+			[]orgpolicies.PolicyData{{
+				PolicySummary: orgpolicies.PolicySummaryRef{Arn: &scpARN}, PolicyContent: types.Policy{Statement: &deny},
+				Targets: []orgpolicies.PolicyTarget{{TargetID: "r-1"}},
+			}}, nil),
+		Resources: store.NewMap[output.AWSResource](),
+	})
+
+	got := map[string][]PolicyStatement{}
+	for _, entry := range entries {
+		got[entry.Principal] = entry.EffectiveStatements
+	}
+	assert.Equal(t, map[string][]PolicyStatement{
+		linkedRole:  {{Effect: "Allow", Action: "ec2:*", Resource: "*", Source: "inline:AWSServiceRoleForECS/p"}},
+		serviceRole: {{Effect: "Deny", Action: "*", Resource: "*", Source: "scp:r-1"}},
+	}, got)
+}
+
 func TestAssemble_UnreadSCPLevel(t *testing.T) {
 	const account = "111111111111"
 	full, s3, unread := "arn:full", "arn:s3", "arn:unread"
@@ -525,4 +595,74 @@ func TestAssemble_UnreadSCPLevel(t *testing.T) {
 	log.Reset()
 	assert.Empty(t, assemble(), "SCPs never apply to the management account")
 	assert.Empty(t, log.String())
+}
+
+func TestCollectPolicySummary_TrustPolicyGrants(t *testing.T) {
+	const (
+		account = "arn:aws:iam::111111111111:"
+		user    = account + "user/dev"
+		caller  = account + "role/caller"
+		target  = account + "role/target"
+	)
+	statement := func(effect, action, principal string, condition *types.Condition) types.PolicyStatement {
+		return types.PolicyStatement{
+			Effect: effect, Action: &types.DynaString{action}, Condition: condition,
+			Principal: &types.Principal{AWS: &types.DynaString{principal}},
+		}
+	}
+	mfa := &types.Condition{"Bool": {"aws:MultiFactorAuthPresent": {"true"}}}
+	allow := statement("Allow", "sts:AssumeRole", user, nil)
+	tests := []struct {
+		name, principal string
+		trust           types.PolicyStatementList
+		granted         bool
+		conditions      []Condition
+	}{
+		{"names the user", user, types.PolicyStatementList{allow}, true, nil},
+		{"names a role", caller, types.PolicyStatementList{statement("Allow", "sts:*", caller, nil)}, true, nil},
+		{"action pattern", user, types.PolicyStatementList{statement("Allow", "sts:Assume*", user, nil)}, true, nil},
+		{"denied by an action pattern", user, types.PolicyStatementList{allow, statement("Deny", "sts:Assume*", user, nil)}, false, nil},
+		{"condition is kept", user, types.PolicyStatementList{statement("Allow", "sts:AssumeRole", user, mfa)}, true,
+			[]Condition{{Key: "aws:MultiFactorAuthPresent", Operator: "Bool", Values: []string{"true"}}}},
+		{"names another user", user, types.PolicyStatementList{statement("Allow", "sts:AssumeRole", account+"user/other", nil)}, false, nil},
+		{"trusts the account", user, types.PolicyStatementList{statement("Allow", "sts:AssumeRole", account+"root", nil)}, false, nil},
+		{"trusts everyone", user, types.PolicyStatementList{statement("Allow", "sts:AssumeRole", "*", nil)}, false, nil},
+		{"other action", user, types.PolicyStatementList{statement("Allow", "sts:TagSession", user, nil)}, false, nil},
+		{"user is denied", user, types.PolicyStatementList{allow, statement("Deny", "sts:AssumeRole", user, nil)}, false, nil},
+		{"account is denied", user, types.PolicyStatementList{allow, statement("Deny", "sts:*", "111111111111", nil)}, false, nil},
+		{"everyone is denied", user, types.PolicyStatementList{allow, statement("Deny", "*", "*", nil)}, false, nil},
+		{"denied under a condition", user, types.PolicyStatementList{allow, statement("Deny", "sts:AssumeRole", user, mfa)}, true, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gaad := types.NewAuthorizationAccountDetails("111111111111",
+				[]types.UserDetail{{Arn: user, UserName: "dev"}}, nil,
+				[]types.RoleDetail{
+					{Arn: caller, RoleName: "caller"},
+					{Arn: target, RoleName: "target", AssumeRolePolicyDocument: types.Policy{Statement: &tt.trust}},
+				}, nil)
+			want := map[string][]PolicyStatement{user: {}, caller: {}, target: {}}
+			if tt.granted {
+				want[tt.principal] = []PolicyStatement{{
+					Effect: "Allow", Action: "sts:AssumeRole", Resource: target,
+					Source: "resource_policy:" + target, Conditions: tt.conditions,
+				}}
+			}
+			got := map[string][]PolicyStatement{}
+			for _, e := range CollectPolicySummary(PolicySummaryInput{GAAD: gaad, Resources: store.NewMap[output.AWSResource]()}) {
+				got[e.Principal] = e.EffectiveStatements
+			}
+			assert.Equal(t, want, got)
+		})
+	}
+
+	t.Run("another account needs its own policy", func(t *testing.T) {
+		gaad := types.NewAuthorizationAccountDetails("222222222222",
+			[]types.UserDetail{{Arn: user, UserName: "dev"}}, nil,
+			[]types.RoleDetail{{Arn: "arn:aws:iam::222222222222:role/target", RoleName: "target",
+				AssumeRolePolicyDocument: types.Policy{Statement: &types.PolicyStatementList{allow}}}}, nil)
+		for _, e := range CollectPolicySummary(PolicySummaryInput{GAAD: gaad, Resources: store.NewMap[output.AWSResource]()}) {
+			assert.Empty(t, e.EffectiveStatements, e.Principal)
+		}
+	})
 }

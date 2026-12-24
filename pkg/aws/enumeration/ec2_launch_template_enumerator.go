@@ -3,8 +3,11 @@ package enumeration
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/autoscaling"
+	autoscalingtypes "github.com/aws/aws-sdk-go-v2/service/autoscaling/types"
 	"github.com/aws/aws-sdk-go-v2/service/ec2"
 	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
 	"github.com/praetorian-inc/aurelian/pkg/output"
@@ -27,6 +30,11 @@ import (
 // default version is described per-template via DescribeLaunchTemplateVersions.
 type EC2LaunchTemplateEnumerator struct {
 	plugin.AWSCommonRecon
+	// ListGroups adds the instance profile of the latest or default version as
+	// GroupLatestInstanceProfile or GroupDefaultInstanceProfile, if an Auto Scaling
+	// group of the region launches that version.
+	ListGroups bool
+
 	provider   *AWSConfigProvider
 	skipReport *SkipReport
 }
@@ -71,6 +79,16 @@ func (l *EC2LaunchTemplateEnumerator) listLaunchTemplatesInRegion(region, accoun
 
 	paginator := ec2.NewDescribeLaunchTemplatesPaginator(client, &ec2.DescribeLaunchTemplatesInput{})
 	var skipped []SkippedOp
+	var groupVersions map[templateVersion]bool
+	if l.ListGroups {
+		var op *SkippedOp
+		if groupVersions, op, err = groupTemplateVersions(autoscaling.NewFromConfig(*cfg), region); err != nil {
+			return err
+		}
+		if op != nil {
+			skipped = append(skipped, *op)
+		}
+	}
 	for paginator.HasMorePages() {
 		page, err := paginator.NextPage(context.Background())
 		if err != nil {
@@ -87,11 +105,25 @@ func (l *EC2LaunchTemplateEnumerator) listLaunchTemplatesInRegion(region, accoun
 			}
 			// The template summary carries no template data; describe its default version
 			// to read the IamInstanceProfile new instances launch with.
-			profileRef, err := l.defaultVersionInstanceProfile(client, &tmpl, region, &skipped)
+			profileRef, err := l.versionInstanceProfile(client, &tmpl, defaultTemplateVersion, region, &skipped)
 			if err != nil {
 				return err
 			}
-			out.Send(buildLaunchTemplateResource(tmpl, profileRef, accountID, region))
+			resource := buildLaunchTemplateResource(tmpl, profileRef, accountID, region)
+			launched := func(version string) bool {
+				return groupVersions[templateVersion{id, version}] || groupVersions[templateVersion{aws.ToString(tmpl.LaunchTemplateName), version}]
+			}
+			if launched(defaultTemplateVersion) {
+				resource.Properties["GroupDefaultInstanceProfile"] = profileRef
+			}
+			if launched(latestTemplateVersion) {
+				latestRef, err := l.versionInstanceProfile(client, &tmpl, latestTemplateVersion, region, &skipped)
+				if err != nil {
+					return err
+				}
+				resource.Properties["GroupLatestInstanceProfile"] = latestRef
+			}
+			out.Send(resource)
 		}
 	}
 
@@ -99,14 +131,78 @@ func (l *EC2LaunchTemplateEnumerator) listLaunchTemplatesInRegion(region, accoun
 	return nil
 }
 
-// defaultVersionInstanceProfile returns the instance-profile reference (ARN or name) the
-// launch template's default version binds, or "" when the version omits one. A skipped
+const (
+	latestTemplateVersion  = "$Latest"
+	defaultTemplateVersion = "$Default"
+)
+
+// templateVersion is a launch template, by ID or name, and a version of it.
+type templateVersion struct{ template, version string }
+
+// canLaunch reports whether a group can launch instances without a change to the
+// group itself. A desired size of 0 does not matter, because the group can scale out.
+func canLaunch(group autoscalingtypes.AutoScalingGroup) bool {
+	return (group.MaxSize == nil || *group.MaxSize > 0) &&
+		!slices.ContainsFunc(group.SuspendedProcesses, func(p autoscalingtypes.SuspendedProcess) bool {
+			return aws.ToString(p.ProcessName) == "Launch"
+		})
+}
+
+// groupTemplateVersions returns the launch template versions that the Auto
+// Scaling groups of a region can launch, also in a mixed instances policy. It
+// returns the operation that AWS denied, if any.
+func groupTemplateVersions(client *autoscaling.Client, region string) (map[templateVersion]bool, *SkippedOp, error) {
+	versions := map[templateVersion]bool{}
+	add := func(spec *autoscalingtypes.LaunchTemplateSpecification) {
+		if spec == nil {
+			return
+		}
+		version := aws.ToString(spec.Version)
+		if version == "" {
+			version = defaultTemplateVersion
+		}
+		// AWS can return the ID, the name or both.
+		for _, template := range []*string{spec.LaunchTemplateId, spec.LaunchTemplateName} {
+			if template != nil {
+				versions[templateVersion{*template, version}] = true
+			}
+		}
+	}
+
+	paginator := autoscaling.NewDescribeAutoScalingGroupsPaginator(client, &autoscaling.DescribeAutoScalingGroupsInput{})
+	for paginator.HasMorePages() {
+		page, err := paginator.NextPage(context.Background())
+		if err != nil {
+			if op := ClassifySkippable(err, "autoscaling", "DescribeAutoScalingGroups", region); op != nil {
+				return versions, op, nil
+			}
+			return nil, nil, fmt.Errorf("describe Auto Scaling groups in %s: %w", region, err)
+		}
+		for _, group := range page.AutoScalingGroups {
+			if !canLaunch(group) {
+				continue
+			}
+			add(group.LaunchTemplate)
+			if group.MixedInstancesPolicy == nil || group.MixedInstancesPolicy.LaunchTemplate == nil {
+				continue
+			}
+			add(group.MixedInstancesPolicy.LaunchTemplate.LaunchTemplateSpecification)
+			for _, override := range group.MixedInstancesPolicy.LaunchTemplate.Overrides {
+				add(override.LaunchTemplateSpecification)
+			}
+		}
+	}
+	return versions, nil, nil
+}
+
+// versionInstanceProfile returns the instance-profile reference (ARN or name) that a
+// version of the launch template binds, or "" when the version omits one. A skipped
 // describe is recorded and treated as "no profile" so one inaccessible template does not
 // fail the whole region.
-func (l *EC2LaunchTemplateEnumerator) defaultVersionInstanceProfile(client *ec2.Client, tmpl *ec2types.LaunchTemplate, region string, skipped *[]SkippedOp) (string, error) {
+func (l *EC2LaunchTemplateEnumerator) versionInstanceProfile(client *ec2.Client, tmpl *ec2types.LaunchTemplate, version, region string, skipped *[]SkippedOp) (string, error) {
 	out, err := client.DescribeLaunchTemplateVersions(context.Background(), &ec2.DescribeLaunchTemplateVersionsInput{
 		LaunchTemplateId: tmpl.LaunchTemplateId,
-		Versions:         []string{"$Default"},
+		Versions:         []string{version},
 	})
 	if err != nil {
 		if op := ClassifySkippable(err, "ec2", "DescribeLaunchTemplateVersions", region); op != nil {

@@ -29,6 +29,13 @@ type AssembleInput struct {
 	// principals. A specific ARN pins the solver to one starting principal.
 	Attacker string
 
+	// OIDCProviders are the account's IAM OIDC providers. nil means that they
+	// were not collected.
+	OIDCProviders []types.OIDCProvider
+
+	// IdentityPoolsUnread is set if not all Cognito identity pools could be read.
+	IdentityPoolsUnread bool
+
 	// CollectionCoverage and CollectionErrors are the serialized collector
 	// results used by offline snapshot replay. Live collection uses Coverage
 	// instead; setting both is an error.
@@ -40,18 +47,23 @@ type AssembleInput struct {
 // The returned model is ready for JSON serialization.
 // Returns an error if the model would be invalid (e.g., no principals).
 func Assemble(in AssembleInput) (*Model, error) {
+	in.GAAD = withAccountRoots(in.GAAD)
 	principals := CollectPrincipals(in.GAAD)
 	if len(principals) == 0 {
 		return nil, fmt.Errorf("no IAM principals found in GAAD (account: %s); cannot produce a valid model (schema requires at least one principal)", in.GAAD.AccountID)
 	}
 
+	outsiders, webIdentityTrust := CollectWebIdentityTrust(in.GAAD, in.OIDCProviders)
+	poolOutsiders, poolTrust := CollectIdentityPoolTrust(in.GAAD, in.Resources, in.IdentityPoolsUnread)
+	outsiders = append(outsiders, poolOutsiders...)
+	webIdentityTrust = append(webIdentityTrust, poolTrust...)
 	warnUnreadScps(in.GAAD.AccountID, in.OrgPolicies)
 
 	m := &Model{
 		Version:          ModelVersion,
-		Principals:       principals,
+		Principals:       append(principals, outsiders...),
 		Resources:        CollectResources(in.Resources),
-		StructuralFacts:  CollectStructuralFacts(in.GAAD, in.Resources),
+		StructuralFacts:  append(CollectStructuralFacts(in.GAAD, in.Resources), webIdentityTrust...),
 		ResourcePolicies: CollectResourcePolicies(in.Resources),
 		Accounts:         collectAccounts(in.GAAD),
 		Goal: Goal{
@@ -83,11 +95,22 @@ func Assemble(in AssembleInput) (*Model, error) {
 		}
 	}
 
+	m.CollectionErrors = append(m.CollectionErrors, unreadBoundaryErrors(in.GAAD)...)
+
+	// All input is from one account. Name it, so that errors stay
+	// distinguishable after MergeModels.
+	for i := range m.CollectionErrors {
+		m.CollectionErrors[i].Account = in.GAAD.AccountID
+	}
+
 	switch in.PermissionFormat {
 	case "evaluated_triples":
+		// The solver looks triples up by exact ARN. A resource that does not exist
+		// yet has none, and finding a name that the policies allow needs the policies.
+		slog.Warn("evaluated_triples does not cover resources that do not exist yet, so paths that create a resource, such as a new Lambda function, are missed. Use policy_summary to find them")
 		m.PermissionSource = PermissionSource{
 			Type:    PermSourceEvaluatedTriples,
-			Triples: collectEvaluatedTriples(in.Relationships),
+			Triples: collectEvaluatedTriples(in.Relationships, in.GAAD),
 		}
 	default: // "policy_summary" is the default
 		m.PermissionSource = PermissionSource{
@@ -100,6 +123,7 @@ func Assemble(in AssembleInput) (*Model, error) {
 		}
 	}
 
+	m.StructuralFacts = limitExecFacts(m.StructuralFacts, in)
 	return m, nil
 }
 
@@ -134,20 +158,38 @@ func resolveAttacker(attacker string) string {
 }
 
 // collectEvaluatedTriples converts the analyzer's AWSIAMRelationship edges
-// into solver-format EvaluatedTriple entries.
-func collectEvaluatedTriples(relationships store.Map[output.AWSIAMRelationship]) []EvaluatedTriple {
-	if relationships.Len() == 0 {
-		return nil
-	}
+// into solver-format EvaluatedTriple entries. The analyzer ignores a permissions
+// boundary that was not read, so such a principal gets a condition.
+func collectEvaluatedTriples(relationships store.Map[output.AWSIAMRelationship], gaad *types.AuthorizationAccountDetails) []EvaluatedTriple {
 	var triples []EvaluatedTriple
+	marked := make(map[string]bool)
 	relationships.Range(func(_ string, rel output.AWSIAMRelationship) bool {
-		triples = append(triples, EvaluatedTriple{
+		triple := EvaluatedTriple{
 			Principal: rel.Principal.ARN,
 			Action:    rel.Action,
 			Target:    rel.Resource.ARN,
 			Allowed:   true, // relationships are pre-filtered to allowed-only
-		})
+		}
+		if condition := UnreadBoundary(gaad, rel.Principal.ARN); condition != nil {
+			triple.Conditions = []Condition{*condition}
+			marked[rel.Principal.ARN] = true
+		}
+		triples = append(triples, triple)
 		return true
 	})
+	return append(triples, unreadBoundaryTriples(gaad, marked)...)
+}
+
+// unreadBoundaryTriples names the unread boundary of each principal that is not
+// marked yet, because no permission was found for it. The triple grants nothing.
+func unreadBoundaryTriples(gaad *types.AuthorizationAccountDetails, marked map[string]bool) []EvaluatedTriple {
+	var triples []EvaluatedTriple
+	add := func(principal string) {
+		if condition := UnreadBoundary(gaad, principal); condition != nil && !marked[principal] {
+			triples = append(triples, EvaluatedTriple{Principal: principal, Action: "*", Target: "*", Allowed: false, Conditions: []Condition{*condition}})
+		}
+	}
+	gaad.Users.Range(func(_ string, u types.UserDetail) bool { add(u.Arn); return true })
+	gaad.Roles.Range(func(_ string, r types.RoleDetail) bool { add(r.Arn); return true })
 	return triples
 }

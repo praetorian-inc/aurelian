@@ -66,7 +66,10 @@ func (l *CloudFormationStackSetEnumerator) listStackSetsInRegion(region, account
 	}
 	client := cloudformation.NewFromConfig(*cfg)
 
-	paginator := cloudformation.NewListStackSetsPaginator(client, &cloudformation.ListStackSetsInput{})
+	paginator := cloudformation.NewListStackSetsPaginator(client, &cloudformation.ListStackSetsInput{
+		// Without a filter, AWS also returns deleted ones, which cannot be described.
+		Status: cfntypes.StackSetStatusActive,
+	})
 	var skipped []SkippedOp
 	for paginator.HasMorePages() {
 		page, err := paginator.NextPage(context.Background())

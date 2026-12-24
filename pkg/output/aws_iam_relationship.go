@@ -10,4 +10,8 @@ type AWSIAMRelationship struct {
 	Principal AWSIAMResource `json:"principal"`
 	Resource  AWSResource    `json:"resource"`
 	Action    string         `json:"action"`
+
+	// UnreadBoundary is the ARN of the principal's permissions boundary if its
+	// content was not read. The boundary may still deny the action.
+	UnreadBoundary string `json:"unread_boundary,omitempty"`
 }

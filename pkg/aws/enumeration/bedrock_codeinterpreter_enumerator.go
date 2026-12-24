@@ -109,7 +109,7 @@ func buildCodeInterpreterResource(detail *bedrockcc.GetCodeInterpreterOutput, ac
 	// node still keys cleanly.
 	arn := aws.ToString(detail.CodeInterpreterArn)
 	if arn == "" {
-		arn = fmt.Sprintf("arn:%s:bedrock-agentcore:%s:%s:code-interpreter/%s", types.PartitionOfRegion(region), region, accountID, id)
+		arn = fmt.Sprintf("arn:%s:bedrock-agentcore:%s:%s:code-interpreter-custom/%s", types.PartitionOfRegion(region), region, accountID, id)
 	}
 
 	return output.AWSResource{
