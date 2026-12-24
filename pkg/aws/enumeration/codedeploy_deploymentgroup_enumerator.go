@@ -128,7 +128,7 @@ func (d *deploymentGroupLister) describe(application string, names []string) err
 		}
 		running, notRunning := []string{}, []string{}
 		for _, instance := range d.instances {
-			if !deploysTo(group, instance.Tags) {
+			if !DeploysTo(group, instance.Tags) {
 				continue
 			}
 			arn := fmt.Sprintf("arn:aws:ec2:%s:%s:instance/%s", d.region, d.accountID, aws.ToString(instance.InstanceId))
@@ -194,9 +194,9 @@ func (d *deploymentGroupLister) skip(err error, service, operation string) error
 	return fmt.Errorf("%s in %s: %w", operation, d.region, err)
 }
 
-// deploysTo reports whether a deployment group selects an instance: by its
+// DeploysTo reports whether a deployment group selects an instance: by its
 // Auto Scaling group, or by at least one tag of every tag group.
-func deploysTo(group codedeploytypes.DeploymentGroupInfo, tags []ec2types.Tag) bool {
+func DeploysTo(group codedeploytypes.DeploymentGroupInfo, tags []ec2types.Tag) bool {
 	for _, tag := range tags {
 		if aws.ToString(tag.Key) == autoScalingGroupTag && slices.ContainsFunc(group.AutoScalingGroups, func(g codedeploytypes.AutoScalingGroup) bool {
 			return aws.ToString(g.Name) == aws.ToString(tag.Value)
