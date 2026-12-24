@@ -147,6 +147,7 @@ func (m *AWSGraphModule) collectInputs() error {
 	m.collectAccountAuthorizationDetails(&eg, m.GraphConfig)
 
 	policyCollector := resourcepolicies.New(m.AWSCommonRecon)
+	policyCollector.EmitEmptyPolicies = m.Format == "escalation-solver-v1"
 	regions := m.Regions
 
 	// One AWSConfigProvider and one SkipReport are shared across every resource
