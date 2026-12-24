@@ -49,7 +49,7 @@ func NewEvaluator(gaad *types.AuthorizationAccountDetails, orgPolicies *orgpolic
 		gaad:           gaad,
 		orgPolicies:    orgPolicies,
 		policyData:     pd,
-		evaluator:      iam.NewPolicyEvaluator(pd),
+		evaluator:      newPolicyEvaluator(pd),
 		groupsByName:   groupsByName,
 		policyResolver: escalation.GAADPolicyResolver(gaad),
 	}
@@ -679,7 +679,7 @@ func extractConditionsFromResult(result *iam.EvaluationResult) []Condition {
 			}
 		}
 	}
-	return conditions
+	return append(conditions, unlessDenied(result)...)
 }
 
 // filterRemovedStatements returns a copy of stmts with any matching deny
