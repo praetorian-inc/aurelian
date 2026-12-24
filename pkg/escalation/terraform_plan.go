@@ -129,6 +129,8 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	arnsByAddress := make(map[string]string)
 	for _, resource := range planned {
 		switch resource.Type {
+		case "aws_ecs_cluster":
+			appendTerraformECSCluster(snapshot, resource, opts)
 		case "aws_iam_user":
 			name, ok := knownTerraformIAMName(snapshot, resource)
 			if !ok {
