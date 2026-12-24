@@ -786,7 +786,8 @@ func (ct *CoverageTracker) RecordUnreadPolicy(resource output.AWSResource, err e
 // that is not listed counts as regional. S3 is regional here, because the buckets
 // are listed per scanned region.
 var globalCoverageFlags = []string{
-	"iam_gaad", // iam:GetAccountAuthorizationDetails
+	"iam_gaad",               // iam:GetAccountAuthorizationDetails
+	"role_instance_profiles", // the same call, InstanceProfileList of each role
 }
 
 // MarkPartialScan records that the scan may have left out regions of the account.
