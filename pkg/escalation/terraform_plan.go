@@ -248,6 +248,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			mapping.Coverage(snapshot.CollectionCoverage[opts.AccountID])
 		}
 	}
+	addTerraformDelivery(snapshot, planned, configured, opts)
 
 	if replay, ok := plan.PlannedValues.Outputs[terraformReplayOutput]; ok {
 		applyTerraformReplayOutput(snapshot, replay.Value)
