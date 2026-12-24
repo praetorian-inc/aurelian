@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"sort"
 )
 
@@ -214,9 +215,9 @@ func sortedStatements(s []PolicyStatement) []PolicyStatement {
 		if out[i].Source != out[j].Source {
 			return out[i].Source < out[j].Source
 		}
-		ci, _ := json.Marshal(out[i].Conditions)
-		cj, _ := json.Marshal(out[j].Conditions)
-		return string(ci) < string(cj)
+		ri, _ := json.Marshal(out[i])
+		rj, _ := json.Marshal(out[j])
+		return string(ri) < string(rj)
 	})
 	return out
 }
@@ -300,6 +301,7 @@ func deepCopyConditions(src []Condition) []Condition {
 func deepCopyEntry(e PolicySummaryEntry) PolicySummaryEntry {
 	e.EffectiveStatements = append([]PolicyStatement{}, e.EffectiveStatements...) // [] in JSON, not null
 	for i, s := range e.EffectiveStatements {
+		e.EffectiveStatements[i].NotActions = slices.Clone(s.NotActions)
 		e.EffectiveStatements[i].Conditions = deepCopyConditions(s.Conditions)
 	}
 	return e

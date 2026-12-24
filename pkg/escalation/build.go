@@ -1,8 +1,6 @@
 package escalation
 
 import (
-	"cmp"
-	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -799,6 +797,7 @@ type CoverageTracker struct {
 
 	coverage CollectionCoverage
 	errors   []CollectionError
+	unread   map[unreadPolicyReason]*unreadPolicies
 }
 
 // NewCoverageTracker returns a new tracker with all flags set to false.
@@ -871,16 +870,6 @@ var policySources = map[string]string{
 	"AWS::BedrockAgentCore::RuntimeEndpoint": "bedrock_agentcore_runtime_policies",
 }
 
-// RecordUnreadPolicy records that the resource policy of a resource could not be
-// read. Without it, the resource looks as if it had no policy.
-func (ct *CoverageTracker) RecordUnreadPolicy(resource output.AWSResource, err error) {
-	id := resource.ARN
-	if id == "" {
-		id = resource.ResourceID
-	}
-	ct.RecordError(cmp.Or(policySources[resource.ResourceType], resource.ResourceType), fmt.Sprintf("%s: %v", id, err), resource.Region)
-}
-
 // globalCoverageFlags names, by JSON name, the coverage flags of sources that AWS
 // serves once per account. A scan of a few regions reads them completely. A flag
 // that is not listed counts as regional. S3 is regional here, because the buckets
@@ -916,5 +905,5 @@ func coverageFlagName(field reflect.StructField) string {
 
 // Errors returns any collection errors recorded.
 func (ct *CoverageTracker) Errors() []CollectionError {
-	return ct.errors
+	return slices.Concat(ct.errors, ct.unreadPolicyErrors())
 }
