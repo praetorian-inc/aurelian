@@ -88,7 +88,7 @@ func TestManagedPolicyContent(t *testing.T) {
 		{"effect": "Allow", "action": "iam:*", "resource": "b", "conditions": [`+isMFA+`]},
 		{"effect": "Allow", "action": "s3:*", "resource": "a", "conditions": [`+isMFA+`]},
 		{"effect": "Allow", "action": "s3:*", "resource": "b", "conditions": [`+isMFA+`]},
-		{"effect": "Allow", "action": "NotAction:iam:*", "resource": "*", "conditions": [`+isMFA+`, {"key": "NotResource", "operator": "Unknown", "values": ["c", "d"]}]},
+		{"effect": "Allow", "action": "*", "not_actions": ["iam:*"], "resource": "*", "conditions": [`+isMFA+`, {"key": "NotResource", "operator": "Unknown", "values": ["c", "d"]}]},
 		{"effect": "Deny", "action": "iam:*", "resource": "*"}]}]`, string(data))
 
 	merged, err := MergeModels([]*Model{m, m})
