@@ -444,7 +444,7 @@ func TestCollectAllFactTypes(t *testing.T) {
 		map[string]any{"JobRoleArn": "arn:aws:iam::111:role/batch-job"})
 
 	addResource("bedrock", "AWS::BedrockAgentCore::CodeInterpreter",
-		"arn:aws:bedrock-agentcore:us-east-1:111:code-interpreter/ci", "111", "us-east-1",
+		"arn:aws:bedrock-agentcore:us-east-1:111:code-interpreter-custom/ci", "111", "us-east-1",
 		map[string]any{"ExecutionRoleArn": "arn:aws:iam::111:role/bedrock-exec"})
 
 	addResource("ec2", "AWS::EC2::Instance",
