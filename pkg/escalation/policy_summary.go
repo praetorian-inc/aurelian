@@ -2,6 +2,7 @@ package escalation
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -125,7 +126,7 @@ func indexResourcePolicyGrants(resources store.Map[output.AWSResource]) map[stri
 			if len(principals) == 0 {
 				continue
 			}
-			actions := expandStmtActions(&stmt)
+			actions, notActions := expandStmtActions(&stmt)
 			covered := resourcePolicyScope(r, &stmt)
 			source := fmt.Sprintf("resource_policy:%s", r.ARN)
 
@@ -142,6 +143,7 @@ func indexResourcePolicyGrants(resources store.Map[output.AWSResource]) map[stri
 						grants[principal] = append(grants[principal], PolicyStatement{
 							Effect:     "Allow",
 							Action:     action,
+							NotActions: notActions,
 							Resource:   resource.pattern,
 							Source:     source,
 							Conditions: conditions,
@@ -264,13 +266,43 @@ func originToSource(o PolicyOrigin) string {
 }
 
 // boundaryStatements converts a permission boundary into solver-format statements.
+// A boundary that was not read gives one Allow for everything with a condition
+// that nobody can evaluate, because it may block any of the identity policies.
 func boundaryStatements(gaad *types.AuthorizationAccountDetails, boundary types.ManagedPolicy) []PolicyStatement {
 	stmts := gaad.ResolveManagedPolicyStatements(boundary.PolicyArn)
-	if stmts == nil {
-		return nil
-	}
 	source := fmt.Sprintf("boundary:%s", boundary.PolicyArn)
+	if stmts == nil {
+		return []PolicyStatement{{
+			Effect:     "Allow",
+			Action:     "*",
+			Resource:   "*",
+			Source:     source,
+			Conditions: []Condition{{Key: "content of the permissions boundary", Operator: "Unknown", Values: []string{boundary.PolicyArn}}},
+		}}
+	}
 	return flattenStatements(stmts, source)
+}
+
+// unreadBoundaryErrors reports each permissions boundary that a user or role has
+// and whose content was not read.
+func unreadBoundaryErrors(gaad *types.AuthorizationAccountDetails) []CollectionError {
+	unread := map[string]bool{}
+	check := func(boundary types.ManagedPolicy) {
+		if boundary.PolicyArn != "" && gaad.ResolveManagedPolicyStatements(boundary.PolicyArn) == nil {
+			unread[boundary.PolicyArn] = true
+		}
+	}
+	gaad.Users.Range(func(_ string, user types.UserDetail) bool { check(user.PermissionsBoundary); return true })
+	gaad.Roles.Range(func(_ string, role types.RoleDetail) bool { check(role.PermissionsBoundary); return true })
+
+	var errs []CollectionError
+	for _, policyARN := range slices.Sorted(maps.Keys(unread)) {
+		errs = append(errs, CollectionError{
+			Source: "iam_gaad",
+			Error:  fmt.Sprintf("the content of the permissions boundary %s was not read, so it is not known what it blocks", policyARN),
+		})
+	}
+	return errs
 }
 
 // flattenStatements converts AWS PolicyStatements into the solver's flat format.
@@ -296,7 +328,7 @@ func flattenStatements(stmts *types.PolicyStatementList, source string) []Policy
 			continue
 		}
 
-		actions := expandStmtActions(&stmt)
+		actions, notActions := expandStmtActions(&stmt)
 		resources := expandStmtResources(&stmt)
 		conditions := convertConditions(stmt.Condition)
 
@@ -305,6 +337,7 @@ func flattenStatements(stmts *types.PolicyStatementList, source string) []Policy
 				result = append(result, PolicyStatement{
 					Effect:     normalizeEffect(stmt.Effect),
 					Action:     action,
+					NotActions: notActions,
 					Resource:   resource,
 					Source:     source,
 					Conditions: conditions,
@@ -315,21 +348,16 @@ func flattenStatements(stmts *types.PolicyStatementList, source string) []Policy
 	return result
 }
 
-// expandStmtActions returns all action patterns from a statement.
-// For NotAction, we emit a special "NotAction:..." prefix that the solver
-// understands as an inverse match.
-func expandStmtActions(stmt *types.PolicyStatement) []string {
+// expandStmtActions returns the action patterns of a statement and the patterns
+// that it excludes from them. A NotAction covers every action except its entries.
+func expandStmtActions(stmt *types.PolicyStatement) (actions, notActions []string) {
 	if stmt.Action != nil {
-		return []string(*stmt.Action)
+		return []string(*stmt.Action), nil
 	}
 	if stmt.NotAction != nil {
-		actions := make([]string, len(*stmt.NotAction))
-		for i, a := range *stmt.NotAction {
-			actions[i] = "NotAction:" + a
-		}
-		return actions
+		return []string{"*"}, []string(*stmt.NotAction)
 	}
-	return []string{"*"}
+	return []string{"*"}, nil
 }
 
 // expandStmtResources returns all resource patterns from a statement.

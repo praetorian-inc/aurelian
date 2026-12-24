@@ -208,10 +208,14 @@ func RelationshipFromAWSIAMRelationship(rel output.AWSIAMRelationship) *graph.Re
 	startNode := NodeFromAWSIAMResource(rel.Principal)
 	endNode := endNodeFromAWSResource(rel.Resource)
 	relType := normalizeActionToRelType(rel.Action)
+	properties := map[string]interface{}{"action": rel.Action}
+	if rel.UnreadBoundary != "" {
+		properties["unread_boundary"] = rel.UnreadBoundary
+	}
 
 	return &graph.Relationship{
 		Type:       relType,
-		Properties: map[string]interface{}{"action": rel.Action},
+		Properties: properties,
 		StartNode:  startNode,
 		EndNode:    endNode,
 	}

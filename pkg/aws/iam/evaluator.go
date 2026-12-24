@@ -323,7 +323,7 @@ func (e *PolicyEvaluator) Evaluate(req *EvaluationRequest) (*EvaluationResult, e
 	trustNamesExactArn := false
 
 	// Check if this is an AssumeRole operation on an IAM role (needed for early return check)
-	isAssumeRoleOperation := strings.HasPrefix(req.Action, "sts:AssumeRole") &&
+	isAssumeRoleOperation := strings.HasPrefix(strings.ToLower(req.Action), "sts:assumerole") &&
 		strings.Contains(req.Resource, ":role/")
 
 	if e.policyData.ResourcePolicies != nil {

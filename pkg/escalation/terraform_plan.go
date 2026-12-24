@@ -214,8 +214,10 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			}
 		}
 	}
+	planned = append(planned, instancesOfAutoScalingGroups(snapshot, planned, configured, arnsByAddress)...)
 
 	appendTerraformECSTaskDefinitions(snapshot, plan.ResourceChanges, planned, configured, arnsByAddress, opts)
+	appendTerraformECSExecTasks(snapshot, planned, configured, arnsByAddress, opts)
 	for _, resource := range planned {
 		switch resource.Type {
 		case "aws_iam_user_policy":
@@ -284,7 +286,8 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	}
 	addTerraformDelivery(snapshot, planned, configured, opts)
 
-	orgPolicies, err := terraformOrgPolicies(planned, flattenTerraformResources(plan.PriorState.Values.RootModule), configured, opts.AccountID)
+	parents := terraformAccountParents(snapshot, plan.PlannedValues.Outputs[terraformReplayOutput].Value)
+	orgPolicies, err := terraformOrgPolicies(planned, flattenTerraformResources(plan.PriorState.Values.RootModule), configured, opts.AccountID, parents)
 	if err != nil {
 		return nil, err
 	}
@@ -316,9 +319,9 @@ func addNotebookLifecycleConfig(snapshot *CollectionSnapshot, resource terraform
 }
 
 // glueJobHasActiveTrigger reports whether an activated schedule starts the job.
-// The answer is unknown if a trigger that depends on other jobs starts it, or if
-// a trigger may start it but the plan does not say. A plan leaves out a value
-// that is unknown until apply.
+// The answer is unknown if a trigger that depends on other jobs or on an event
+// starts it, or if a trigger may start it but the plan does not say. A plan leaves
+// out a value that is unknown until apply.
 func glueJobHasActiveTrigger(planned []terraformResource, job terraformResource, name string) (active, known bool) {
 	known = true
 	for _, trigger := range planned {
@@ -330,7 +333,8 @@ func glueJobHasActiveTrigger(planned []terraformResource, job terraformResource,
 		// This activates the trigger even if enabled is false.
 		start, startKnown := trigger.Values["start_on_creation"]
 		started := start == true
-		if (enabledKnown && startKnown && !enabled && !started) || kind == "ON_DEMAND" || kind == "EVENT" {
+		off := enabledKnown && startKnown && !enabled && !started
+		if off && kindKnown && kind != "EVENT" || kind == "ON_DEMAND" { // an event trigger may work without a start
 			continue
 		}
 		starts, startsKnown := glueTriggerStartsJob(trigger, name)

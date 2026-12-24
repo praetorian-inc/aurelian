@@ -64,6 +64,10 @@ type CheckSpecificResult struct {
 	Action   string `json:"action"`
 	Resource string `json:"resource"`
 	Allowed  bool   `json:"allowed"`
+
+	// UnreadBoundary is the ARN of a permissions boundary whose content is not
+	// known. It may still deny an action that is reported as allowed.
+	UnreadBoundary string `json:"unread_boundary,omitempty"`
 }
 
 // VerifyPair is a single (actor, action, resource) triple within a verify_pairs batch.
@@ -85,6 +89,8 @@ type VerifyPairsResultEntry struct {
 	Resource string `json:"resource"`
 	Allowed  bool   `json:"allowed"`
 	Error    string `json:"error,omitempty"`
+
+	UnreadBoundary string `json:"unread_boundary,omitempty"` // as in CheckSpecificResult
 }
 
 // VerifyPairsResult is the result of a "verify_pairs" call.
@@ -108,6 +114,10 @@ type EvaluatorState interface {
 	// LookupPrincipalStatements returns the identity and boundary policy
 	// statements for the given principal ARN. Returns nil slices if not found.
 	LookupPrincipalStatements(principalArn string) (identity, boundary *types.PolicyStatementList)
+
+	// UnreadBoundary returns the ARN of the principal's permissions boundary if
+	// its content is not known, and "" otherwise.
+	UnreadBoundary(principalArn string) string
 
 	// LookupServicePrincipalStatements returns identity statements for a
 	// service principal (e.g. "lambda.amazonaws.com") derived from trust
@@ -197,6 +207,8 @@ func (h *Handler) handleCheckSpecific(req *Request) error {
 		Action:   params.Action,
 		Resource: params.Resource,
 		Allowed:  allowed,
+
+		UnreadBoundary: h.state.UnreadBoundary(params.Actor),
 	})
 }
 
@@ -214,6 +226,8 @@ func (h *Handler) handleVerifyPairs(req *Request) error {
 			Action:   pair.Action,
 			Resource: pair.Resource,
 			Allowed:  allowed,
+
+			UnreadBoundary: h.state.UnreadBoundary(pair.Actor),
 		}
 		if evalErr != nil {
 			entry.Error = evalErr.Error()
