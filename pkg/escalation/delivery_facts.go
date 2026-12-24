@@ -40,7 +40,10 @@ func deliveryFacts(resources store.Map[output.AWSResource]) []StructuralFact {
 			}
 		}
 		// Several mappings can name the same function by different aliases.
-		if fact.From != "" && fact.To != "" && !slices.Contains(facts, fact) {
+		known := slices.ContainsFunc(facts, func(f StructuralFact) bool {
+			return f.Type == fact.Type && f.From == fact.From && f.To == fact.To
+		})
+		if fact.From != "" && fact.To != "" && !known {
 			facts = append(facts, fact)
 		}
 		return true

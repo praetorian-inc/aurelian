@@ -112,8 +112,10 @@ A `docker-compose.yml` is included with credential volume mounts for all three c
 go build -o aurelian .
 
 # SQLite-backed store (for memory-constrained environments)
-go build -tags cache_sqlite -o aurelian .
+go build -tags compute -o aurelian .
 ```
+
+The SQLite-backed store keeps collected data in a folder `aurelian-cache-*` in the temp folder and deletes it when the scan ends. If the process is killed or crashes, delete the folder yourself. Version 1.0.6 and earlier did not delete their files, so also delete old `cache-*.db`, `cache-*.db-wal` and `cache-*.db-shm` files there.
 
 ---
 
