@@ -37,7 +37,9 @@ type CollectionSnapshot struct {
 	Attacker           string                             `json:"attacker,omitempty"`
 	CollectionCoverage map[string]*CollectionCoverage     `json:"collection_coverage,omitempty"`
 	CollectionErrors   []CollectionError                  `json:"collection_errors,omitempty"`
-	Unknowns           []CollectionUnknown                `json:"unknowns,omitempty"`
+	// OIDCProviders is null when the providers were not collected.
+	OIDCProviders []types.OIDCProvider `json:"oidc_providers"`
+	Unknowns      []CollectionUnknown  `json:"unknowns,omitempty"`
 }
 
 // LoadCollectionSnapshot decodes and validates an offline collector replay.
@@ -76,6 +78,7 @@ func (s *CollectionSnapshot) Assemble() (*Model, error) {
 		Attacker:           s.Attacker,
 		CollectionCoverage: s.CollectionCoverage,
 		CollectionErrors:   s.CollectionErrors,
+		OIDCProviders:      s.OIDCProviders,
 	})
 }
 

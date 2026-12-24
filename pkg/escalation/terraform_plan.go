@@ -61,13 +61,18 @@ type terraformConfigResource struct {
 }
 
 type terraformExpression struct {
-	References []string `json:"references"`
+	References []string                         `json:"references"`
+	Blocks     []map[string]terraformExpression `json:"-"`
 }
 
-// UnmarshalJSON skips nested blocks, which Terraform encodes as arrays of
-// expression maps. Only top-level references are resolved.
+// UnmarshalJSON keeps nested blocks, which Terraform encodes as arrays of
+// expression maps, in Blocks. It ignores arrays of another shape.
 func (e *terraformExpression) UnmarshalJSON(data []byte) error {
 	if len(data) > 0 && data[0] == '[' {
+		var blocks []map[string]terraformExpression
+		if json.Unmarshal(data, &blocks) == nil {
+			e.Blocks = blocks
+		}
 		return nil
 	}
 	type plain terraformExpression
@@ -119,6 +124,8 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 		Version:  CollectionSnapshotVersion,
 		GAAD:     gaad,
 		Attacker: opts.Attacker,
+		// The plan is the whole account: no provider is a known answer.
+		OIDCProviders: []types.OIDCProvider{},
 		CollectionCoverage: map[string]*CollectionCoverage{
 			opts.AccountID: {IAMGAAD: true},
 		},
@@ -127,6 +134,8 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	arnsByAddress := make(map[string]string)
 	for _, resource := range planned {
 		switch resource.Type {
+		case "aws_ecs_cluster":
+			appendTerraformECSCluster(snapshot, resource, opts)
 		case "aws_iam_user":
 			name, ok := knownTerraformIAMName(snapshot, resource)
 			if !ok {
@@ -193,20 +202,26 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			if err := appendTerraformInlinePolicy(snapshot, resource, "user"); err != nil {
 				return nil, err
 			}
+		case "aws_codedeploy_deployment_group":
+			appendTerraformDeploymentGroup(snapshot, resource, configured, planned, opts)
 		case "aws_iam_role_policy":
 			if err := appendTerraformInlinePolicy(snapshot, resource, "role"); err != nil {
 				return nil, err
 			}
+		case "aws_bedrockagentcore_code_interpreter":
+			appendTerraformCodeInterpreter(snapshot, resource, configured[resource.Address], arnsByAddress, opts)
 		case "aws_iam_group_policy":
 			if err := appendTerraformInlinePolicy(snapshot, resource, "group"); err != nil {
 				return nil, err
 			}
 		case "aws_instance":
 			appendTerraformInstance(snapshot, resource, configured[resource.Address], opts)
+		case "aws_athena_workgroup":
+			appendTerraformAthenaWorkgroup(snapshot, resource, configured, arnsByAddress, opts)
 		case "aws_iam_group", "aws_iam_policy":
 			// Complete after the first pass.
 		default:
-			if !applyTerraformIAMState(snapshot, resource, configured[resource.Address], arnsByAddress) && isIAMResource(resource) {
+			if !applyTerraformIAMState(snapshot, resource, configured[resource.Address], arnsByAddress, opts.Partition) && isIAMResource(resource) {
 				appendTerraformUnknown(snapshot, resource.Address, "type", "IAM resource type "+resource.Type+" is not supported")
 			}
 		}
@@ -230,7 +245,11 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 				snapshot.Unknowns = append(snapshot.Unknowns, CollectionUnknown{Address: resource.Address, Field: mapping.RoleField, Reason: "role value and referenced ARN are unknown after plan", SecurityCritical: true})
 				continue
 			}
-			snapshot.Resources = append(snapshot.Resources, output.AWSResource{ResourceType: mapping.AWSResourceType, ResourceID: name, ARN: resourceARN, AccountRef: opts.AccountID, Region: opts.Region, Properties: map[string]any{mapping.RoleProperty: roleARN}})
+			properties := map[string]any{mapping.RoleProperty: roleARN}
+			if resource.Type == "aws_sagemaker_notebook_instance" {
+				addNotebookLifecycleConfig(snapshot, resource, configured[resource.Address], properties)
+			}
+			snapshot.Resources = append(snapshot.Resources, output.AWSResource{ResourceType: mapping.AWSResourceType, ResourceID: name, ARN: resourceARN, AccountRef: opts.AccountID, Region: opts.Region, Properties: properties})
 			mapping.Coverage(snapshot.CollectionCoverage[opts.AccountID])
 		}
 	}
@@ -239,7 +258,24 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 		applyTerraformReplayOutput(snapshot, replay.Value)
 	}
 
+	coverage := snapshot.CollectionCoverage[opts.AccountID]
+	coverage.SSMManagedInstances = coverage.EC2InstanceProfiles && managedNodesKnown(gaad, snapshot.Resources)
+
 	return snapshot, nil
+}
+
+// addNotebookLifecycleConfig copies the configuration's name. A plan writes an
+// unset name as null and leaves out a name that is unknown until apply.
+func addNotebookLifecycleConfig(snapshot *CollectionSnapshot, resource terraformResource, config terraformConfigResource, properties map[string]any) {
+	const field = "lifecycle_config_name"
+	if name := stringValue(resource.Values, field); name != "" {
+		properties["NotebookInstanceLifecycleConfigName"] = name
+		return
+	}
+	_, planned := resource.Values[field]
+	if _, configured := config.Expressions[field]; configured && !planned {
+		appendTerraformUnknown(snapshot, resource.Address, field, "lifecycle configuration is unknown after plan")
+	}
 }
 
 // terraformInstanceIDTag names the instance ID to assume in a plan, because EC2
