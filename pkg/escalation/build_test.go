@@ -723,11 +723,20 @@ func TestCollectStructuralFacts_GlueJobRoleNameThatWasNotCollected(t *testing.T)
 
 // Only a Spark session runs code as the role of its workgroup. A SQL workgroup
 // uses the role for Identity Center users instead.
-func TestCollectStructuralFacts_AthenaRoleNeedsSpark(t *testing.T) {
-	for engine, want := range map[string]int{
-		"PySpark engine version 3": 1,
-		"Apache Spark version 3.5": 1,
-		"Athena engine version 3":  0,
+func TestCollectStructuralFacts_AthenaEngine(t *testing.T) {
+	const with, without = FactAthenaWithSparkConnect, FactAthenaWithoutSparkConnect
+	for engine, want := range map[string][]StructuralFactType{
+		"PySpark engine version 3":   {FactAthenaWorkgroupRole, without},
+		"Apache Spark version 3.4":   {FactAthenaWorkgroupRole, without},
+		"Apache Spark version 3.5":   {FactAthenaWorkgroupRole, with},
+		"Apache Spark version 3.5.6": {FactAthenaWorkgroupRole, with},
+		"Apache Spark version 3.10":  {FactAthenaWorkgroupRole, with},
+		"Apache Spark version 4.0":   {FactAthenaWorkgroupRole, with},
+		"Apache Spark version 4":     {FactAthenaWorkgroupRole},
+		"PySpark engine version 4":   {FactAthenaWorkgroupRole},
+		"":                           {FactAthenaWorkgroupRole},
+		"Athena engine version 3":    nil,
+		"AUTO":                       nil,
 	} {
 		resources := store.NewMap[output.AWSResource]()
 		resources.Set("wg", output.AWSResource{
@@ -735,8 +744,14 @@ func TestCollectStructuralFacts_AthenaRoleNeedsSpark(t *testing.T) {
 			ARN:          "wg",
 			Properties:   map[string]any{"ExecutionRole": "arn:aws:iam::111111111111:role/R", "EngineVersion": engine},
 		})
-		gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil)
-		assert.Len(t, CollectStructuralFacts(gaad, resources), want, engine)
+		var got []StructuralFactType
+		for _, fact := range CollectStructuralFacts(types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil), resources) {
+			got = append(got, fact.Type)
+			if fact.Type != FactAthenaWorkgroupRole {
+				assert.Equal(t, StructuralFact{Type: fact.Type, From: "wg", To: "wg", Confidence: 1}, fact, engine)
+			}
+		}
+		assert.ElementsMatch(t, want, got, engine)
 	}
 }
 
