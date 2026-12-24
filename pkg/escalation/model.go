@@ -253,6 +253,7 @@ const (
 	FactGlueJobWithoutActiveTrigger StructuralFactType = "glue_job_without_active_trigger"
 	FactTrustRelationship      StructuralFactType = "trust_relationship"
 	FactAppRunnerServiceRole   StructuralFactType = "apprunner_service_role"
+	FactTrustDenied            StructuralFactType = "trust_denied"
 	FactServiceTrust           StructuralFactType = "service_trust"
 	// Stack that can be updated to its service role.
 	FactCloudFormationStackRole StructuralFactType = "cloudformation_stack_role"
@@ -293,6 +294,8 @@ type StructuralFact struct {
 	From       string             `json:"from"`
 	To         string             `json:"to"`
 	Confidence float64            `json:"confidence,omitempty"`
+	// Conditions of the policy statement behind the fact. All must hold.
+	Conditions []Condition `json:"conditions,omitempty"`
 }
 
 // ResourcePolicy holds a resource-based IAM policy attached to a specific resource.
