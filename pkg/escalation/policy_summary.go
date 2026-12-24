@@ -276,25 +276,10 @@ func boundaryStatements(gaad *types.AuthorizationAccountDetails, boundary types.
 			Action:     "*",
 			Resource:   "*",
 			Source:     source,
-			Conditions: []Condition{unreadBoundaryCondition(boundary.PolicyArn)},
+			Conditions: []Condition{{Key: "content of the permissions boundary", Operator: "Unknown", Values: []string{boundary.PolicyArn}}},
 		}}
 	}
 	return flattenStatements(stmts, source)
-}
-
-func unreadBoundaryCondition(policyARN string) Condition {
-	return Condition{Key: "content of the permissions boundary", Operator: "Unknown", Values: []string{policyARN}}
-}
-
-// UnreadBoundary returns a condition that nobody can evaluate if the user or role
-// has a permissions boundary whose content was not read, and nil otherwise.
-func UnreadBoundary(gaad *types.AuthorizationAccountDetails, principalARN string) *Condition {
-	boundary := gaad.UnreadBoundary(principalARN)
-	if boundary == "" {
-		return nil
-	}
-	condition := unreadBoundaryCondition(boundary)
-	return &condition
 }
 
 // unreadBoundaryErrors reports each permissions boundary that a user or role has
