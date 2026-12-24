@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	awsarn "github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/aws/aws-sdk-go-v2/service/codebuild"
 	codebuildtypes "github.com/aws/aws-sdk-go-v2/service/codebuild/types"
@@ -77,47 +78,33 @@ func (l *CodeBuildEnumerator) listInRegion(region string, out *pipeline.P[output
 	}
 	client := codebuild.NewFromConfig(*cfg)
 
-	// Step 1: list project names
-	var projectNames []string
-	listInput := &codebuild.ListProjectsInput{}
-	for {
-		resp, err := client.ListProjects(context.Background(), listInput)
+	// Each page is described before the next one is listed, so a failed page does
+	// not drop the earlier ones.
+	paginator := codebuild.NewListProjectsPaginator(client, &codebuild.ListProjectsInput{})
+	for paginator.HasMorePages() {
+		page, err := paginator.NextPage(context.Background())
 		if err != nil {
 			return l.skip("ListProjects", region, err)
 		}
-		projectNames = append(projectNames, resp.Projects...)
-		if resp.NextToken == nil {
-			break
-		}
-		listInput.NextToken = resp.NextToken
-	}
-
-	if len(projectNames) == 0 {
-		return nil
-	}
-
-	// Step 2: batch get project details (max 100 per call)
-	for batch := range slices.Chunk(projectNames, 100) {
-		resp, err := client.BatchGetProjects(context.Background(), &codebuild.BatchGetProjectsInput{
-			Names: batch,
-		})
-		if err != nil {
-			if op := ClassifySkippable(err, "codebuild", "BatchGetProjects", region); op != nil {
-				l.skipReport.Record(*op)
-				continue // one skipped batch says nothing about the others
+		// BatchGetProjects accepts at most 100 names per call.
+		for batch := range slices.Chunk(page.Projects, 100) {
+			resp, err := client.BatchGetProjects(context.Background(), &codebuild.BatchGetProjectsInput{
+				Names: batch,
+			})
+			if err != nil {
+				if op := ClassifySkippable(err, "codebuild", "BatchGetProjects", region); op != nil {
+					l.skipReport.Record(*op)
+					continue // one skipped batch says nothing about the others
+				}
+				return fmt.Errorf("codebuild BatchGetProjects in %s: %w", region, err)
 			}
-			return fmt.Errorf("codebuild BatchGetProjects in %s: %w", region, err)
-		}
-
-		for _, project := range resp.Projects {
-			if project.Arn == nil {
-				continue
+			for _, project := range resp.Projects {
+				if project.Arn != nil {
+					out.Send(buildCodeBuildResource(project, region))
+				}
 			}
-
-			out.Send(buildCodeBuildResource(project, region))
 		}
 	}
-
 	return nil
 }
 
@@ -141,7 +128,7 @@ func buildCodeBuildResource(project codebuildtypes.Project, region string) outpu
 		ARN:          *project.Arn,
 		Region:       region,
 		AccountRef:   parsed.AccountID,
-		DisplayName:  stringVal(project.Name),
+		DisplayName:  aws.ToString(project.Name),
 		Properties:   props,
 		LastModified: project.LastModified,
 	}
@@ -154,11 +141,4 @@ func (l *CodeBuildEnumerator) skip(operation, region string, err error) error {
 		return nil
 	}
 	return fmt.Errorf("codebuild %s in %s: %w", operation, region, err)
-}
-
-func stringVal(s *string) string {
-	if s == nil {
-		return ""
-	}
-	return *s
 }

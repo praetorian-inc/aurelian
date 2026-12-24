@@ -132,3 +132,22 @@ func TestCodeBuildEnumerator_OtherErrorsAreReturned(t *testing.T) {
 		})
 	}
 }
+
+func TestCodeBuildEnumerator_FailedPageKeepsTheEarlierOnes(t *testing.T) {
+	fake := newFakeAWS(t)
+	fake.on("ListProjects", func(body string) fakeAWSResponse {
+		if strings.Contains(body, "second") {
+			return fakeAWSResponse{http.StatusBadRequest, jsonError("AccessDeniedException")}
+		}
+		return fakeAWSResponse{http.StatusOK, `{"projects":["build"],"nextToken":"second"}`}
+	})
+	fake.reply("BatchGetProjects", testCodeBuildProject)
+	enumerator, report := newTestCodeBuildEnumerator(fake)
+
+	resources, err := collectFakeResources(t, func(out *pipeline.P[output.AWSResource]) error {
+		return enumerator.List("AWS::CodeBuild::Project", out)
+	})
+	require.NoError(t, err)
+	assert.Len(t, resources, 1)
+	assertSkipRecorded(t, report, "codebuild", "ListProjects", "us-east-1", "AccessDeniedException")
+}
