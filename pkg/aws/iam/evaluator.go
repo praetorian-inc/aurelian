@@ -143,6 +143,9 @@ type EvaluationRequest struct {
 
 // EvaluationResult represents the final evaluation outcome
 type EvaluationResult struct {
+	// UndecidedDenies are the conditions of each Deny that may apply. They are empty
+	// unless KeepUndecidedDenies was called.
+	UndecidedDenies    []types.Condition
 	Allowed            bool
 	PolicyResult       *PolicyResult
 	EvaluationDetails  string
@@ -155,6 +158,8 @@ type EvaluationResult struct {
 // PolicyEvaluator handles AWS IAM policy evaluation
 type PolicyEvaluator struct {
 	policyData *PolicyData
+
+	keepUndecidedDenies bool // see KeepUndecidedDenies
 }
 
 // NewPolicyEvaluator creates a new policy evaluator instance
@@ -201,6 +206,8 @@ func (e *PolicyEvaluator) Evaluate(req *EvaluationRequest) (*EvaluationResult, e
 		}
 		return denyResult, nil
 	}
+
+	result.UndecidedDenies = denyResult.UndecidedDenies
 
 	// 2a. Evaluate parent RCPs if present
 	parentRcps := e.policyData.OrgPolicies.GetMergedParentRcpsForTarget(req.Context.ResourceAccount)
@@ -438,6 +445,9 @@ func (e *PolicyEvaluator) evaluatePolicyType(action, resource string, ctx *Reque
 
 	for _, statement := range *statements {
 		eval := evaluateStatement(&statement, action, resource, ctx)
+		if e.keepUndecidedDenies {
+			settleDeny(eval, &statement, ctx)
+		}
 		evals = append(evals, eval)
 	}
 
@@ -487,6 +497,9 @@ func (e *PolicyEvaluator) checkExplicitDenies(req *EvaluationRequest) (*Evaluati
 					result.EvaluationDetails = fmt.Sprintf("Explicitly denied by %s", policy.evalType)
 					return result, nil
 				}
+				if eval.UndecidedDeny != nil {
+					result.UndecidedDenies = append(result.UndecidedDenies, *eval.UndecidedDeny)
+				}
 			}
 		}
 	}
@@ -505,6 +518,9 @@ func (e *PolicyEvaluator) checkExplicitDenies(req *EvaluationRequest) (*Evaluati
 					result.Allowed = false
 					result.EvaluationDetails = "Explicitly denied by resource-based policy"
 					return result, nil
+				}
+				if eval.UndecidedDeny != nil {
+					result.UndecidedDenies = append(result.UndecidedDenies, *eval.UndecidedDeny)
 				}
 			}
 		}
@@ -622,13 +638,14 @@ func trustNamesExactPrincipalArn(statements *types.PolicyStatementList, principa
 }
 
 type StatementEvaluation struct {
-	ExplicitAllow       bool           // Statement matched and explicitly allows
-	ExplicitDeny        bool           // Statement matched and explicitly denies
-	ImplicitDeny        bool           // Default deny or criteria didn't match
-	MatchedAction       bool           // For debugging - did action/notAction match
-	MatchedResource     bool           // For debugging - did resource/notResource match
-	MatchedPrincipal    bool           // For debugging - did principal match
-	ConditionEvaluation *ConditionEval // Detailed condition evaluation results
+	UndecidedDeny       *types.Condition // Of a Deny that may apply, see KeepUndecidedDenies
+	ExplicitAllow       bool             // Statement matched and explicitly allows
+	ExplicitDeny        bool             // Statement matched and explicitly denies
+	ImplicitDeny        bool             // Default deny or criteria didn't match
+	MatchedAction       bool             // For debugging - did action/notAction match
+	MatchedResource     bool             // For debugging - did resource/notResource match
+	MatchedPrincipal    bool             // For debugging - did principal match
+	ConditionEvaluation *ConditionEval   // Detailed condition evaluation results
 	Origin              string
 }
 
