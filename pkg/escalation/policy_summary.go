@@ -1,6 +1,7 @@
 package escalation
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"slices"
@@ -276,10 +277,27 @@ func boundaryStatements(gaad *types.AuthorizationAccountDetails, boundary types.
 			Action:     "*",
 			Resource:   "*",
 			Source:     source,
-			Conditions: []Condition{{Key: "content of the permissions boundary", Operator: "Unknown", Values: []string{boundary.PolicyArn}}},
+			Conditions: []Condition{unreadBoundaryCondition(boundary.PolicyArn)},
 		}}
 	}
 	return flattenStatements(stmts, source)
+}
+
+func unreadBoundaryCondition(policyARN string) Condition {
+	return Condition{Key: "content of the permissions boundary", Operator: "Unknown", Values: []string{policyARN}}
+}
+
+// UnreadBoundary returns a condition that nobody can evaluate if the user or role
+// has a permissions boundary whose content was not read, and nil otherwise.
+func UnreadBoundary(gaad *types.AuthorizationAccountDetails, principalARN string) *Condition {
+	user, _ := gaad.Users.Get(principalARN)
+	role, _ := gaad.Roles.Get(principalARN)
+	boundary := cmp.Or(user.PermissionsBoundary.PolicyArn, role.PermissionsBoundary.PolicyArn)
+	if boundary == "" || gaad.ResolveManagedPolicyStatements(boundary) != nil {
+		return nil
+	}
+	condition := unreadBoundaryCondition(boundary)
+	return &condition
 }
 
 // unreadBoundaryErrors reports each permissions boundary that a user or role has

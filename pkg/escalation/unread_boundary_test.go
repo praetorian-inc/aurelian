@@ -78,3 +78,26 @@ func TestAssemble_UnreadBoundary(t *testing.T) {
 		assert.Contains(t, m.CollectionErrors[i].Error, arn)
 	}
 }
+
+func TestAssemble_UnreadBoundaryInEvaluatedTriples(t *testing.T) {
+	const unread = "arn:aws:iam::111111111111:policy/unread"
+	limited := types.RoleDetail{Arn: "arn:aws:iam::111111111111:role/limited", RoleName: "limited", PermissionsBoundary: types.ManagedPolicy{PolicyArn: unread}}
+	free := types.RoleDetail{Arn: "arn:aws:iam::111111111111:role/free", RoleName: "free"}
+	relationships := store.NewMap[output.AWSIAMRelationship]()
+	for _, role := range []types.RoleDetail{limited, free} {
+		relationships.Set(role.Arn, output.AWSIAMRelationship{
+			Principal: output.AWSIAMResource{AWSResource: output.AWSResource{ARN: role.Arn}}, Action: "iam:PassRole", Resource: output.AWSResource{ARN: free.Arn}})
+	}
+
+	m, err := Assemble(AssembleInput{
+		GAAD:      types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{limited, free}, nil),
+		Resources: store.NewMap[output.AWSResource](), Relationships: relationships, PermissionFormat: "evaluated_triples",
+	})
+	require.NoError(t, err)
+
+	assert.ElementsMatch(t, []EvaluatedTriple{
+		{Principal: limited.Arn, Action: "iam:PassRole", Target: free.Arn, Allowed: true, Conditions: []Condition{unreadBoundaryCondition(unread)}},
+		{Principal: free.Arn, Action: "iam:PassRole", Target: free.Arn, Allowed: true},
+	}, m.PermissionSource.Triples)
+	assert.Len(t, m.CollectionErrors, 1)
+}

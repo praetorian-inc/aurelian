@@ -25,6 +25,8 @@ type GaadState struct {
 type principalStatements struct {
 	identity *types.PolicyStatementList
 	boundary *types.PolicyStatementList
+
+	unreadBoundary string // ARN of a boundary whose content is not in the GAAD
 }
 
 // NewGaadState builds a GaadState from the authorization account details.
@@ -76,6 +78,13 @@ func NewGaadState(gaad *types.AuthorizationAccountDetails, orgPolicies *orgpolic
 		return nil
 	}
 
+	unreadBoundary := func(boundary types.ManagedPolicy) string {
+		if _, ok := policyDocs[boundary.PolicyArn]; ok {
+			return ""
+		}
+		return boundary.PolicyArn
+	}
+
 	// Pre-index group policies by group name
 	groupStatements := make(map[string]types.PolicyStatementList)
 	gaad.Groups.Range(func(_ string, g types.GroupDetail) bool {
@@ -117,6 +126,8 @@ func NewGaadState(gaad *types.AuthorizationAccountDetails, orgPolicies *orgpolic
 		s.principals[u.Arn] = principalStatements{
 			identity: idPtr,
 			boundary: collectBoundary(u.PermissionsBoundary),
+
+			unreadBoundary: unreadBoundary(u.PermissionsBoundary),
 		}
 		return true
 	})
@@ -140,6 +151,8 @@ func NewGaadState(gaad *types.AuthorizationAccountDetails, orgPolicies *orgpolic
 		s.principals[r.Arn] = principalStatements{
 			identity: idPtr,
 			boundary: collectBoundary(r.PermissionsBoundary),
+
+			unreadBoundary: unreadBoundary(r.PermissionsBoundary),
 		}
 
 		// Index service principals from the role's trust policy.
@@ -183,6 +196,10 @@ func (s *GaadState) LookupPrincipalStatements(principalArn string) (identity, bo
 		return nil, nil
 	}
 	return p.identity, p.boundary
+}
+
+func (s *GaadState) UnreadBoundary(principalArn string) string {
+	return s.principals[principalArn].unreadBoundary
 }
 
 func (s *GaadState) LookupServicePrincipalStatements(servicePrincipal string) *types.PolicyStatementList {

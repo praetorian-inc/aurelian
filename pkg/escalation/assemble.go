@@ -110,7 +110,7 @@ func Assemble(in AssembleInput) (*Model, error) {
 		slog.Warn("evaluated_triples does not cover resources that do not exist yet, so paths that create a resource, such as a new Lambda function, are missed. Use policy_summary to find them")
 		m.PermissionSource = PermissionSource{
 			Type:    PermSourceEvaluatedTriples,
-			Triples: collectEvaluatedTriples(in.Relationships),
+			Triples: collectEvaluatedTriples(in.Relationships, in.GAAD),
 		}
 	default: // "policy_summary" is the default
 		m.PermissionSource = PermissionSource{
@@ -158,19 +158,24 @@ func resolveAttacker(attacker string) string {
 }
 
 // collectEvaluatedTriples converts the analyzer's AWSIAMRelationship edges
-// into solver-format EvaluatedTriple entries.
-func collectEvaluatedTriples(relationships store.Map[output.AWSIAMRelationship]) []EvaluatedTriple {
+// into solver-format EvaluatedTriple entries. The analyzer ignores a permissions
+// boundary that was not read, so such a principal gets a condition.
+func collectEvaluatedTriples(relationships store.Map[output.AWSIAMRelationship], gaad *types.AuthorizationAccountDetails) []EvaluatedTriple {
 	if relationships.Len() == 0 {
 		return nil
 	}
 	var triples []EvaluatedTriple
 	relationships.Range(func(_ string, rel output.AWSIAMRelationship) bool {
-		triples = append(triples, EvaluatedTriple{
+		triple := EvaluatedTriple{
 			Principal: rel.Principal.ARN,
 			Action:    rel.Action,
 			Target:    rel.Resource.ARN,
 			Allowed:   true, // relationships are pre-filtered to allowed-only
-		})
+		}
+		if condition := UnreadBoundary(gaad, rel.Principal.ARN); condition != nil {
+			triple.Conditions = []Condition{*condition}
+		}
+		triples = append(triples, triple)
 		return true
 	})
 	return triples

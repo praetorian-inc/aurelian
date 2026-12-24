@@ -88,7 +88,7 @@ func (e *Evaluator) checkWithStatements(principal, action, target string, identi
 		return &CheckResponse{Result: "denied", ResourceConstraint: nil}, nil
 	}
 
-	conditions := extractConditionsFromResult(result)
+	conditions := append(extractConditionsFromResult(result), e.unreadBoundary(principal)...)
 	return &CheckResponse{
 		Result:             "allowed",
 		Conditions:         conditions,
@@ -534,7 +534,7 @@ func (e *Evaluator) CheckAnyTarget(principal, action string) (*CheckResponse, er
 
 	return &CheckResponse{
 		Result:             "allowed",
-		Conditions:         nil,
+		Conditions:         e.unreadBoundary(principal),
 		ResourceConstraint: constraint,
 	}, nil
 }
@@ -581,7 +581,7 @@ func (e *Evaluator) CheckCounterfactual(principal, action, target string, remove
 		return &CheckResponse{Result: "denied", ResourceConstraint: nil}, nil
 	}
 
-	conditions := extractConditionsFromResult(result)
+	conditions := append(extractConditionsFromResult(result), e.unreadBoundary(principal)...)
 	return &CheckResponse{
 		Result:             "allowed",
 		Conditions:         conditions,
@@ -629,6 +629,15 @@ func (e *Evaluator) resolveBoundary(boundary types.ManagedPolicy) *types.PolicyS
 		return nil
 	}
 	return e.policyResolver(boundary.PolicyArn)
+}
+
+// unreadBoundary returns the condition for a permissions boundary that was not read.
+// The evaluation ignores such a boundary, although it may deny the action.
+func (e *Evaluator) unreadBoundary(principal string) []Condition {
+	if condition := escalation.UnreadBoundary(e.gaad, principal); condition != nil {
+		return []Condition{{Key: condition.Key, Operator: condition.Operator, Values: condition.Values}}
+	}
+	return nil
 }
 
 func (e *Evaluator) buildRequestContext(principalArn, resourceArn string) *iam.RequestContext {
