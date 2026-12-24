@@ -760,31 +760,10 @@ func (e *Evaluator) ListGrants() (*ListGrantsResponse, error) {
 }
 
 // flattenToGrantStatements converts policy statements into the list_grants
-// response format. Each (action, resource) pair becomes a separate entry.
-// Conditions are omitted — the index only needs effect/action/resource.
+// response format. The caller plans with them, so a Deny must not seem wider than
+// it is: exclusions and conditions stay.
 func flattenToGrantStatements(stmts types.PolicyStatementList) []ListGrantsStatement {
-	var result []ListGrantsStatement
-	for _, stmt := range stmts {
-		actions := stmtActions(&stmt)
-		resources := stmtResources(&stmt)
-		effect := "Allow"
-		if strings.EqualFold(stmt.Effect, "Deny") {
-			effect = "Deny"
-		}
-		for _, action := range actions {
-			for _, resource := range resources {
-				result = append(result, ListGrantsStatement{
-					Effect:   effect,
-					Action:   action,
-					Resource: resource,
-				})
-			}
-		}
-	}
-	if result == nil {
-		result = []ListGrantsStatement{}
-	}
-	return result
+	return append([]ListGrantsStatement{}, escalation.FlattenStatements(&stmts)...)
 }
 
 func stmtActions(stmt *types.PolicyStatement) []string {
