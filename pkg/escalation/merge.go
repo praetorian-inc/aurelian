@@ -52,10 +52,13 @@ func MergeModels(models []*Model) (*Model, error) {
 		}
 	}
 
+	// Lists that are always written start empty: the solver rejects null.
 	merged := &Model{
-		Version: version,
-		Goal:    models[0].Goal,
-		Config:  copySolverConfig(models[0].Config),
+		Version:          version,
+		Goal:             models[0].Goal,
+		Config:           copySolverConfig(models[0].Config),
+		Principals:       []Principal{},
+		PermissionSource: PermissionSource{Entries: []PolicySummaryEntry{}, Triples: []EvaluatedTriple{}},
 	}
 
 	seenAccounts := make(map[string]bool)
@@ -108,7 +111,7 @@ func MergeModels(models []*Model) (*Model, error) {
 			merged.Resources = append(merged.Resources, r)
 		}
 
-		merged.StructuralFacts = append(merged.StructuralFacts, m.StructuralFacts...)
+		merged.StructuralFacts = append(merged.StructuralFacts, deepCopyFacts(m.StructuralFacts)...)
 
 		for _, rp := range m.ResourcePolicies {
 			if seenResourcePolicies[rp.Resource] {
@@ -129,7 +132,7 @@ func MergeModels(models []*Model) (*Model, error) {
 			for _, e := range m.PermissionSource.Entries {
 				if seenEntries[e.Principal] {
 					if existing := findEntry(merged.PermissionSource.Entries, e.Principal); existing != nil {
-						if !statementsEqual(existing.EffectiveStatements, e.EffectiveStatements) {
+						if !statementsEqual(existing.EffectiveStatements, deepCopyEntry(e).EffectiveStatements) {
 							slog.Warn("MergeModels: duplicate entry with divergent statements, keeping first-seen",
 								"principal", e.Principal,
 								"first_statements", len(existing.EffectiveStatements),
@@ -289,13 +292,13 @@ func deepCopyConditions(src []Condition) []Condition {
 	out := make([]Condition, len(src))
 	for i, c := range src {
 		out[i] = c
-		out[i].Values = append([]string(nil), c.Values...)
+		out[i].Values = append([]string{}, c.Values...) // [] in JSON, not null
 	}
 	return out
 }
 
 func deepCopyEntry(e PolicySummaryEntry) PolicySummaryEntry {
-	e.EffectiveStatements = append([]PolicyStatement(nil), e.EffectiveStatements...)
+	e.EffectiveStatements = append([]PolicyStatement{}, e.EffectiveStatements...) // [] in JSON, not null
 	for i, s := range e.EffectiveStatements {
 		e.EffectiveStatements[i].Conditions = deepCopyConditions(s.Conditions)
 	}
@@ -305,6 +308,14 @@ func deepCopyEntry(e PolicySummaryEntry) PolicySummaryEntry {
 func deepCopyTriple(t EvaluatedTriple) EvaluatedTriple {
 	t.Conditions = deepCopyConditions(t.Conditions)
 	return t
+}
+
+func deepCopyFacts(facts []StructuralFact) []StructuralFact {
+	out := append([]StructuralFact(nil), facts...)
+	for i := range out {
+		out[i].Conditions = deepCopyConditions(out[i].Conditions)
+	}
+	return out
 }
 
 func orMergeCoverage(dst, src *CollectionCoverage) {
@@ -345,9 +356,9 @@ func copyModel(m *Model) *Model {
 	for i, a := range m.Accounts {
 		out.Accounts[i] = deepCopyAccount(a)
 	}
-	out.Principals = append([]Principal(nil), m.Principals...)
+	out.Principals = append([]Principal{}, m.Principals...)
 	out.Resources = append([]Resource(nil), m.Resources...)
-	out.StructuralFacts = append([]StructuralFact(nil), m.StructuralFacts...)
+	out.StructuralFacts = deepCopyFacts(m.StructuralFacts)
 	out.ResourcePolicies = make([]ResourcePolicy, len(m.ResourcePolicies))
 	for i, rp := range m.ResourcePolicies {
 		out.ResourcePolicies[i] = deepCopyResourcePolicy(rp)

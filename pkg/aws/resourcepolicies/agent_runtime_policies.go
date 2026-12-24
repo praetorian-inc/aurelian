@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	bedrockcc "github.com/aws/aws-sdk-go-v2/service/bedrockagentcorecontrol"
@@ -18,10 +19,15 @@ import (
 // EmitEmptyPolicies is set. AWS checks both policies: to invoke a
 // runtime from another account, both must allow it.
 func (c *ResourcePolicyCollector) CollectAgentRuntime(runtime output.AWSResource, out *pipeline.P[output.AWSResource]) error {
+	fail := func(resource output.AWSResource, err error) {
+		slog.Warn("fetching resource policy, skipping resource",
+			"resource", resource.ResourceID, "type", resource.ResourceType, "error", err)
+		c.recordFailure(resource, err)
+	}
 	return c.crossRegionActor.ActInRegion(runtime.Region, func() error {
 		awsCfg, err := c.configProvider.GetAWSConfig(runtime.Region)
 		if err != nil {
-			c.recordFailure(runtime, err)
+			fail(runtime, err)
 			return nil
 		}
 		ctx := context.Background()
@@ -31,7 +37,7 @@ func (c *ResourcePolicyCollector) CollectAgentRuntime(runtime output.AWSResource
 		for pages := bedrockcc.NewListAgentRuntimeEndpointsPaginator(client, &bedrockcc.ListAgentRuntimeEndpointsInput{AgentRuntimeId: &runtime.ResourceID}); pages.HasMorePages(); {
 			page, err := pages.NextPage(ctx)
 			if err != nil {
-				c.recordFailure(runtime, fmt.Errorf("list runtime endpoints: %w", err))
+				fail(runtime, fmt.Errorf("list runtime endpoints: %w", err))
 				break
 			}
 			for _, endpoint := range page.RuntimeEndpoints {
@@ -45,7 +51,7 @@ func (c *ResourcePolicyCollector) CollectAgentRuntime(runtime output.AWSResource
 		for _, r := range resources {
 			policy, err := fetchAgentCorePolicy(ctx, client, r.ARN)
 			if err != nil {
-				c.recordFailure(r, err)
+				fail(r, err)
 				continue
 			}
 			c.sendPolicy(r, policy, out)

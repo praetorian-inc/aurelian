@@ -24,6 +24,7 @@ func TestEmitEscalationModelReportsUnreadPolicies(t *testing.T) {
 	m.unreadPolicies = []resourcepolicies.Failure{
 		{Resource: output.AWSResource{ResourceType: "AWS::SNS::Topic", ARN: "arn:topic", Region: "us-east-1"}, Err: errors.New("denied")},
 		{Resource: output.AWSResource{ResourceType: "AWS::EFS::FileSystem", ResourceID: "fs-1", Region: "eu-west-1"}, Err: errors.New("denied")},
+		{Resource: output.AWSResource{ResourceType: "AWS::Backup::BackupVault", ARN: "arn:vault", Region: "us-east-1"}, Err: errors.New("denied")},
 	}
 
 	out := pipeline.New[model.AurelianModel]()
@@ -39,10 +40,11 @@ func TestEmitEscalationModelReportsUnreadPolicies(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NotNil(t, got)
-	require.Len(t, got.CollectionErrors, 2)
+	require.Len(t, got.CollectionErrors, 3)
 	assert.Equal(t, "sns_topic_policies", got.CollectionErrors[0].Source)
 	assert.Equal(t, "arn:topic: denied", got.CollectionErrors[0].Error)
 	assert.Equal(t, []string{"us-east-1"}, got.CollectionErrors[0].Regions)
 	assert.Equal(t, "efs_file_system_policies", got.CollectionErrors[1].Source)
 	assert.Equal(t, "fs-1: denied", got.CollectionErrors[1].Error)
+	assert.Equal(t, "AWS::Backup::BackupVault", got.CollectionErrors[2].Source, "a type without a coverage key")
 }
