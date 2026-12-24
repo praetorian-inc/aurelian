@@ -10,9 +10,10 @@ import (
 
 func TestBuildSageMakerNotebookInstanceResource(t *testing.T) {
 	detail := &sagemaker.DescribeNotebookInstanceOutput{
-		NotebookInstanceName: aws.String("ds-notebook"),
-		NotebookInstanceArn:  aws.String("arn:aws:sagemaker:us-east-2:123456789012:notebook-instance/ds-notebook"),
-		RoleArn:              aws.String("arn:aws:iam::123456789012:role/sagemaker-exec-role"),
+		NotebookInstanceName:                aws.String("ds-notebook"),
+		NotebookInstanceArn:                 aws.String("arn:aws:sagemaker:us-east-2:123456789012:notebook-instance/ds-notebook"),
+		RoleArn:                             aws.String("arn:aws:iam::123456789012:role/sagemaker-exec-role"),
+		NotebookInstanceLifecycleConfigName: aws.String("setup"),
 	}
 
 	r := buildSageMakerNotebookInstanceResource(detail, "123456789012", "us-east-2")
@@ -25,6 +26,7 @@ func TestBuildSageMakerNotebookInstanceResource(t *testing.T) {
 	// RoleArn must be captured so resource_service_role.yaml can substring-match it
 	// inside the flattened properties JSON string and create the HAS_ROLE edge.
 	assert.Equal(t, "arn:aws:iam::123456789012:role/sagemaker-exec-role", r.Properties["RoleArn"])
+	assert.Equal(t, "setup", r.Properties["NotebookInstanceLifecycleConfigName"])
 	// Notebook instances carry no resource policy.
 	assert.Nil(t, r.ResourcePolicy)
 }
