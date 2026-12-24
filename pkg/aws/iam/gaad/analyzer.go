@@ -15,11 +15,19 @@ import (
 
 // GaadAnalyzer analyzes GAAD data, cloud resources, and org policies
 // to determine principal→permission→resource paths.
-type GaadAnalyzer struct{}
+type GaadAnalyzer struct {
+	actionExpander *iam.ActionExpander
+}
 
 // NewGaadAnalyzer creates a new GaadAnalyzer.
 func NewGaadAnalyzer() *GaadAnalyzer {
 	return &GaadAnalyzer{}
+}
+
+// NewGaadAnalyzerWithActions creates an analyzer whose wildcard expansion is
+// constrained to a local action catalog and therefore performs no network I/O.
+func NewGaadAnalyzerWithActions(actions []string) *GaadAnalyzer {
+	return &GaadAnalyzer{actionExpander: iam.NewActionExpanderWithActions(actions)}
 }
 
 // Analyze evaluates all principal permissions against resources and org policies,
@@ -31,6 +39,9 @@ func (ga *GaadAnalyzer) Analyze(
 	resources store.Map[output.AWSResource],
 ) (store.Map[output.AWSIAMRelationship], error) {
 	state := NewAnalyzerState(gaad, orgPolicies, resources)
+	if ga.actionExpander != nil {
+		state.SetActionExpander(ga.actionExpander)
+	}
 	policyData := buildPolicyData(gaad, orgPolicies, resources)
 	evaluator := iam.NewPolicyEvaluator(policyData)
 
@@ -74,8 +85,24 @@ func (ga *GaadAnalyzer) Analyze(
 
 	// Add synthetic permission edges for attack patterns the evaluator can't discover
 	ga.generateSyntheticPermissions(results, state)
+	markUnreadBoundaries(results, gaad)
 
 	return results, nil
+}
+
+// markUnreadBoundaries names the permissions boundary in each edge of a principal
+// whose boundary was not read. The evaluation ignores such a boundary.
+func markUnreadBoundaries(results store.Map[output.AWSIAMRelationship], gaad *types.AuthorizationAccountDetails) {
+	marked := make(map[string]output.AWSIAMRelationship)
+	results.Range(func(key string, rel output.AWSIAMRelationship) bool {
+		if rel.UnreadBoundary = gaad.UnreadBoundary(rel.Principal.ARN); rel.UnreadBoundary != "" {
+			marked[key] = rel
+		}
+		return true
+	})
+	for key, rel := range marked {
+		results.Set(key, rel)
+	}
 }
 
 // spawnProducers iterates over a store.Map and launches a goroutine per item,

@@ -37,6 +37,8 @@ type CollectionSnapshot struct {
 	Attacker           string                             `json:"attacker,omitempty"`
 	CollectionCoverage map[string]*CollectionCoverage     `json:"collection_coverage,omitempty"`
 	CollectionErrors   []CollectionError                  `json:"collection_errors,omitempty"`
+	// OIDCProviders is null when the providers were not collected.
+	OIDCProviders []types.OIDCProvider `json:"oidc_providers"`
 	// IdentityPoolsRead is set if all Cognito identity pools were read.
 	IdentityPoolsRead bool                `json:"identity_pools_read"`
 	Unknowns          []CollectionUnknown `json:"unknowns,omitempty"`
@@ -78,6 +80,7 @@ func (s *CollectionSnapshot) Assemble() (*Model, error) {
 		Attacker:           s.Attacker,
 		CollectionCoverage: s.CollectionCoverage,
 		CollectionErrors:   s.CollectionErrors,
+		OIDCProviders:      s.OIDCProviders,
 
 		IdentityPoolsUnread: !s.IdentityPoolsRead,
 	})

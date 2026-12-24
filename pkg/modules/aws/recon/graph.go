@@ -1,13 +1,18 @@
 package recon
 
 import (
+	"encoding/json"
 	"fmt"
+	"maps"
+	"os"
 	"slices"
 
+	"github.com/aws/aws-sdk-go-v2/aws/arn"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/praetorian-inc/aurelian/pkg/aws/enumeration"
 	"github.com/praetorian-inc/aurelian/pkg/aws/gaad"
+	iampkg "github.com/praetorian-inc/aurelian/pkg/aws/iam"
 	gaadpkg "github.com/praetorian-inc/aurelian/pkg/aws/iam/gaad"
 	"github.com/praetorian-inc/aurelian/pkg/aws/resourcepolicies"
 	"github.com/praetorian-inc/aurelian/pkg/aws/structuralfacts"
@@ -29,8 +34,10 @@ type GraphConfig struct {
 	plugin.GraphOutputBase
 	plugin.OrgPoliciesParam
 	Format           string `param:"format" desc:"Output format: json (default) or escalation-solver-v1" default:"json"`
-	PermissionFormat string `param:"permission-format" desc:"Permission source format: policy_summary (default) or evaluated_triples" default:"policy_summary"`
+	PermissionFormat string `param:"permission-format" desc:"Permission source format: policy_summary (default) or evaluated_triples, which misses paths that create a resource" default:"policy_summary"`
 	Attacker         string `param:"attacker" desc:"Attacker principal ARN for escalation-solver goal, or * for all principals" default:"*"`
+	GAADFile         string `param:"gaad-file" desc:"Path to Aurelian or raw AWS GetAccountAuthorizationDetails JSON (skips the live GAAD call)"`
+	Offline          bool   `param:"offline" desc:"Skip all AWS API calls; requires --gaad-file for local-only analysis" default:"false"`
 }
 
 // AWSGraphModule is a refactored version of AWSGraphModule.
@@ -39,18 +46,28 @@ type AWSGraphModule struct {
 
 	log                   *plugin.Logger
 	gaadData              *types.AuthorizationAccountDetails
+	gaadIncomplete        bool // the GAAD file lacks pages of the AWS response
 	resourcesWithPolicies store.Map[output.AWSResource]
+	unreadPolicies        []resourcepolicies.Failure
+	skippedCalls          []enumeration.SkippedOp
 	ec2Instances          store.Map[output.AWSResource]
 	cfnStacks             store.Map[output.AWSResource]
 	cfnStackSets          store.Map[output.AWSResource]
 	batchJobDefs          store.Map[output.AWSResource]
+	batchJobQueues        store.Map[output.AWSResource]
+	eventSourceMappings   store.Map[output.AWSResource]
+	snsSubscriptions      store.Map[output.AWSResource]
 	codeInterpreters      store.Map[output.AWSResource]
+	bedrockRuntimes       store.Map[output.AWSResource]
 	codeBuildProjects     store.Map[output.AWSResource]
+	deploymentGroups      store.Map[output.AWSResource]
 	glueJobs              store.Map[output.AWSResource]
 	glueDevEndpoints      store.Map[output.AWSResource]
+	emrClusters           store.Map[output.AWSResource]
 	appRunnerServices     store.Map[output.AWSResource]
 	ecsTaskDefinitions    store.Map[output.AWSResource]
 	ecsClusters           store.Map[output.AWSResource]
+	ecsExecTasks          store.Map[output.AWSResource]
 	sfnStateMachines      store.Map[output.AWSResource]
 	sageMakerNotebooks    store.Map[output.AWSResource]
 	lambdaFunctions       store.Map[output.AWSResource]
@@ -62,6 +79,8 @@ type AWSGraphModule struct {
 	oidcProvidersErr      error
 	identityPoolsUnread   bool // some Cognito identity pools could not be read
 }
+
+func (m *AWSGraphModule) SkipAWSRegionDiscovery() bool { return m.Offline }
 
 func (m *AWSGraphModule) ID() string                { return "graph" }
 func (m *AWSGraphModule) Name() string              { return "AWS Graph Analysis" }
@@ -95,6 +114,10 @@ func (m *AWSGraphModule) Parameters() any {
 func (m *AWSGraphModule) Run(cfg plugin.Config, out *pipeline.P[model.AurelianModel]) error {
 	m.log = cfg.Log
 
+	if m.Offline && m.GAADFile == "" {
+		return fmt.Errorf("--offline requires --gaad-file")
+	}
+
 	if err := m.collectInputs(); err != nil {
 		return fmt.Errorf("collecting inputs: %w", err)
 	}
@@ -112,7 +135,19 @@ func (m *AWSGraphModule) Run(cfg plugin.Config, out *pipeline.P[model.AurelianMo
 }
 
 func (m *AWSGraphModule) collectInputs() error {
+	if m.Offline {
+		m.log.Warn("--offline: no AWS resources or resource policies are collected, so paths through them are missing")
+		if m.OrgPoliciesFile == "" {
+			m.log.Warn("--offline without --org-policies-file: SCPs and RCPs are not applied, so paths that they block may be reported")
+		}
+		return m.loadGAADFromFile(m.GAADFile)
+	}
+
+	var eg errgroup.Group
+	m.collectAccountAuthorizationDetails(&eg, m.GraphConfig)
+
 	policyCollector := resourcepolicies.New(m.AWSCommonRecon)
+	policyCollector.EmitEmptyPolicies = m.Format == "escalation-solver-v1"
 	regions := m.Regions
 
 	// One AWSConfigProvider and one SkipReport are shared across every resource
@@ -129,20 +164,35 @@ func (m *AWSGraphModule) collectInputs() error {
 	// the prior per-collector defer behavior.
 	defer skipReport.LogSummary()
 
-	var eg errgroup.Group
-	m.collectAccountAuthorizationDetails(&eg, m.GraphConfig)
 	m.collectResourcesWithPolicies(&eg, m.GraphConfig, policyCollector, regions, provider, skipReport)
 	m.collectEC2Instances(&eg, m.GraphConfig, provider, skipReport)
 	m.collectCloudFormationStacks(&eg, m.GraphConfig, provider, skipReport)
 	m.collectCloudFormationStackSets(&eg, m.GraphConfig, provider, skipReport)
 	m.collectBatchJobDefinitions(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectBatchJobQueues(&eg, m.GraphConfig, provider, skipReport)
+		m.collectEventSourceMappings(&eg, m.GraphConfig, provider, skipReport)
+		m.collectSNSSubscriptions(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectCodeInterpreters(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectBedrockRuntimes(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectCodeBuildProjects(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectDeploymentGroups(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectGlueJobs(&eg, m.GraphConfig, provider, skipReport)
 	m.collectGlueDevEndpoints(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectEMRClusters(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectAppRunnerServices(&eg, m.GraphConfig, provider, skipReport)
 	m.collectECSTaskDefinitions(&eg, m.GraphConfig, provider, skipReport)
 	m.collectECSClusters(&eg, m.GraphConfig, provider, skipReport)
+	if m.Format == "escalation-solver-v1" {
+		m.collectECSExecTasks(&eg, m.GraphConfig, provider, skipReport)
+	}
 	m.collectSFNStateMachines(&eg, m.GraphConfig, provider, skipReport)
 	m.collectSageMakerNotebookInstances(&eg, m.GraphConfig, provider, skipReport)
 	m.collectLambdaFunctions(&eg, m.GraphConfig, provider, skipReport)
@@ -207,13 +257,20 @@ func (m *AWSGraphModule) collectInputs() error {
 	// cluster resource; the ecs_execute_command privesc method then reaches the target via the
 	// task definition's HAS_ROLE.
 	for _, collected := range []store.Map[output.AWSResource]{
+		m.bedrockRuntimes,
 		m.cfnStackSets,
 		m.codeBuildProjects,
+		m.deploymentGroups,
 		m.glueJobs,
 		m.glueDevEndpoints,
+		m.emrClusters,
 		m.appRunnerServices,
+		m.batchJobQueues,
+		m.eventSourceMappings,
+		m.snsSubscriptions,
 		m.ecsTaskDefinitions,
 		m.ecsClusters,
+		m.ecsExecTasks,
 		m.sfnStateMachines,
 		m.sageMakerNotebooks,
 		m.launchTemplates,
@@ -224,6 +281,14 @@ func (m *AWSGraphModule) collectInputs() error {
 			return true
 		})
 	}
+
+	if m.Format == "escalation-solver-v1" {
+		if err := m.collectAgentRuntimePolicies(policyCollector); err != nil {
+			return err
+		}
+	}
+	m.unreadPolicies = policyCollector.Failures()
+	m.skippedCalls = skipReport.Snapshot()
 
 	// Lambda functions are collected independently of any resource policy so plain
 	// functions (no function policy) still get a node + HAS_ROLE for the
@@ -243,6 +308,9 @@ func (m *AWSGraphModule) collectInputs() error {
 
 func (m *AWSGraphModule) collectAccountAuthorizationDetails(eg *errgroup.Group, c GraphConfig) {
 	eg.Go(func() error {
+		if c.GAADFile != "" {
+			return m.loadGAADFromFile(c.GAADFile)
+		}
 		m.log.Info("collecting account authorization details")
 		g := gaad.New(c.AWSReconBase)
 		gaadData, err := g.Get()
@@ -263,6 +331,107 @@ func (m *AWSGraphModule) collectAccountAuthorizationDetails(eg *errgroup.Group, 
 		}
 		return nil
 	})
+}
+
+func (m *AWSGraphModule) loadGAADFromFile(path string) error {
+	m.log.Info("loading GAAD from file: %s", path)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("reading GAAD file %s: %w", path, err)
+	}
+	var gaadData types.AuthorizationAccountDetails
+	if err := json.Unmarshal(data, &gaadData); err != nil {
+		return fmt.Errorf("parsing GAAD file %s: %w", path, err)
+	}
+	if err := normalizeGAADAccountID(&gaadData); err != nil {
+		return fmt.Errorf("validating GAAD file %s: %w", path, err)
+	}
+	m.log.Success("GAAD loaded from file (account: %s, users: %d, roles: %d, groups: %d)",
+		gaadData.AccountID, gaadData.Users.Len(), gaadData.Roles.Len(), gaadData.Groups.Len())
+	m.warnMissingFromGAADFile(data, &gaadData)
+	m.gaadData = &gaadData
+	return nil
+}
+
+// incompleteGAADFile says what is wrong with a GAAD file that lacks pages, and how
+// to get a complete one.
+const incompleteGAADFile = "the GAAD file does not have all pages of the AWS response, so principals and policies are missing; " +
+	"export it again with `aws iam get-account-authorization-details`, without --no-paginate and --max-items"
+
+// warnMissingFromGAADFile names what a GAAD file lacks compared with a live
+// collection, which reads all pages and also looks up each user's console
+// password and access keys.
+func (m *AWSGraphModule) warnMissingFromGAADFile(data []byte, details *types.AuthorizationAccountDetails) {
+	// The AWS CLI writes IsTruncated with --no-paginate, but only NextToken with --max-items.
+	var response struct {
+		IsTruncated bool
+		NextToken   string
+	}
+	if err := json.Unmarshal(data, &response); err == nil && (response.IsTruncated || response.NextToken != "") {
+		m.gaadIncomplete = true
+		m.log.Warn("%s", incompleteGAADFile)
+	}
+	unknown := 0
+	details.Users.Range(func(_ string, user types.UserDetail) bool {
+		if user.HasLoginProfile == nil || user.AccessKeyCount == nil {
+			unknown++
+		}
+		return true
+	})
+	if unknown > 0 {
+		m.log.Warn("the GAAD file does not say whether %d of %d users have a console password or access keys, so paths that depend on that cannot be confirmed or ruled out. "+
+			"The AWS API does not return this; a file written by the account-auth-details module has it", unknown, details.Users.Len())
+	}
+}
+
+// normalizeGAADAccountID makes --gaad-file work with both Aurelian's enriched
+// wire format and the unmodified AWS CLI get-account-authorization-details
+// response, which has no accountId field. IAM principal ARNs are authoritative
+// for this account-scoped command; rejecting mixed IDs avoids silently building
+// a cross-account model under the wrong account.
+func normalizeGAADAccountID(details *types.AuthorizationAccountDetails) error {
+	discovered := map[string]struct{}{}
+	add := func(principalARN string) {
+		if parsed, err := arn.Parse(principalARN); err == nil && parsed.AccountID != "" {
+			discovered[parsed.AccountID] = struct{}{}
+		}
+	}
+	details.Users.Range(func(_ string, user types.UserDetail) bool {
+		add(user.Arn)
+		return true
+	})
+	details.Groups.Range(func(_ string, group types.GroupDetail) bool {
+		add(group.Arn)
+		return true
+	})
+	details.Roles.Range(func(_ string, role types.RoleDetail) bool {
+		add(role.Arn)
+		return true
+	})
+
+	if len(discovered) > 1 {
+		accountIDs := make([]string, 0, len(discovered))
+		for accountID := range discovered {
+			accountIDs = append(accountIDs, accountID)
+		}
+		slices.Sort(accountIDs)
+		return fmt.Errorf("principal ARNs contain multiple account IDs: %v", accountIDs)
+	}
+	if details.AccountID == "" {
+		if len(discovered) == 0 {
+			return fmt.Errorf("accountId is missing and cannot be inferred because the file contains no IAM principal ARN")
+		}
+		for accountID := range discovered {
+			details.AccountID = accountID
+		}
+		return nil
+	}
+	if _, present := discovered[details.AccountID]; len(discovered) == 1 && !present {
+		for principalAccountID := range discovered {
+			return fmt.Errorf("accountId %q does not match the principal ARN account %q", details.AccountID, principalAccountID)
+		}
+	}
+	return nil
 }
 
 // escalationExtraResourceTypes are resource types needed by the escalation-solver
@@ -320,7 +489,7 @@ func (m *AWSGraphModule) collectResourcesWithPolicies(eg *errgroup.Group, c Grap
 				if key == "" {
 					key = r.ResourceID
 				}
-				results.Set(key, r) // enriched copy arrives after its base, overwriting it
+				results.Set(key, enumeration.WithoutSecretValues(r)) // enriched copy arrives after its base, overwriting it
 			}
 			if err := collected.Wait(); err != nil {
 				return fmt.Errorf("collecting resource policies: %w", err)
@@ -340,7 +509,7 @@ func (m *AWSGraphModule) collectResourcesWithPolicies(eg *errgroup.Group, c Grap
 			if key == "" {
 				key = r.ResourceID
 			}
-			results.Set(key, r)
+			results.Set(key, enumeration.WithoutSecretValues(r))
 		}
 		if err := collected.Wait(); err != nil {
 			return fmt.Errorf("collecting resources with policies: %w", err)
@@ -382,7 +551,8 @@ func (m *AWSGraphModule) collectResources(eg *errgroup.Group, c GraphConfig, lab
 
 		results := store.NewMap[output.AWSResource]()
 		for r := range collected.Range() {
-			results.Set(r.ARN, r)
+			// The store can be a file on disk, so remove the secrets first.
+			results.Set(r.ARN, enumeration.WithoutSecretValues(r))
 		}
 		if enumErr != nil {
 			return fmt.Errorf("enumerating %s: %w", label, enumErr)
@@ -396,7 +566,9 @@ func (m *AWSGraphModule) collectResources(eg *errgroup.Group, c GraphConfig, lab
 
 func (m *AWSGraphModule) collectEC2Instances(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "EC2 instances", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
-		return enumeration.NewEC2InstanceEnumerator(o, p, s)
+		instances := enumeration.NewEC2InstanceEnumerator(o, p, s)
+		instances.ListManagedNodes = m.Format == "escalation-solver-v1"
+		return instances
 	}, &m.ec2Instances)
 }
 
@@ -412,10 +584,60 @@ func (m *AWSGraphModule) collectBatchJobDefinitions(eg *errgroup.Group, c GraphC
 	}, &m.batchJobDefs)
 }
 
+func (m *AWSGraphModule) collectBatchJobQueues(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "Batch job queues", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewBatchJobQueueEnumerator(o, p, s)
+	}, &m.batchJobQueues)
+}
+
+func (m *AWSGraphModule) collectEventSourceMappings(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "Lambda event source mappings", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewEventSourceMappingEnumerator(o, p, s)
+	}, &m.eventSourceMappings)
+}
+
+func (m *AWSGraphModule) collectSNSSubscriptions(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "SNS subscriptions", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewSNSSubscriptionEnumerator(o, p, s)
+	}, &m.snsSubscriptions)
+}
+
 func (m *AWSGraphModule) collectCodeInterpreters(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "Bedrock AgentCore code interpreters", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewBedrockCodeInterpreterEnumerator(o, p, s)
 	}, &m.codeInterpreters)
+}
+
+func (m *AWSGraphModule) collectBedrockRuntimes(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "Bedrock AgentCore runtimes", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewBedrockRuntimeEnumerator(o, p, s)
+	}, &m.bedrockRuntimes)
+}
+
+// collectAgentRuntimePolicies adds the resource policies of the AgentCore runtimes
+// and their endpoints. A resource that is already listed keeps its properties.
+func (m *AWSGraphModule) collectAgentRuntimePolicies(collector *resourcepolicies.ResourcePolicyCollector) error {
+	m.attemptedTypes = appendUnique(m.attemptedTypes, "AWS::BedrockAgentCore::Runtime")
+	var runtimes []output.AWSResource
+	m.bedrockRuntimes.Range(func(_ string, r output.AWSResource) bool {
+		if r.ResourceType == "AWS::BedrockAgentCore::Runtime" { // not its endpoints
+			runtimes = append(runtimes, r)
+		}
+		return true
+	})
+	collected := pipeline.New[output.AWSResource]()
+	pipeline.Pipe(pipeline.From(runtimes...), collector.CollectAgentRuntime, collected, &pipeline.PipeOpts{Concurrency: m.Concurrency})
+	for r := range collected.Range() {
+		if listed, ok := m.resourcesWithPolicies.Get(r.ARN); ok {
+			listed.ResourcePolicy = r.ResourcePolicy
+			r = listed
+		}
+		m.resourcesWithPolicies.Set(r.ARN, r)
+	}
+	if err := collected.Wait(); err != nil {
+		return fmt.Errorf("collecting agent runtime policies: %w", err)
+	}
+	return nil
 }
 
 func (m *AWSGraphModule) collectCloudFormationStackSets(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
@@ -430,9 +652,17 @@ func (m *AWSGraphModule) collectCodeBuildProjects(eg *errgroup.Group, c GraphCon
 	}, &m.codeBuildProjects)
 }
 
+func (m *AWSGraphModule) collectDeploymentGroups(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "CodeDeploy deployment groups", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewCodeDeployDeploymentGroupEnumerator(o, p, s)
+	}, &m.deploymentGroups)
+}
+
 func (m *AWSGraphModule) collectGlueJobs(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "Glue jobs", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
-		return enumeration.NewGlueJobEnumerator(o, p, s)
+		jobs := enumeration.NewGlueJobEnumerator(o, p, s)
+		jobs.ListTriggers = m.Format == "escalation-solver-v1"
+		return jobs
 	}, &m.glueJobs)
 }
 
@@ -440,6 +670,12 @@ func (m *AWSGraphModule) collectGlueDevEndpoints(eg *errgroup.Group, c GraphConf
 	m.collectResources(eg, c, "Glue dev endpoints", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewGlueDevEndpointEnumerator(o, p, s)
 	}, &m.glueDevEndpoints)
+}
+
+func (m *AWSGraphModule) collectEMRClusters(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "EMR clusters", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewEMRClusterEnumerator(o, p, s)
+	}, &m.emrClusters)
 }
 
 func (m *AWSGraphModule) collectAppRunnerServices(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
@@ -458,6 +694,12 @@ func (m *AWSGraphModule) collectECSClusters(eg *errgroup.Group, c GraphConfig, p
 	m.collectResources(eg, c, "ECS clusters", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
 		return enumeration.NewECSClusterEnumerator(o, p, s)
 	}, &m.ecsClusters)
+}
+
+func (m *AWSGraphModule) collectECSExecTasks(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
+	m.collectResources(eg, c, "ECS tasks with ECS Exec", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
+		return enumeration.NewECSExecTaskEnumerator(o, p, s)
+	}, &m.ecsExecTasks)
 }
 
 func (m *AWSGraphModule) collectSFNStateMachines(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
@@ -480,19 +722,28 @@ func (m *AWSGraphModule) collectLambdaFunctions(eg *errgroup.Group, c GraphConfi
 
 func (m *AWSGraphModule) collectLaunchTemplates(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "EC2 launch templates", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
-		return enumeration.NewEC2LaunchTemplateEnumerator(o, p, s)
+		templates := enumeration.NewEC2LaunchTemplateEnumerator(o, p, s)
+		templates.ListGroups = m.Format == "escalation-solver-v1"
+		return templates
 	}, &m.launchTemplates)
 }
 
 func (m *AWSGraphModule) collectIdentityPools(eg *errgroup.Group, c GraphConfig, provider *enumeration.AWSConfigProvider, skipReport *enumeration.SkipReport) {
 	m.collectResources(eg, c, "Cognito identity pools", provider, skipReport, func(o plugin.AWSCommonRecon, p *enumeration.AWSConfigProvider, s *enumeration.SkipReport) enumerateAller {
-		return enumeration.NewCognitoIdentityPoolEnumerator(o, p, s)
+		pools := enumeration.NewCognitoIdentityPoolEnumerator(o, p, s)
+		if c.Format == "escalation-solver-v1" {
+			pools.WithUserSignUp() // only the solver format uses it
+		}
+		return pools
 	}, &m.identityPools)
 }
 
 func (m *AWSGraphModule) analyzeIAMPermissions() error {
 	m.log.Info("analyzing IAM permissions")
 	analyzer := gaadpkg.NewGaadAnalyzer()
+	if m.Offline {
+		analyzer = gaadpkg.NewGaadAnalyzerWithActions(iampkg.PrivEscActions())
+	}
 	relationships, err := analyzer.Analyze(m.gaadData, m.OrgPolicies, m.resourcesWithPolicies)
 	if err != nil {
 		return fmt.Errorf("analyzing permissions: %w", err)
@@ -514,8 +765,19 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 	}
 
 	coverage := escalation.NewCoverageTracker()
+	if !m.AllRegions {
+		coverage.MarkPartialScan()
+	}
 	coverage.MarkIAMGAAD()
+	if m.gaadIncomplete {
+		coverage.RecordError("iam_gaad", incompleteGAADFile)
+	}
+	markManagedNodes(coverage, m.skippedCalls)
 
+	for _, failure := range m.unreadPolicies {
+		coverage.RecordUnreadPolicy(failure.Resource, failure.Err)
+	}
+	recordSkippedCalls(coverage, m.skippedCalls)
 	// Mark all attempted resource types (even if zero results).
 	for _, rt := range m.attemptedTypes {
 		coverage.MarkAttempted(rt)
@@ -546,6 +808,22 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 
 	out.Send(solverModel)
 	return nil
+}
+
+// markManagedNodes records that the SSM managed nodes were listed, with one error
+// for each reason why regions could not be.
+func markManagedNodes(coverage *escalation.CoverageTracker, skipped []enumeration.SkippedOp) {
+	coverage.MarkSSMManagedInstances()
+	regions := map[string][]string{}
+	for _, op := range skipped {
+		if op.Service == "ssm" && op.Operation == "DescribeInstanceInformation" {
+			regions[op.ErrorCode] = append(regions[op.ErrorCode], op.Region)
+		}
+	}
+	for _, code := range slices.Sorted(maps.Keys(regions)) {
+		slices.Sort(regions[code])
+		coverage.RecordError(escalation.SourceSSMManagedInstances, "ssm:DescribeInstanceInformation: "+code, regions[code]...)
+	}
 }
 
 func (m *AWSGraphModule) emitOutputs(out *pipeline.P[model.AurelianModel]) {
@@ -590,11 +868,15 @@ func (m *AWSGraphModule) emitOutputs(out *pipeline.P[model.AurelianModel]) {
 // which the collector does not handle — still reach the result map), then runs
 // policy collection, which emits a policy-enriched copy when one exists. The
 // enriched copy is sent after its base by the same goroutine, so it overwrites
-// the base by key in the consumer loop.
+// the base by key in the consumer loop. The aliases and versions of a Lambda
+// function follow as resources of their own if they have a policy.
 func keepAllAndCollect(collector *resourcepolicies.ResourcePolicyCollector) func(output.AWSResource, *pipeline.P[output.AWSResource]) error {
 	return func(r output.AWSResource, out *pipeline.P[output.AWSResource]) error {
 		out.Send(r)
-		return collector.Collect(r, out)
+		if err := collector.Collect(r, out); err != nil {
+			return err
+		}
+		return collector.CollectLambdaQualifiers(r, out)
 	}
 }
 

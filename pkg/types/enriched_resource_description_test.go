@@ -29,6 +29,7 @@ func TestBuildResourceARN(t *testing.T) {
 		{"apigw-v2", "http123", "AWS::ApiGatewayV2::Api", "arn:aws:apigateway:us-east-1::/apis/http123"},
 		{"cognito", "us-east-1_ABC", "AWS::Cognito::UserPool", "arn:aws:cognito-idp:us-east-1:123456789012:userpool/us-east-1_ABC"},
 		{"rds", "mydb", "AWS::RDS::DBInstance", "arn:aws:rds:us-east-1:123456789012:db:mydb"},
+		{"dynamodb", "orders", "AWS::DynamoDB::Table", "arn:aws:dynamodb:us-east-1:123456789012:table/orders"},
 
 		// --- regression locks for existing/unchanged behavior ---
 		{"ec2-instance", "i-0abc", "AWS::EC2::Instance", "arn:aws:ec2:us-east-1:123456789012:instance/i-0abc"},

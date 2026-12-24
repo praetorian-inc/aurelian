@@ -120,17 +120,23 @@ func guestTrust(role types.RoleDetail, id string, pool output.AWSResource) float
 }
 
 // signedInTrust is how sure it is that an attacker can get the role as a user of
-// the pool. It is never certain, because it is not known who can sign in.
+// the pool. It is certain only if anyone can sign up for one of its user pools.
 func signedInTrust(role types.RoleDetail, id string, pool output.AWSResource) float64 {
-	if property(pool, "HasLoginProviders") == trustNever {
+	signUp, _ := extractProperty(pool, "UserSignUp")
+	if property(pool, "HasLoginProviders") == trustNever || signUp == "closed" {
 		return trustNever
 	}
-	bound, _ := extractProperty(pool, "authenticatedRole")
+	mapped := property(pool, "HasRoleMappings")
 	// Role mappings can give a user any role that trusts the pool.
-	if bound != role.Arn && classicFlow(pool) == trustNever && property(pool, "HasRoleMappings") == trustNever {
-		return trustNever
+	flow := max(classicFlow(pool), min(mapped, trustUnconfirmed))
+	if bound, _ := extractProperty(pool, "authenticatedRole"); bound == role.Arn {
+		// Unlike a guest, a user gets the full permissions of the role.
+		flow = max(flow, trustAlways-mapped)
 	}
-	return min(trustUnconfirmed, tokenTrust(role, poolToken{pool: id, amr: amrSignedIn}))
+	if signUp != "open" {
+		flow = min(flow, trustUnconfirmed)
+	}
+	return min(flow, tokenTrust(role, poolToken{pool: id, amr: amrSignedIn}))
 }
 
 // classicFlow is how sure it is that the pool supports the classic flow. AWS
