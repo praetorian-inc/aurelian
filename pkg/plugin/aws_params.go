@@ -13,10 +13,16 @@ import (
 )
 
 type AWSReconBase struct {
-	OutputDir  string `param:"output-dir"   desc:"Base output directory" default:"aurelian-output"`
-	Profile    string `param:"profile"      desc:"AWS profile to use" shortcode:"p"`
-	ProfileDir string `param:"profile-dir"  desc:"Set to override the default AWS profile directory"`
-	OpsecLevel string `param:"opsec_level"  desc:"Operational security level for AWS operations" default:"none"`
+	OutputDir     string                      `param:"output-dir"   desc:"Base output directory" default:"aurelian-output"`
+	Profile       string                      `param:"profile"      desc:"AWS profile to use" shortcode:"p"`
+	ProfileDir    string                      `param:"profile-dir"  desc:"Set to override the default AWS profile directory"`
+	OpsecLevel    string                      `param:"opsec_level"  desc:"Operational security level for AWS operations" default:"none"`
+	BeforeRequest func(context.Context) error `param:"-"`
+}
+
+func (c *AWSReconBase) PostBind(cfg Config, _ Module) error {
+	c.BeforeRequest = cfg.AWSBeforeRequest
+	return nil
 }
 
 type AWSCommonRecon struct {
@@ -49,7 +55,7 @@ func (c *AWSCommonRecon) PostBind(cfg Config, m Module) error {
 			if ctx == nil {
 				ctx = context.Background()
 			}
-			resolved, source, err := helpers.EnabledRegionsWithSource(ctx, c.Profile, c.ProfileDir)
+			resolved, source, err := helpers.EnabledRegionsWithHook(ctx, c.Profile, c.ProfileDir, c.BeforeRequest)
 			if err != nil {
 				return fmt.Errorf("resolving regions: %w", err)
 			}

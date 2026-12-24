@@ -5,7 +5,10 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
@@ -34,13 +37,9 @@ func extractLambda(ctx extractContext, r output.AWSResource, out *pipeline.P[out
 		return fmt.Errorf("GetFunction failed for %s: %w", functionName, err)
 	}
 
-	if resp.Configuration != nil &&
-		resp.Configuration.Environment != nil &&
-		len(resp.Configuration.Environment.Variables) > 0 {
-		for key, value := range resp.Configuration.Environment.Variables {
-			content := fmt.Sprintf("%s=%s", key, value)
-			si := output.ScanInputFromAWSResource(r, fmt.Sprintf("env/%s", key), []byte(content))
-			out.Send(si)
+	if resp.Configuration != nil && resp.Configuration.Environment != nil {
+		if lines := lambdaEnvLines(resp.Configuration.Environment.Variables); lines != "" {
+			out.Send(output.ScanInputFromAWSResource(r, "Lambda Env", []byte(lines)))
 		}
 	}
 
@@ -97,4 +96,16 @@ func extractLambda(ctx extractContext, r output.AWSResource, out *pipeline.P[out
 	}
 
 	return g.Wait()
+}
+
+// lambdaEnvLines returns the variables as adjacent NAME=VALUE lines. Rules for a
+// pair, such as an access key and its secret, only match when both are close
+// together. The API returns no order, and sorting by name puts the names of a
+// pair next to each other in most cases.
+func lambdaEnvLines(vars map[string]string) string {
+	var b strings.Builder
+	for _, name := range slices.Sorted(maps.Keys(vars)) {
+		fmt.Fprintf(&b, "%s=%s\n", name, vars[name])
+	}
+	return b.String()
 }
