@@ -34,12 +34,14 @@ type Model struct {
 // IsSingleObjectOutput marks Model for bare-object JSON serialization.
 func (*Model) IsSingleObjectOutput() {}
 
-// CollectionCoverage flags which data sources were attempted. true = attempted
-// (even if zero results found), false/absent = not attempted. Pair with
+// CollectionCoverage flags which data sources were attempted. true = attempted in
+// every enabled region (even if zero results found), false/absent = not attempted,
+// or only in some regions. Pair with
 // CollectionErrors to distinguish "empty account" from "collection failed".
 type CollectionCoverage struct {
 	IAMGAAD                bool `json:"iam_gaad,omitempty"`
 	EC2InstanceProfiles    bool `json:"ec2_instance_profiles,omitempty"`
+	SSMManagedInstances    bool `json:"ssm_managed_instances,omitempty"`
 	LambdaExecutionRoles   bool `json:"lambda_execution_roles,omitempty"`
 	ECSTaskRoles           bool `json:"ecs_task_roles,omitempty"`
 	CodeBuildServiceRoles  bool `json:"codebuild_service_roles,omitempty"`
@@ -48,10 +50,13 @@ type CollectionCoverage struct {
 	SQSQueuePolicies       bool `json:"sqs_queue_policies,omitempty"`
 	KMSKeyPolicies         bool `json:"kms_key_policies,omitempty"`
 	SNSTopicPolicies       bool `json:"sns_topic_policies,omitempty"`
+	DynamoDBTablePolicies  bool `json:"dynamodb_table_policies,omitempty"`
+	SecretPolicies         bool `json:"secretsmanager_secret_policies,omitempty"`
 }
 
 // CollectionError records a failure during data collection.
 type CollectionError struct {
+	Account string `json:"account,omitempty"` // account whose collection failed
 	Source  string `json:"source"`  // data source key (matches collection_coverage keys)
 	Error   string `json:"error"`   // error message
 	Regions []string `json:"regions,omitempty"` // affected regions, if regional
@@ -95,6 +100,22 @@ const (
 	ResourceTypeSQSQueue         ResourceType = "sqs_queue"
 	ResourceTypeSNSTopic         ResourceType = "sns_topic"
 	ResourceTypeKMSKey           ResourceType = "kms_key"
+	ResourceTypeAthenaWorkgroup  ResourceType = "athena_workgroup"
+	ResourceTypeSageMakerSpace   ResourceType = "sagemaker_space"
+	ResourceTypeGlueJob          ResourceType = "glue_job"
+
+	ResourceTypeAppRunnerService          ResourceType = "apprunner_service"
+	ResourceTypeBatchJobQueue             ResourceType = "batch_job_queue"
+	ResourceTypeCodeInterpreter           ResourceType = "bedrock_agentcore_code_interpreter_custom"
+	ResourceTypeEC2LaunchTemplate         ResourceType = "ec2_launch_template"
+	ResourceTypeECSCluster                ResourceType = "ecs_cluster"
+	ResourceTypeGlueDevEndpoint           ResourceType = "glue_devendpoint"
+	ResourceTypeSageMakerNotebookInstance ResourceType = "sagemaker_notebook_instance"
+	ResourceTypeDynamoDBTable             ResourceType = "dynamodb_table"
+	ResourceTypeStateMachine              ResourceType = "states_statemachine"
+	ResourceTypeAgentRuntime              ResourceType = "bedrock_agentcore_runtime"
+	ResourceTypeAgentRuntimeEndpoint      ResourceType = "bedrock_agentcore_runtime_endpoint"
+	ResourceTypeCloudFormationStack       ResourceType = "cloudformation_stack"
 )
 
 // Resource is a non-IAM resource in the model.
@@ -221,16 +242,39 @@ type StructuralFactType string
 
 const (
 	FactLambdaExecutionRole    StructuralFactType = "lambda_execution_role"
+	FactBedrockRuntimeRole     StructuralFactType = "bedrock_runtime_role"
+	FactBedrockRuntimeEndpoint StructuralFactType = "bedrock_runtime_endpoint"
 	FactInstanceProfile        StructuralFactType = "instance_profile"
+	// Deployment group to an instance that runs the scripts of its deployments.
+	FactCodeDeployTarget StructuralFactType = "codedeploy_deployment_target"
+	// Whether an activated trigger starts a Glue job, from the job to itself. A job
+	// has neither fact if that is not known.
+	FactGlueJobWithActiveTrigger    StructuralFactType = "glue_job_with_active_trigger"
+	FactGlueJobWithoutActiveTrigger StructuralFactType = "glue_job_without_active_trigger"
 	FactTrustRelationship      StructuralFactType = "trust_relationship"
+	FactAppRunnerServiceRole   StructuralFactType = "apprunner_service_role"
 	FactServiceTrust           StructuralFactType = "service_trust"
+	// Stack that can be updated to its service role.
+	FactCloudFormationStackRole StructuralFactType = "cloudformation_stack_role"
 	FactCodeBuildServiceRole   StructuralFactType = "codebuild_service_role"
 	FactECSTaskRole            StructuralFactType = "ecs_task_role"
+	// Running task that accepts ecs:ExecuteCommand to its task role.
+	FactECSExecTaskRole StructuralFactType = "ecs_exec_task_role"
+	// The same task to its cluster. ExecuteCommand needs a grant on both.
+	FactECSTaskCluster StructuralFactType = "ecs_task_cluster"
 	FactAthenaWorkgroupRole    StructuralFactType = "athena_workgroup_role"
 	FactSageMakerSpaceRole     StructuralFactType = "sagemaker_space_role"
+	// Launch template to the role that its latest or default version gives to
+	// instances, if an Auto Scaling group launches that version.
+	FactLaunchTemplateLatestRole  StructuralFactType = "launch_template_latest_role"
+	FactLaunchTemplateDefaultRole StructuralFactType = "launch_template_default_role"
 	FactGlueEndpointRole       StructuralFactType = "glue_endpoint_role"
+	FactGlueJobRole            StructuralFactType = "glue_job_role"
 	FactSageMakerNotebookRole  StructuralFactType = "sagemaker_notebook_role"
+	// Notebook instance to the lifecycle configuration whose scripts it runs at start.
+	FactSageMakerNotebookLifecycleConfig StructuralFactType = "sagemaker_notebook_lifecycle_config"
 	FactBedrockInterpreterRole StructuralFactType = "bedrock_interpreter_role"
+	FactStepFunctionsStateMachineRole StructuralFactType = "stepfunctions_state_machine_role"
 	FactGroupMembership        StructuralFactType = "group_membership"
 	FactPolicyAttachment       StructuralFactType = "policy_attachment"
 	FactWebIdentityTrust       StructuralFactType = "web_identity_trust"

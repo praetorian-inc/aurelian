@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	dynamodbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/aws/aws-sdk-go-v2/service/efs"
 	efstypes "github.com/aws/aws-sdk-go-v2/service/efs/types"
 	"github.com/aws/aws-sdk-go-v2/service/elasticsearchservice"
@@ -15,6 +17,8 @@ import (
 	ostypes "github.com/aws/aws-sdk-go-v2/service/opensearch/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
+	secretsmanagertypes "github.com/aws/aws-sdk-go-v2/service/secretsmanager/types"
 	"github.com/aws/aws-sdk-go-v2/service/sns"
 	snstypes "github.com/aws/aws-sdk-go-v2/service/sns/types"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
@@ -77,9 +81,11 @@ func FetchLambdaPolicy(ctx context.Context, client LambdaClient, resource *outpu
 		return nil, nil
 	}
 
-	out, err := client.GetPolicy(ctx, &lambda.GetPolicyInput{
-		FunctionName: &functionName,
-	})
+	return fetchLambdaPolicy(ctx, client, &lambda.GetPolicyInput{FunctionName: &functionName})
+}
+
+func fetchLambdaPolicy(ctx context.Context, client LambdaClient, input *lambda.GetPolicyInput) (*types.Policy, error) {
+	out, err := client.GetPolicy(ctx, input)
 	if err != nil {
 		var notFound *lambdatypes.ResourceNotFoundException
 		if errors.As(err, &notFound) {
@@ -246,4 +252,51 @@ func FetchElasticsearchPolicy(ctx context.Context, client ElasticsearchClient, r
 	}
 
 	return types.NewPolicyFromJSON([]byte(*out.DomainConfig.AccessPolicies.Options))
+}
+
+// DynamoDBClient interface for DynamoDB operations
+type DynamoDBClient interface {
+	GetResourcePolicy(ctx context.Context, params *dynamodb.GetResourcePolicyInput, optFns ...func(*dynamodb.Options)) (*dynamodb.GetResourcePolicyOutput, error)
+}
+
+// FetchDynamoDBTablePolicy retrieves the resource policy for a DynamoDB table.
+// The streams of the table have their own policies.
+func FetchDynamoDBTablePolicy(ctx context.Context, client DynamoDBClient, resource *output.AWSResource) (*types.Policy, error) {
+	out, err := client.GetResourcePolicy(ctx, &dynamodb.GetResourcePolicyInput{ResourceArn: &resource.ARN})
+	if err != nil {
+		var noPolicy *dynamodbtypes.PolicyNotFoundException
+		var notFound *dynamodbtypes.ResourceNotFoundException
+		if errors.As(err, &noPolicy) || errors.As(err, &notFound) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get table policy: %w", err)
+	}
+	if out.Policy == nil {
+		return nil, nil
+	}
+
+	return types.NewPolicyFromJSON([]byte(*out.Policy))
+}
+
+// SecretsManagerClient interface for Secrets Manager operations
+type SecretsManagerClient interface {
+	GetResourcePolicy(ctx context.Context, params *secretsmanager.GetResourcePolicyInput, optFns ...func(*secretsmanager.Options)) (*secretsmanager.GetResourcePolicyOutput, error)
+}
+
+// FetchSecretPolicy retrieves the resource policy for a Secrets Manager secret.
+// It does not read the value of the secret.
+func FetchSecretPolicy(ctx context.Context, client SecretsManagerClient, resource *output.AWSResource) (*types.Policy, error) {
+	out, err := client.GetResourcePolicy(ctx, &secretsmanager.GetResourcePolicyInput{SecretId: &resource.ARN})
+	if err != nil {
+		var notFound *secretsmanagertypes.ResourceNotFoundException
+		if errors.As(err, &notFound) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get secret policy: %w", err)
+	}
+	if out.ResourcePolicy == nil {
+		return nil, nil
+	}
+
+	return types.NewPolicyFromJSON([]byte(*out.ResourcePolicy))
 }

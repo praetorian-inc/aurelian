@@ -50,7 +50,9 @@ type terraformResource struct {
 type terraformConfigModule struct {
 	Resources   []terraformConfigResource `json:"resources"`
 	ModuleCalls map[string]struct {
-		Module terraformConfigModule `json:"module"`
+		Module      terraformConfigModule          `json:"module"`
+		Expressions map[string]terraformExpression `json:"expressions"`
+		ForEach     terraformExpression            `json:"for_each_expression"`
 	} `json:"module_calls"`
 }
 
@@ -58,16 +60,24 @@ type terraformConfigResource struct {
 	Address     string                         `json:"address"`
 	Expressions map[string]terraformExpression `json:"expressions"`
 	ModulePath  string                         `json:"-"`
+	ForEach     terraformExpression            `json:"for_each_expression"`
+	// UnknownVariables are the variables of the module that depend on a resource.
+	UnknownVariables map[string]bool `json:"-"`
 }
 
 type terraformExpression struct {
-	References []string `json:"references"`
+	References []string                         `json:"references"`
+	Blocks     []map[string]terraformExpression `json:"-"`
 }
 
-// UnmarshalJSON skips nested blocks, which Terraform encodes as arrays of
-// expression maps. Only top-level references are resolved.
+// UnmarshalJSON keeps nested blocks, which Terraform encodes as arrays of
+// expression maps, in Blocks. It ignores arrays of another shape.
 func (e *terraformExpression) UnmarshalJSON(data []byte) error {
 	if len(data) > 0 && data[0] == '[' {
+		var blocks []map[string]terraformExpression
+		if json.Unmarshal(data, &blocks) == nil {
+			e.Blocks = blocks
+		}
 		return nil
 	}
 	type plain terraformExpression
@@ -114,7 +124,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	}
 
 	planned := flattenTerraformResources(plan.PlannedValues.RootModule)
-	configured := flattenTerraformConfigResources(plan.Configuration.RootModule, "")
+	configured := configurationOfPlannedResources(plan.Configuration.RootModule, planned)
 	gaad := types.NewAuthorizationAccountDetails(opts.AccountID, nil, nil, nil, nil)
 	snapshot := &CollectionSnapshot{
 		Version:  CollectionSnapshotVersion,
@@ -130,6 +140,8 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	arnsByAddress := make(map[string]string)
 	for _, resource := range planned {
 		switch resource.Type {
+		case "aws_ecs_cluster":
+			appendTerraformECSCluster(snapshot, resource, opts)
 		case "aws_iam_user":
 			name, ok := knownTerraformIAMName(snapshot, resource)
 			if !ok {
@@ -196,16 +208,22 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			if err := appendTerraformInlinePolicy(snapshot, resource, "user"); err != nil {
 				return nil, err
 			}
+		case "aws_codedeploy_deployment_group":
+			appendTerraformDeploymentGroup(snapshot, resource, configured, planned, opts)
 		case "aws_iam_role_policy":
 			if err := appendTerraformInlinePolicy(snapshot, resource, "role"); err != nil {
 				return nil, err
 			}
+		case "aws_bedrockagentcore_code_interpreter":
+			appendTerraformCodeInterpreter(snapshot, resource, configured[resource.Address], arnsByAddress, opts)
 		case "aws_iam_group_policy":
 			if err := appendTerraformInlinePolicy(snapshot, resource, "group"); err != nil {
 				return nil, err
 			}
 		case "aws_instance":
 			appendTerraformInstance(snapshot, resource, configured[resource.Address], opts)
+		case "aws_athena_workgroup":
+			appendTerraformAthenaWorkgroup(snapshot, resource, configured, arnsByAddress, opts)
 		case "aws_iam_group", "aws_iam_policy":
 			// Complete after the first pass.
 		default:
@@ -246,6 +264,7 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			mapping.Coverage(snapshot.CollectionCoverage[opts.AccountID])
 		}
 	}
+	addTerraformDelivery(snapshot, planned, configured, opts)
 
 	orgPolicies, err := terraformOrgPolicies(planned, flattenTerraformResources(plan.PriorState.Values.RootModule), configured, opts.AccountID)
 	if err != nil {
@@ -256,6 +275,9 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	if replay, ok := plan.PlannedValues.Outputs[terraformReplayOutput]; ok {
 		applyTerraformReplayOutput(snapshot, replay.Value)
 	}
+
+	coverage := snapshot.CollectionCoverage[opts.AccountID]
+	coverage.SSMManagedInstances = coverage.EC2InstanceProfiles && managedNodesKnown(gaad, snapshot.Resources)
 
 	return snapshot, nil
 }
@@ -332,7 +354,7 @@ func appendTerraformInstance(snapshot *CollectionSnapshot, resource terraformRes
 	profile := stringValue(resource.Values, "iam_instance_profile")
 	if profile != "" {
 		properties["IamInstanceProfile"] = profile
-	} else if _, configured := config.Expressions["iam_instance_profile"]; configured {
+	} else if expression, configured := config.Expressions["iam_instance_profile"]; configured && !knownAtPlan(expression, config.ForEach, config.UnknownVariables) {
 		appendTerraformUnknown(snapshot, resource.Address, "iam_instance_profile", "instance profile is unknown after plan")
 		return
 	}
