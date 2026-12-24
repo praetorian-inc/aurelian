@@ -161,10 +161,8 @@ func resolveAttacker(attacker string) string {
 // into solver-format EvaluatedTriple entries. The analyzer ignores a permissions
 // boundary that was not read, so such a principal gets a condition.
 func collectEvaluatedTriples(relationships store.Map[output.AWSIAMRelationship], gaad *types.AuthorizationAccountDetails) []EvaluatedTriple {
-	if relationships.Len() == 0 {
-		return nil
-	}
 	var triples []EvaluatedTriple
+	marked := make(map[string]bool)
 	relationships.Range(func(_ string, rel output.AWSIAMRelationship) bool {
 		triple := EvaluatedTriple{
 			Principal: rel.Principal.ARN,
@@ -174,9 +172,24 @@ func collectEvaluatedTriples(relationships store.Map[output.AWSIAMRelationship],
 		}
 		if condition := UnreadBoundary(gaad, rel.Principal.ARN); condition != nil {
 			triple.Conditions = []Condition{*condition}
+			marked[rel.Principal.ARN] = true
 		}
 		triples = append(triples, triple)
 		return true
 	})
+	return append(triples, unreadBoundaryTriples(gaad, marked)...)
+}
+
+// unreadBoundaryTriples names the unread boundary of each principal that is not
+// marked yet, because no permission was found for it. The triple grants nothing.
+func unreadBoundaryTriples(gaad *types.AuthorizationAccountDetails, marked map[string]bool) []EvaluatedTriple {
+	var triples []EvaluatedTriple
+	add := func(principal string) {
+		if condition := UnreadBoundary(gaad, principal); condition != nil && !marked[principal] {
+			triples = append(triples, EvaluatedTriple{Principal: principal, Action: "*", Target: "*", Allowed: false, Conditions: []Condition{*condition}})
+		}
+	}
+	gaad.Users.Range(func(_ string, u types.UserDetail) bool { add(u.Arn); return true })
+	gaad.Roles.Range(func(_ string, r types.RoleDetail) bool { add(r.Arn); return true })
 	return triples
 }
