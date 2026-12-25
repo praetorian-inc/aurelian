@@ -123,6 +123,12 @@ func MergeModels(models []*Model) (*Model, error) {
 			}
 		}
 
+		for _, versions := range m.PolicyVersions {
+			if !slices.ContainsFunc(merged.PolicyVersions, func(v PolicyVersionCount) bool { return v.Policy == versions.Policy }) {
+				merged.PolicyVersions = append(merged.PolicyVersions, versions)
+			}
+		}
+
 		for _, rp := range m.ResourcePolicies {
 			if seenResourcePolicies[rp.Resource] {
 				slog.Warn("MergeModels: duplicate resource policy, keeping first-seen",
@@ -382,6 +388,7 @@ func copyModel(m *Model) *Model {
 	for _, p := range m.ManagedPolicies {
 		out.ManagedPolicies = append(out.ManagedPolicies, deepCopyManagedPolicy(p))
 	}
+	out.PolicyVersions = slices.Clone(m.PolicyVersions)
 	out.ResourcePolicies = make([]ResourcePolicy, len(m.ResourcePolicies))
 	for i, rp := range m.ResourcePolicies {
 		out.ResourcePolicies[i] = deepCopyResourcePolicy(rp)

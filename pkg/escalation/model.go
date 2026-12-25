@@ -11,7 +11,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/model"
 )
 
-const ModelVersion = "1.2"
+const ModelVersion = "1.3"
 
 // Model is the top-level escalation-solver input (model-v1.schema.json).
 // It implements model.SingleObjectOutput so the JSON formatter writes it as
@@ -26,6 +26,7 @@ type Model struct {
 	Resources          []Resource          `json:"resources,omitempty"`
 	PermissionSource   PermissionSource    `json:"permission_source"`
 	ManagedPolicies    []ManagedPolicy     `json:"managed_policies,omitempty"`
+	PolicyVersions     []PolicyVersionCount `json:"managed_policy_versions,omitempty"`
 	ResourcePolicies   []ResourcePolicy    `json:"resource_policies,omitempty"`
 	StructuralFacts    []StructuralFact    `json:"structural_facts,omitempty"`
 	Goal               Goal                `json:"goal"`
@@ -96,6 +97,8 @@ type Principal struct {
 	Account string        `json:"account"`
 	Type    PrincipalType `json:"type"`
 	IsAdmin bool          `json:"is_admin,omitempty"`
+	// AccessKeys are the keys of a user, nil if they were not read.
+	AccessKeys *AccessKeys `json:"access_keys,omitempty"`
 }
 
 // ResourceType is the solver's resource type enum.

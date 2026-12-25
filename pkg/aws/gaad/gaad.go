@@ -132,7 +132,7 @@ func enrichUsers(ctx context.Context, client userEnrichClient, users store.Map[i
 	for i := range enriched {
 		grp.Go(func() error {
 			return actor.ActInRegion(iamGlobalRegion, func() error {
-				enriched[i].AccessKeyCount = countActiveAccessKeys(ctx, client, enriched[i].UserName)
+				enriched[i].AccessKeyCount, enriched[i].InactiveAccessKeyCount = countAccessKeys(ctx, client, enriched[i].UserName)
 				enriched[i].HasLoginProfile = hasLoginProfile(ctx, client, enriched[i].UserName)
 				return nil
 			})
@@ -145,27 +145,29 @@ func enrichUsers(ctx context.Context, client userEnrichClient, users store.Map[i
 	}
 }
 
-// countActiveAccessKeys returns a non-nil count of ACTIVE access keys on the user,
+// countAccessKeys returns non-nil counts of the active and the other access keys,
 // or nil when the count is unknown (empty user name, or the call failed). A nil
 // return serializes to an absent node prop so the guard fails open; a non-nil 0/1/2+
 // records the real count so the guard reads it.
-func countActiveAccessKeys(ctx context.Context, client userEnrichClient, userName string) *int {
+func countAccessKeys(ctx context.Context, client userEnrichClient, userName string) (active, inactive *int) {
 	if userName == "" {
-		return nil
+		return nil, nil
 	}
 	out, err := client.ListAccessKeys(ctx, &iam.ListAccessKeysInput{UserName: &userName})
 	if err != nil {
 		slog.Warn("gaad: ListAccessKeys failed; treating access-key count as unknown",
 			"user", userName, "error", err)
-		return nil
+		return nil, nil
 	}
-	count := 0
+	active, inactive = new(int), new(int)
 	for _, k := range out.AccessKeyMetadata {
 		if k.Status == iamtypes.StatusTypeActive {
-			count++
+			*active++
+		} else {
+			*inactive++
 		}
 	}
-	return &count
+	return active, inactive
 }
 
 // hasLoginProfile reports whether the user has a console login profile as a

@@ -208,6 +208,8 @@ func CollectPrincipals(gaad *types.AuthorizationAccountDetails) []Principal {
 			Account: a.AccountID,
 			Type:    PrincipalTypeUser,
 			IsAdmin: isAdminUser(u, gaad, groupsByName),
+
+			AccessKeys: accessKeys(u),
 		})
 		return true
 	})

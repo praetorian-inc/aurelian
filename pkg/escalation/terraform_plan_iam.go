@@ -61,6 +61,14 @@ func applyTerraformIAMState(snapshot *CollectionSnapshot, resource terraformReso
 	case "aws_iam_user_login_profile":
 		hasLoginProfile := true
 		editUser(snapshot, resource, "user", func(u *types.UserDetail) { u.HasLoginProfile = &hasLoginProfile })
+	case "aws_iam_access_key":
+		editUser(snapshot, resource, "user", func(u *types.UserDetail) {
+			if stringValue(resource.Values, "status") == "Inactive" {
+				*u.InactiveAccessKeyCount++
+			} else { // the default
+				*u.AccessKeyCount++
+			}
+		})
 	case "aws_iam_openid_connect_provider":
 		addTerraformOIDCProvider(snapshot, resource, partition)
 	case "aws_iam_instance_profile":

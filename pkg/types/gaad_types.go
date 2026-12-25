@@ -140,6 +140,8 @@ type UserDetail struct {
 	// the guard reads it. A plain int + omitempty would drop a confirmed 0,
 	// re-introducing the absent/fail-open ambiguity.
 	AccessKeyCount *int `json:"AccessKeyCount,omitempty"`
+	// InactiveAccessKeyCount is the number of the other access keys, nil if unknown.
+	InactiveAccessKeyCount *int `json:"InactiveAccessKeyCount,omitempty"`
 	// HasLoginProfile records whether the user has a console login profile,
 	// collected out-of-band via iam:GetLoginProfile. Tri-state pointer: nil =
 	// unknown (call not made or failed other than NoSuchEntity) and serializes to
@@ -188,6 +190,8 @@ type ManagedPolicyDetail struct {
 	CreateDate                    string          `json:"CreateDate"`
 	UpdateDate                    string          `json:"UpdateDate"`
 	PolicyVersionList             []PolicyVersion `json:"PolicyVersionList"`
+	// OnlyDefaultVersion is true if PolicyVersionList may lack other versions.
+	OnlyDefaultVersion bool `json:"OnlyDefaultVersion,omitempty"`
 }
 
 // DefaultPolicyDocument retrieves the default policy version document
