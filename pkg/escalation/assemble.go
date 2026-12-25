@@ -85,6 +85,7 @@ func Assemble(in AssembleInput) (*Model, error) {
 
 	if in.Coverage != nil {
 		if cov := in.Coverage.Build(); cov != nil {
+			cov.RoleInstanceProfiles = instanceProfilesReported(in.GAAD)
 			acctID := in.GAAD.AccountID
 			if acctID == "" {
 				return nil, fmt.Errorf("Assemble: cannot key collection_coverage without an account ID (GAAD.AccountID is empty)")

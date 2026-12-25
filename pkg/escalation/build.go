@@ -399,6 +399,7 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 
 	// Trust relationships: from role being assumed → to principal trusted to assume it
 	gaad.Roles.Range(func(_ string, r types.RoleDetail) bool {
+		facts = append(facts, roleInstanceProfileFacts(r)...)
 		facts = append(facts, serviceTrustFacts(r)...)
 		facts = append(facts, unrepresentedTrustFacts(r)...)
 		facts = append(facts, trustFacts(r)...)
@@ -875,7 +876,8 @@ var policySources = map[string]string{
 // that is not listed counts as regional. S3 is regional here, because the buckets
 // are listed per scanned region.
 var globalCoverageFlags = []string{
-	"iam_gaad", // iam:GetAccountAuthorizationDetails
+	"iam_gaad",               // iam:GetAccountAuthorizationDetails
+	"role_instance_profiles", // the same call, InstanceProfileList of each role
 }
 
 // MarkPartialScan records that the scan may have left out regions of the account.
