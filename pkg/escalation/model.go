@@ -51,6 +51,7 @@ type CollectionCoverage struct {
 	AppRunnerServices      bool `json:"apprunner_services,omitempty"`
 	LaunchTemplates        bool `json:"launch_templates,omitempty"` // and the Auto Scaling groups that use them
 	StateMachines          bool `json:"stepfunctions_state_machines,omitempty"`
+	BatchJobDefinitions    bool `json:"batch_job_definitions,omitempty"`
 	S3BucketPolicies       bool `json:"s3_bucket_policies,omitempty"`
 	LambdaResourcePolicies bool `json:"lambda_resource_policies,omitempty"`
 	SQSQueuePolicies       bool `json:"sqs_queue_policies,omitempty"`
@@ -115,6 +116,7 @@ const (
 	ResourceTypeGlueJob          ResourceType = "glue_job"
 
 	ResourceTypeAppRunnerService          ResourceType = "apprunner_service"
+	ResourceTypeBatchJobDefinition        ResourceType = "batch_job_definition"
 	ResourceTypeBatchJobQueue             ResourceType = "batch_job_queue"
 	ResourceTypeCodeInterpreter           ResourceType = "bedrock_agentcore_code_interpreter_custom"
 	ResourceTypeEC2LaunchTemplate         ResourceType = "ec2_launch_template"
@@ -290,6 +292,7 @@ const (
 	FactSageMakerNotebookLifecycleConfig StructuralFactType = "sagemaker_notebook_lifecycle_config"
 	FactBedrockInterpreterRole StructuralFactType = "bedrock_interpreter_role"
 	FactStepFunctionsStateMachineRole StructuralFactType = "stepfunctions_state_machine_role"
+	FactBatchJobRole           StructuralFactType = "batch_job_role"
 	FactGroupMembership        StructuralFactType = "group_membership"
 	FactPolicyAttachment       StructuralFactType = "policy_attachment"
 	FactWebIdentityTrust       StructuralFactType = "web_identity_trust"

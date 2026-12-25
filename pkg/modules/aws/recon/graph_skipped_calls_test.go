@@ -23,6 +23,8 @@ func TestRecordSkippedCalls(t *testing.T) {
 		{Service: "apprunner", Operation: "DescribeService", Region: "us-east-1", ErrorCode: "AccessDeniedException"},
 		{Service: "autoscaling", Operation: "DescribeAutoScalingGroups", Region: "us-east-1", ErrorCode: "AccessDenied"},
 		{Service: "ec2", Operation: "DescribeLaunchTemplateVersions", Region: "us-east-1", ErrorCode: "UnauthorizedOperation"},
+		{Service: "batch", Operation: "DescribeJobDefinitions", Region: "us-east-1", ErrorCode: "AccessDeniedException"},
+		{Service: "batch", Operation: "DescribeJobQueues", Region: "us-east-1", ErrorCode: "AccessDeniedException"}, // names no role
 		{Service: "stepfunctions", Operation: "DescribeStateMachine", Region: "us-east-1", ErrorCode: "AccessDeniedException"},
 		{Service: "stepfunctions", Operation: "ListExecutions", Region: "us-east-1", ErrorCode: "AccessDeniedException"}, // only for the date
 		{Service: "bedrock-agentcore", Operation: "ListAgentRuntimeEndpoints", Region: "us-east-1", ErrorCode: "AccessDeniedException"},
@@ -38,6 +40,8 @@ func TestRecordSkippedCalls(t *testing.T) {
 		{Source: "AWS::CodeDeploy::DeploymentGroup", Error: "ec2:DescribeInstances: UnauthorizedOperation", Regions: []string{"us-west-2"}},
 		{Source: "apprunner_services", Error: "apprunner:DescribeService: AccessDeniedException", Regions: []string{"us-east-1"}},
 		{Source: "athena:ListWorkGroups", Error: "athena:ListWorkGroups: AccessDeniedException", Regions: []string{"us-east-1"}},
+		{Source: "batch:DescribeJobQueues", Error: "batch:DescribeJobQueues: AccessDeniedException", Regions: []string{"us-east-1"}},
+		{Source: "batch_job_definitions", Error: "batch:DescribeJobDefinitions: AccessDeniedException", Regions: []string{"us-east-1"}},
 		{Source: "bedrock_agentcore_runtime_policies", Error: "bedrock-agentcore:ListAgentRuntimeEndpoints: AccessDeniedException", Regions: []string{"us-east-1"}},
 		{Source: "codebuild_service_roles", Error: "codebuild:BatchGetProjects: AccessDeniedException", Regions: []string{"us-east-1"}},
 		{Source: "ec2_instance_profiles", Error: "ec2:DescribeInstances: OptInRequired", Regions: []string{"eu-west-1"}},

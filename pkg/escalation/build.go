@@ -180,6 +180,7 @@ var awsResourceTypeToSolver = map[string]ResourceType{
 	"AWS::SageMaker::Space":                  ResourceTypeSageMakerSpace,
 	"AWS::Glue::Job":                         ResourceTypeGlueJob,
 	"AWS::AppRunner::Service":                ResourceTypeAppRunnerService,
+	"AWS::Batch::JobDefinition":              ResourceTypeBatchJobDefinition,
 	"AWS::Batch::JobQueue":                   ResourceTypeBatchJobQueue,
 	"AWS::BedrockAgentCore::CodeInterpreter": ResourceTypeCodeInterpreter,
 	"AWS::BedrockAgentCore::Runtime":         ResourceTypeAgentRuntime,
@@ -542,6 +543,10 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 		case "AWS::StepFunctions::StateMachine":
 			roleARN, _ := extractProperty(r, "RoleArn")
 			facts = appendRuntimeRoleFact(facts, gaad, FactStepFunctionsStateMachineRole, r.ARN, roleARN, "states.amazonaws.com")
+		case "AWS::Batch::JobDefinition":
+			for _, roleARN := range extractStrings(r, "ContainerRoleArns") {
+				facts = appendRuntimeRoleFact(facts, gaad, FactBatchJobRole, r.ARN, roleARN, "ecs-tasks.amazonaws.com")
+			}
 		}
 		return true
 	})
@@ -836,6 +841,8 @@ func (ct *CoverageTracker) MarkAttempted(resourceType string) {
 		ct.coverage.LaunchTemplates = true
 	case "AWS::StepFunctions::StateMachine":
 		ct.coverage.StateMachines = true
+	case "AWS::Batch::JobDefinition":
+		ct.coverage.BatchJobDefinitions = true
 	case "AWS::S3::Bucket":
 		ct.coverage.S3BucketPolicies = true
 	case "AWS::SQS::Queue":
