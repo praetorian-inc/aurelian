@@ -101,7 +101,7 @@ func (g *GAAD) Get() (*iampkg.AuthorizationAccountDetails, error) {
 	// GAAD does not return access keys or login profiles. Enrich each user with
 	// those signals out-of-band so privesc methods can guard on real data.
 	enrichUsers(ctx, g.iamClient, gaadData.Users)
-	addBoundaryPolicies(ctx, g.iamClient, gaadData)
+	addMissingPolicies(ctx, g.iamClient, gaadData)
 
 	return gaadData, nil
 }

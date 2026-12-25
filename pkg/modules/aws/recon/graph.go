@@ -286,6 +286,7 @@ func (m *AWSGraphModule) collectInputs() error {
 	}
 
 	if m.Format == "escalation-solver-v1" {
+		m.attemptedTypes = appendUnique(m.attemptedTypes, alwaysCollectedTypes...)
 		if err := m.collectAgentRuntimePolicies(policyCollector); err != nil {
 			return err
 		}
@@ -435,6 +436,15 @@ func normalizeGAADAccountID(details *types.AuthorizationAccountDetails) error {
 		}
 	}
 	return nil
+}
+
+// alwaysCollectedTypes are types with a coverage flag that every live scan lists,
+// whatever types the user asks for.
+var alwaysCollectedTypes = []string{
+	"AWS::CloudFormation::Stack",
+	"AWS::AppRunner::Service",
+	"AWS::EC2::LaunchTemplate",
+	"AWS::StepFunctions::StateMachine",
 }
 
 // escalationExtraResourceTypes are resource types needed by the escalation-solver

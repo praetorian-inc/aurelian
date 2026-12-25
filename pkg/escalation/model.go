@@ -11,7 +11,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/model"
 )
 
-const ModelVersion = "1.1"
+const ModelVersion = "1.2"
 
 // Model is the top-level escalation-solver input (model-v1.schema.json).
 // It implements model.SingleObjectOutput so the JSON formatter writes it as
@@ -25,6 +25,7 @@ type Model struct {
 	Principals         []Principal         `json:"principals"`
 	Resources          []Resource          `json:"resources,omitempty"`
 	PermissionSource   PermissionSource    `json:"permission_source"`
+	ManagedPolicies    []ManagedPolicy     `json:"managed_policies,omitempty"`
 	ResourcePolicies   []ResourcePolicy    `json:"resource_policies,omitempty"`
 	StructuralFacts    []StructuralFact    `json:"structural_facts,omitempty"`
 	Goal               Goal                `json:"goal"`
@@ -36,8 +37,9 @@ func (*Model) IsSingleObjectOutput() {}
 
 // CollectionCoverage flags which data sources were attempted. true = attempted in
 // every enabled region (even if zero results found), false/absent = not attempted,
-// or only in some regions. Pair with
-// CollectionErrors to distinguish "empty account" from "collection failed".
+// or only in some regions. A failed call does not reset the flag: it is one of the
+// CollectionErrors, with the name of the flag as its source and the affected regions.
+// A source is empty in a region only if the flag is true and no such error exists.
 type CollectionCoverage struct {
 	IAMGAAD                bool `json:"iam_gaad,omitempty"`
 	EC2InstanceProfiles    bool `json:"ec2_instance_profiles,omitempty"`
@@ -45,10 +47,15 @@ type CollectionCoverage struct {
 	LambdaExecutionRoles   bool `json:"lambda_execution_roles,omitempty"`
 	ECSTaskRoles           bool `json:"ecs_task_roles,omitempty"`
 	CodeBuildServiceRoles  bool `json:"codebuild_service_roles,omitempty"`
+	CloudFormationStacks   bool `json:"cloudformation_stacks,omitempty"`
+	AppRunnerServices      bool `json:"apprunner_services,omitempty"`
+	LaunchTemplates        bool `json:"launch_templates,omitempty"` // and the Auto Scaling groups that use them
+	StateMachines          bool `json:"stepfunctions_state_machines,omitempty"`
 	S3BucketPolicies       bool `json:"s3_bucket_policies,omitempty"`
 	LambdaResourcePolicies bool `json:"lambda_resource_policies,omitempty"`
 	SQSQueuePolicies       bool `json:"sqs_queue_policies,omitempty"`
 	KMSKeyPolicies         bool `json:"kms_key_policies,omitempty"`
+	RoleInstanceProfiles   bool `json:"role_instance_profiles,omitempty"`
 	SNSTopicPolicies       bool `json:"sns_topic_policies,omitempty"`
 	DynamoDBTablePolicies  bool `json:"dynamodb_table_policies,omitempty"`
 	SecretPolicies         bool `json:"secretsmanager_secret_policies,omitempty"`

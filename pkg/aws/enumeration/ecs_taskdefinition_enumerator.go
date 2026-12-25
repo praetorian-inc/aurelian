@@ -15,6 +15,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // ECSTaskDefinitionEnumerator enumerates ACTIVE ECS task definitions using the native
@@ -164,7 +165,7 @@ func buildECSTaskDefinitionResource(td *ecstypes.TaskDefinition, accountID, regi
 	// synthesized ARN if absent so the node still keys cleanly.
 	arn := aws.ToString(td.TaskDefinitionArn)
 	if arn == "" {
-		arn = fmt.Sprintf("arn:aws:ecs:%s:%s:task-definition/%s", region, accountID, family)
+		arn = fmt.Sprintf("arn:%s:ecs:%s:%s:task-definition/%s", types.PartitionOfRegion(region), region, accountID, family)
 	}
 
 	return output.AWSResource{

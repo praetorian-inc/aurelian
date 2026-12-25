@@ -44,6 +44,8 @@ func FetchS3BucketPolicyExtended(ctx context.Context, client S3ExtendedClient, r
 		bucketRegion = "us-east-1" // Default region if not set
 	}
 
+	bucketARN := fmt.Sprintf("arn:%s:s3:::%s", types.PartitionOfRegion(bucketRegion), bucketName)
+
 	// Filter by allowed regions if specified
 	if len(allowedRegions) > 0 && !contains(allowedRegions, bucketRegion) {
 		return nil, nil // Skip bucket outside allowed regions
@@ -79,7 +81,7 @@ func FetchS3BucketPolicyExtended(ctx context.Context, client S3ExtendedClient, r
 			// If RestrictPublicBuckets is set, public policies are restricted
 			// If IgnorePublicAcls is set, public ACLs are ignored
 			// Return a virtual deny policy
-			return createBlockPublicAccessDenyPolicy(bucketName), nil
+			return createBlockPublicAccessDenyPolicy(bucketARN), nil
 		}
 	}
 
@@ -97,7 +99,7 @@ func FetchS3BucketPolicyExtended(ctx context.Context, client S3ExtendedClient, r
 
 	g.Go(func() error {
 		var err error
-		aclStatements, err = fetchAndConvertACL(gCtx, client, bucketName, withRegion)
+		aclStatements, err = fetchAndConvertACL(gCtx, client, bucketName, bucketARN, withRegion)
 		return err
 	})
 
@@ -110,7 +112,7 @@ func FetchS3BucketPolicyExtended(ctx context.Context, client S3ExtendedClient, r
 }
 
 // fetchAndConvertACL fetches the bucket ACL and converts public grants to policy statements.
-func fetchAndConvertACL(ctx context.Context, client S3ExtendedClient, bucketName string, optFns ...func(*s3.Options)) ([]types.PolicyStatement, error) {
+func fetchAndConvertACL(ctx context.Context, client S3ExtendedClient, bucketName, bucketARN string, optFns ...func(*s3.Options)) ([]types.PolicyStatement, error) {
 	aclOut, err := client.GetBucketAcl(ctx, &s3.GetBucketAclInput{
 		Bucket: &bucketName,
 	}, optFns...)
@@ -118,12 +120,12 @@ func fetchAndConvertACL(ctx context.Context, client S3ExtendedClient, bucketName
 		return nil, handleS3Error(err, "get bucket ACL")
 	}
 
-	return ConvertACLGrantsToStatements(aclOut.Grants, bucketName), nil
+	return ConvertACLGrantsToStatements(aclOut.Grants, bucketARN), nil
 }
 
 // ConvertACLGrantsToStatements converts S3 ACL grants that reference AllUsers or AuthenticatedUsers
 // into equivalent IAM policy statements.
-func ConvertACLGrantsToStatements(grants []s3types.Grant, bucketName string) []types.PolicyStatement {
+func ConvertACLGrantsToStatements(grants []s3types.Grant, bucketARN string) []types.PolicyStatement {
 	var statements []types.PolicyStatement
 
 	for _, grant := range grants {
@@ -153,7 +155,7 @@ func ConvertACLGrantsToStatements(grants []s3types.Grant, bucketName string) []t
 				AWS: types.NewDynaString([]string{principalArn}),
 			},
 			Action:   types.NewDynaString(actions),
-			Resource: types.NewDynaString([]string{fmt.Sprintf("arn:aws:s3:::%s", bucketName), fmt.Sprintf("arn:aws:s3:::%s/*", bucketName)}),
+			Resource: types.NewDynaString([]string{bucketARN, bucketARN + "/*"}),
 		}
 		statements = append(statements, stmt)
 	}
@@ -181,7 +183,7 @@ func aclPermissionToActions(permission s3types.Permission) []string {
 
 // createBlockPublicAccessDenyPolicy creates a virtual deny policy representing
 // Block Public Access settings that prevent public access.
-func createBlockPublicAccessDenyPolicy(bucketName string) *types.Policy {
+func createBlockPublicAccessDenyPolicy(bucketARN string) *types.Policy {
 	stmts := types.PolicyStatementList{
 		{
 			Sid:    "BlockPublicAccess",
@@ -190,7 +192,7 @@ func createBlockPublicAccessDenyPolicy(bucketName string) *types.Policy {
 				AWS: types.NewDynaString([]string{"*"}),
 			},
 			Action:   types.NewDynaString([]string{"s3:*"}),
-			Resource: types.NewDynaString([]string{fmt.Sprintf("arn:aws:s3:::%s", bucketName), fmt.Sprintf("arn:aws:s3:::%s/*", bucketName)}),
+			Resource: types.NewDynaString([]string{bucketARN, bucketARN + "/*"}),
 		},
 	}
 	return &types.Policy{

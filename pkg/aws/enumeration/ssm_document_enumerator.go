@@ -15,6 +15,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // ssmDefaultDocumentVersion selects the document's default version, which the
@@ -101,7 +102,7 @@ func (e *SSMDocumentEnumerator) EnumerateByARN(arn string, out *pipeline.P[outpu
 	r := output.AWSResource{
 		ResourceType: "AWS::SSM::Document",
 		ResourceID:   aws.ToString(doc.Name),
-		ARN:          fmt.Sprintf("arn:aws:ssm:%s:%s:document/%s", parsed.Region, parsed.AccountID, aws.ToString(doc.Name)),
+		ARN:          fmt.Sprintf("arn:%s:ssm:%s:%s:document/%s", types.PartitionOfRegion(parsed.Region), parsed.Region, parsed.AccountID, aws.ToString(doc.Name)),
 		AccountRef:   parsed.AccountID,
 		Region:       parsed.Region,
 		DisplayName:  aws.ToString(doc.Name),
@@ -149,7 +150,7 @@ func (e *SSMDocumentEnumerator) listDocumentsInRegion(region, accountID string, 
 			r := output.AWSResource{
 				ResourceType: "AWS::SSM::Document",
 				ResourceID:   name,
-				ARN:          fmt.Sprintf("arn:aws:ssm:%s:%s:document/%s", region, accountID, name),
+				ARN:          fmt.Sprintf("arn:%s:ssm:%s:%s:document/%s", types.PartitionOfRegion(region), region, accountID, name),
 				AccountRef:   accountID,
 				Region:       region,
 				DisplayName:  name,
