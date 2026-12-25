@@ -38,7 +38,7 @@ func TestGraphCollectsDeliveryFacts(t *testing.T) {
 		case strings.Contains(r.URL.Path, "/event-source-mappings"):
 			_, _ = fmt.Fprintf(w, `{"EventSourceMappings": [{"UUID": "1", "EventSourceArn": %q, "FunctionArn": %q, "State": "Enabled"}, {"UUID": "2", "EventSourceArn": "%s/stream/2026-01-01T00:00:00.000", "FunctionArn": "%s:live", "State": "Enabled"}]}`, queue, function, table, function)
 		case r.URL.Query().Has("notification"):
-			_, _ = fmt.Fprintf(w, `<NotificationConfiguration><CloudFunctionConfiguration><Id>n</Id><CloudFunction>%s</CloudFunction><Event>s3:ObjectCreated:*</Event></CloudFunctionConfiguration></NotificationConfiguration>`, function)
+			_, _ = fmt.Fprintf(w, `<NotificationConfiguration><CloudFunctionConfiguration><Id>n</Id><CloudFunction>%s</CloudFunction><Event>s3:ObjectCreated:*</Event></CloudFunctionConfiguration><EventBridgeConfiguration></EventBridgeConfiguration></NotificationConfiguration>`, function)
 		case r.Method == http.MethodGet && r.URL.Query().Has("bucket-region"):
 			_, _ = fmt.Fprint(w, `<ListAllMyBucketsResult><Buckets><Bucket><Name>uploads</Name></Bucket></Buckets></ListAllMyBucketsResult>`)
 		case strings.Contains(body, "AWS::DynamoDB::Table"):
@@ -88,4 +88,41 @@ func TestGraphCollectsDeliveryFacts(t *testing.T) {
 	}, got.StructuralFacts)
 	assert.Contains(t, got.Resources, escalation.Resource{ARN: bucket, Type: "s3_bucket", Account: "111111111111"})
 	assert.Contains(t, got.Resources, escalation.Resource{ARN: table, Type: "dynamodb_table", Account: "111111111111"})
+
+	// A Terraform plan of the same account gives the same.
+	plan := fmt.Sprintf(`{"format_version":"1.2","planned_values":{"root_module":{"resources":[
+		{"address":"aws_iam_user.u","type":"aws_iam_user","values":{"name":"u"}},
+		{"address":"aws_s3_bucket.b","type":"aws_s3_bucket","values":{"bucket":"uploads"}},
+		{"address":"aws_dynamodb_table.t","type":"aws_dynamodb_table","values":{"name":"orders"}},
+		{"address":"aws_lambda_event_source_mapping.q","type":"aws_lambda_event_source_mapping","values":{"enabled":true,"event_source_arn":%q,"function_name":%q}},
+		{"address":"aws_lambda_event_source_mapping.t","type":"aws_lambda_event_source_mapping","values":{"enabled":true,"event_source_arn":"%s/stream/x","function_name":"%s:live"}},
+		{"address":"aws_sns_topic_subscription.s","type":"aws_sns_topic_subscription","values":{"protocol":"lambda","topic_arn":%q,"endpoint":%q}},
+		{"address":"aws_s3_bucket_notification.n","type":"aws_s3_bucket_notification","values":{"bucket":"uploads","eventbridge":true,"lambda_function":[{"events":["s3:ObjectCreated:*"],"lambda_function_arn":%q}]}}
+	]}}}`, queue, function, table, function, topic, function, function)
+	snapshot, err := escalation.CollectionSnapshotFromTerraformPlan([]byte(plan), escalation.TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"})
+	require.NoError(t, err)
+	planned, err := snapshot.Assemble()
+	require.NoError(t, err)
+	delivery := func(m *escalation.Model) (facts []escalation.StructuralFact, errors []escalation.CollectionError) {
+		for _, fact := range m.StructuralFacts {
+			if fact.To == function {
+				facts = append(facts, fact)
+			}
+		}
+		for _, e := range m.CollectionErrors {
+			if e.Source == "s3:GetBucketNotificationConfiguration" {
+				assert.Contains(t, e.Error, "EventBridgeNotFollowed")
+				e.Error = "" // only a plan names the bucket here
+				errors = append(errors, e)
+			}
+		}
+		return facts, errors
+	}
+	liveFacts, liveErrors := delivery(got)
+	plannedFacts, plannedErrors := delivery(planned)
+	require.Len(t, plannedFacts, 4)
+	require.Len(t, plannedErrors, 1)
+	assert.ElementsMatch(t, liveFacts, plannedFacts)
+	assert.Equal(t, liveErrors, plannedErrors)
+	assert.Contains(t, planned.Resources, escalation.Resource{ARN: bucket, Type: "s3_bucket", Account: "111111111111"})
 }

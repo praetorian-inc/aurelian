@@ -19,12 +19,25 @@ var terraformDeliverySources = map[string]struct {
 	"aws_dynamodb_table": {"AWS::DynamoDB::Table", "arn:%s:dynamodb:%s:%s:table/%s", map[string]string{"stream_arn": "/stream/planned"}},
 }
 
-// addTerraformDelivery adds planned queues, topics and tables, and the event source
-// mappings and subscriptions that link them to Lambda functions, in the shape of a live
-// scan. Resource policies are not read, so their coverage stays false.
+// terraformDeliveryLinks are the planned resources that link a source to a function, with
+// the operation that reads them in a live scan.
+var terraformDeliveryLinks = map[string]string{
+	"aws_lambda_event_source_mapping": "lambda:ListEventSourceMappings",
+	"aws_sns_topic_subscription":      "sns:ListSubscriptions",
+	"aws_s3_bucket_notification":      "s3:GetBucketNotificationConfiguration",
+}
+
+// addTerraformDelivery adds planned queues, topics, tables and buckets, and the event
+// source mappings, subscriptions and notifications that link them to Lambda functions,
+// in the shape of a live scan. Resource policies are not read, so their coverage stays false.
+//
+// An unknown value, often a name that Terraform generates, does not stop the assembly.
+// If it hides what a function reads, the model says that this link is missing.
 func addTerraformDelivery(snapshot *CollectionSnapshot, planned []terraformResource, configured map[string]terraformConfigResource, opts TerraformPlanOptions) {
-	unknown := func(resource terraformResource, field, reason string) {
-		snapshot.Unknowns = append(snapshot.Unknowns, CollectionUnknown{Address: resource.Address, Field: field, Reason: reason, SecurityCritical: true})
+	incomplete := func(source, code, detail string, opts TerraformPlanOptions) {
+		snapshot.CollectionErrors = append(snapshot.CollectionErrors, CollectionError{
+			Source: source, Regions: []string{opts.Region}, Error: code + ": " + detail,
+		})
 	}
 	add := func(resource output.AWSResource, opts TerraformPlanOptions) {
 		resource.AccountRef, resource.Region = opts.AccountID, opts.Region
@@ -34,10 +47,11 @@ func addTerraformDelivery(snapshot *CollectionSnapshot, planned []terraformResou
 	sources, functions := map[string]string{}, map[string]string{} // by address and attribute
 	for _, resource := range planned {
 		source, isSource := terraformDeliverySources[resource.Type]
-		if !isSource && resource.Type != "aws_lambda_function" {
+		isFunction := resource.Type == "aws_lambda_function"
+		if !isSource && !isFunction && resource.Type != "aws_s3_bucket" {
 			continue
 		}
-		if !isSource && configured[resource.Address].UnknownRegion {
+		if isFunction && configured[resource.Address].UnknownRegion {
 			continue // reported with the role of the function
 		}
 		opts, ok := opts.inRegionOf(snapshot, resource, configured[resource.Address])
@@ -50,15 +64,24 @@ func addTerraformDelivery(snapshot *CollectionSnapshot, planned []terraformResou
 				sourceARN = fmt.Sprintf(source.ARNFormat, opts.Partition, opts.Region, opts.AccountID, name)
 			}
 			if sourceARN == "" {
-				unknown(resource, "arn", "resource identity is unknown after plan")
-				continue
+				continue // Terraform generates the name. A link to a function is reported below.
 			}
 			for attribute, suffix := range source.Attributes {
 				sources[resource.Address+"."+attribute] = sourceARN + suffix
 			}
 			add(output.AWSResource{ResourceType: source.AWSResourceType, ResourceID: name, ARN: sourceARN}, opts)
 		}
-		if name := stringValue(resource.Values, "function_name"); resource.Type == "aws_lambda_function" && name != "" {
+		if resource.Type == "aws_s3_bucket" {
+			name := stringValue(resource.Values, "bucket")
+			if name == "" {
+				continue // as above
+			}
+			for _, attribute := range []string{"id", "bucket"} {
+				sources[resource.Address+"."+attribute] = name
+			}
+			add(output.AWSResource{ResourceType: "AWS::S3::Bucket", ResourceID: name, ARN: terraformBucketARN(name, opts)}, opts)
+		}
+		if name := stringValue(resource.Values, "function_name"); isFunction && name != "" {
 			for _, attribute := range []string{"arn", "qualified_arn", "function_name", "id"} {
 				functions[resource.Address+"."+attribute] = terraformFunctionARN(name, opts)
 			}
@@ -67,18 +90,21 @@ func addTerraformDelivery(snapshot *CollectionSnapshot, planned []terraformResou
 
 	for _, resource := range planned {
 		config, isConfigured := configured[resource.Address]
-		if resource.Type != "aws_lambda_event_source_mapping" && resource.Type != "aws_sns_topic_subscription" {
+		if _, isLink := terraformDeliveryLinks[resource.Type]; !isLink {
 			continue
 		}
 		opts, ok := opts.inRegionOf(snapshot, resource, config)
 		if !ok {
 			continue
 		}
+		missing := func(field string) {
+			incomplete(terraformDeliveryLinks[resource.Type], "UnknownAfterPlan", resource.Address+"."+field, opts)
+		}
 		switch resource.Type {
 		case "aws_lambda_event_source_mapping":
 			enabled, known := resource.Values["enabled"].(bool)
 			if _, set := config.Expressions["enabled"]; !known && (set || !isConfigured) {
-				unknown(resource, "enabled", "whether the mapping is enabled is unknown after plan")
+				missing("enabled")
 				continue
 			}
 			if known && !enabled {
@@ -87,7 +113,7 @@ func addTerraformDelivery(snapshot *CollectionSnapshot, planned []terraformResou
 			source, ok := resolveTerraformDelivery(resource, config, "event_source_arn", sources)
 			if !ok {
 				if !isConfigured || !namesOtherEventSource(config) {
-					unknown(resource, "event_source_arn", "event source is unknown after plan")
+					missing("event_source_arn")
 				}
 				continue
 			}
@@ -96,7 +122,7 @@ func addTerraformDelivery(snapshot *CollectionSnapshot, planned []terraformResou
 			}
 			function, ok := resolveTerraformDelivery(resource, config, "function_name", functions)
 			if !ok {
-				unknown(resource, "function_name", "function is unknown after plan")
+				missing("function_name")
 				continue
 			}
 			add(output.AWSResource{ResourceType: "AWS::Lambda::EventSourceMapping", ResourceID: resource.Address, Properties: map[string]any{
@@ -105,24 +131,65 @@ func addTerraformDelivery(snapshot *CollectionSnapshot, planned []terraformResou
 		case "aws_sns_topic_subscription":
 			protocol := stringValue(resource.Values, "protocol")
 			if protocol == "" {
-				unknown(resource, "protocol", "subscription protocol is unknown after plan")
+				missing("protocol")
 			}
 			if protocol != "lambda" {
 				continue
 			}
 			topic, ok := resolveTerraformDelivery(resource, config, "topic_arn", sources)
 			if !ok {
-				unknown(resource, "topic_arn", "topic is unknown after plan")
+				missing("topic_arn")
 				continue
 			}
 			function, ok := resolveTerraformDelivery(resource, config, "endpoint", functions)
 			if !ok {
-				unknown(resource, "endpoint", "function is unknown after plan")
+				missing("endpoint")
 				continue
 			}
 			add(output.AWSResource{ResourceType: "AWS::SNS::Subscription", ResourceID: resource.Address, Properties: map[string]any{
 				"TopicArn": topic, "Protocol": protocol, "Endpoint": terraformFunctionARN(function, opts),
 			}}, opts)
+		case "aws_s3_bucket_notification":
+			bucket, hasBucket := resolveTerraformDelivery(resource, config, "bucket", sources)
+			if eventBridge, known := resource.Values["eventbridge"].(bool); !known {
+				missing("eventbridge")
+			} else if eventBridge {
+				source := "bucket " + bucket
+				if !hasBucket {
+					source = "the bucket of " + resource.Address
+				}
+				incomplete(terraformDeliveryLinks[resource.Type], "EventBridgeNotFollowed", source+" sends its events to EventBridge, whose rules are not read", opts)
+			}
+			planned, known := resource.Values["lambda_function"].([]any)
+			if !known {
+				missing("lambda_function")
+			}
+			// Dynamic blocks are missing in the configuration, so with one of them it
+			// does not show which planned block a reference belongs to.
+			blocks := config.Expressions["lambda_function"].Blocks
+			for i, item := range planned {
+				values, _ := item.(map[string]any)
+				block := terraformConfigResource{ModulePath: config.ModulePath}
+				if len(blocks) == len(planned) {
+					block.Expressions = blocks[i]
+				}
+				field := fmt.Sprintf("lambda_function[%d]", i)
+				events, _ := values["events"].([]any)
+				function, hasFunction := resolveTerraformDelivery(terraformResource{Values: values}, block, "lambda_function_arn", functions)
+				switch {
+				case len(events) == 0:
+					missing(field + ".events")
+				case !namesNewObjects(events):
+				case !hasBucket:
+					missing("bucket")
+				case !hasFunction:
+					missing(field + ".lambda_function_arn")
+				default:
+					add(output.AWSResource{ResourceType: "AWS::S3::BucketNotification", ResourceID: resource.Address + "." + field, Properties: map[string]any{
+						"BucketArn": terraformBucketARN(bucket, opts), "FunctionArn": terraformFunctionARN(function, opts), "Events": events,
+					}}, opts)
+				}
+			}
 		}
 	}
 }
@@ -174,6 +241,10 @@ func namesOtherEventSource(config terraformConfigResource) bool {
 		}
 	}
 	return len(references) > 0
+}
+
+func terraformBucketARN(name string, opts TerraformPlanOptions) string {
+	return fmt.Sprintf("arn:%s:s3:::%s", opts.Partition, name)
 }
 
 // terraformFunctionARN completes the forms in which a mapping can name its function:
