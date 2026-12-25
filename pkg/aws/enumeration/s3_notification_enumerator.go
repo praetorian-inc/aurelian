@@ -25,7 +25,8 @@ func NewS3NotificationEnumerator(opts plugin.AWSCommonRecon, provider *AWSConfig
 	return &S3NotificationEnumerator{AWSCommonRecon: opts, provider: provider, skipReport: skipReport}
 }
 
-// EnumerateAll reads the notifications of each bucket in the configured regions.
+// EnumerateAll reads the notifications of each bucket in the configured regions. It
+// lists the buckets itself, because the collectors of a scan run at the same time.
 func (l *S3NotificationEnumerator) EnumerateAll(out *pipeline.P[output.AWSResource]) error {
 	listed := pipeline.New[output.AWSResource]()
 	go func() {
@@ -68,6 +69,10 @@ func (l *S3NotificationEnumerator) readBucket(bucket output.AWSResource, out *pi
 			Detail: fmt.Sprintf("bucket %s sends its events to EventBridge, whose rules are not read", bucket.ResourceID)})
 	}
 	for i, configuration := range notifications.LambdaFunctionConfigurations {
+		events := make([]string, 0, len(configuration.Events))
+		for _, event := range configuration.Events {
+			events = append(events, string(event))
+		}
 		id := fmt.Sprintf("%s#notification-%d", bucket.ARN, i) // notifications have no ARN
 		out.Send(output.AWSResource{
 			ResourceType: "AWS::S3::BucketNotification",
@@ -79,7 +84,7 @@ func (l *S3NotificationEnumerator) readBucket(bucket output.AWSResource, out *pi
 			Properties: map[string]any{
 				"BucketArn":   bucket.ARN,
 				"FunctionArn": aws.ToString(configuration.LambdaFunctionArn),
-				"Events":      configuration.Events,
+				"Events":      events,
 			},
 		})
 	}

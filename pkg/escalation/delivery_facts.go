@@ -1,7 +1,6 @@
 package escalation
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -64,7 +63,13 @@ func deliveryFacts(resources store.Map[output.AWSResource]) []StructuralFact {
 // namesNewObjects reports whether a list of bucket events includes new objects. Only
 // these count: their name and content come from the writer.
 func namesNewObjects(events any) bool {
-	return strings.Contains(fmt.Sprint(events), "s3:ObjectCreated:")
+	names, _ := events.([]string)
+	read, _ := events.([]any) // from a snapshot or a plan
+	for _, event := range read {
+		name, _ := event.(string)
+		names = append(names, name)
+	}
+	return slices.ContainsFunc(names, func(name string) bool { return strings.HasPrefix(name, "s3:ObjectCreated:") })
 }
 
 // eventSourceFact returns an empty fact for other sources, such as Kinesis.
