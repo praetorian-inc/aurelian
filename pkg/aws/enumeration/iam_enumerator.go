@@ -13,6 +13,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	pkgtypes "github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // IAMEnumerator enumerates IAM resources (roles, policies, users) using the
@@ -96,11 +97,7 @@ func (e *IAMEnumerator) resolveAccountID() error {
 			e.accountErr = fmt.Errorf("no provider configured")
 			return
 		}
-		region := "us-east-1"
-		if len(e.Regions) > 0 {
-			region = e.Regions[0]
-		}
-		id, err := e.provider.GetAccountID(region)
+		id, err := e.provider.GetAccountID(e.region())
 		if err != nil {
 			e.accountErr = fmt.Errorf("get account ID: %w", err)
 			return
@@ -110,12 +107,16 @@ func (e *IAMEnumerator) resolveAccountID() error {
 	return e.accountErr
 }
 
-func (e *IAMEnumerator) getIAMClient() (*iam.Client, error) {
-	region := "us-east-1"
+// region returns the region through which the global IAM service is called.
+func (e *IAMEnumerator) region() string {
 	if len(e.Regions) > 0 {
-		region = e.Regions[0]
+		return e.Regions[0]
 	}
-	cfg, err := e.provider.GetAWSConfig(region)
+	return "us-east-1"
+}
+
+func (e *IAMEnumerator) getIAMClient() (*iam.Client, error) {
+	cfg, err := e.provider.GetAWSConfig(e.region())
 	if err != nil {
 		return nil, fmt.Errorf("create IAM client: %w", err)
 	}
@@ -154,7 +155,7 @@ func (e *IAMEnumerator) listRoles(out *pipeline.P[output.AWSResource]) error {
 			roleARN := aws.ToString(role.Arn)
 			if roleARN == "" {
 				path := aws.ToString(role.Path)
-				roleARN = fmt.Sprintf("arn:aws:iam::%s:role%s%s", e.accountID, path, name)
+				roleARN = fmt.Sprintf("arn:%s:iam::%s:role%s%s", pkgtypes.PartitionOfRegion(e.region()), e.accountID, path, name)
 			}
 			out.Send(output.AWSResource{
 				ResourceType: "AWS::IAM::Role",
@@ -207,7 +208,7 @@ func (e *IAMEnumerator) listPolicies(out *pipeline.P[output.AWSResource]) error 
 			policyARN := aws.ToString(policy.Arn)
 			if policyARN == "" {
 				path := aws.ToString(policy.Path)
-				policyARN = fmt.Sprintf("arn:aws:iam::%s:policy%s%s", e.accountID, path, name)
+				policyARN = fmt.Sprintf("arn:%s:iam::%s:policy%s%s", pkgtypes.PartitionOfRegion(e.region()), e.accountID, path, name)
 			}
 			out.Send(output.AWSResource{
 				ResourceType: "AWS::IAM::Policy",
@@ -258,7 +259,7 @@ func (e *IAMEnumerator) listUsers(out *pipeline.P[output.AWSResource]) error {
 			userARN := aws.ToString(user.Arn)
 			if userARN == "" {
 				path := aws.ToString(user.Path)
-				userARN = fmt.Sprintf("arn:aws:iam::%s:user%s%s", e.accountID, path, name)
+				userARN = fmt.Sprintf("arn:%s:iam::%s:user%s%s", pkgtypes.PartitionOfRegion(e.region()), e.accountID, path, name)
 			}
 			out.Send(output.AWSResource{
 				ResourceType: "AWS::IAM::User",

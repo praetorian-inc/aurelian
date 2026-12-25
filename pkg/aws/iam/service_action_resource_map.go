@@ -79,7 +79,7 @@ func GetResourcePatternsFromAction(action Action) []*regexp.Regexp {
 		slog.Debug("Service not found in serviceResourceMaps", "service", service)
 	}
 
-	return []*regexp.Regexp{regexp.MustCompile(fmt.Sprintf("arn:aws:%s:*:*:*", service))}
+	return []*regexp.Regexp{regexp.MustCompile(fmt.Sprintf("arn:aws[a-z-]*:%s:*:*:*", service))}
 
 }
 
@@ -87,17 +87,17 @@ func GetResourcePatternsFromAction(action Action) []*regexp.Regexp {
 var serviceResourceMaps = map[string]ServiceResourceMap{
 	"iam": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"user":               regexp.MustCompile(`^arn:aws:iam::\d{12}:user/.*`),
-			"group":              regexp.MustCompile(`^arn:aws:iam::\d{12}:group/.*`),
-			"role":               regexp.MustCompile(`^arn:aws:iam::\d{12}:role/.*`),
-			"policy":             regexp.MustCompile(`^arn:aws:iam::(\d{12}|aws):policy/.*`),
-			"custom-policy":      regexp.MustCompile(`^arn:aws:iam::(\d{12}):policy/.*`),
-			"instance-profile":   regexp.MustCompile(`^arn:aws:iam::\d{12}:instance-profile/.*`),
-			"mfa":                regexp.MustCompile(`^arn:aws:iam::\d{12}:mfa/.*`),
-			"oidc-provider":      regexp.MustCompile(`^arn:aws:iam::\d{12}:oidc-provider/.*`),
-			"saml-provider":      regexp.MustCompile(`^arn:aws:iam::\d{12}:saml-provider/.*`),
-			"server-certificate": regexp.MustCompile(`^arn:aws:iam::\d{12}:server-certificate/.*`),
-			"service":            regexp.MustCompile(`^arn:aws:iam:\*:\*:\*$`),
+			"user":               regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:user/.*`),
+			"group":              regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:group/.*`),
+			"role":               regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:role/.*`),
+			"policy":             regexp.MustCompile(`^arn:aws[a-z-]*:iam::(\d{12}|aws):policy/.*`),
+			"custom-policy":      regexp.MustCompile(`^arn:aws[a-z-]*:iam::(\d{12}):policy/.*`),
+			"instance-profile":   regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:instance-profile/.*`),
+			"mfa":                regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:mfa/.*`),
+			"oidc-provider":      regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:oidc-provider/.*`),
+			"saml-provider":      regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:saml-provider/.*`),
+			"server-certificate": regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:server-certificate/.*`),
+			"service":            regexp.MustCompile(`^arn:aws[a-z-]*:iam:\*:\*:\*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"addclientidtoopenidconnectprovider":      {"oidc-provider"},
@@ -234,12 +234,12 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"ec2": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service":         regexp.MustCompile(`^arn:aws:ec2:\*:\*:\*$`),
-			"instance":        regexp.MustCompile(`^arn:aws:ec2:[a-z-0-9]+:\d{12}:instance/.*`),
-			"volume":          regexp.MustCompile(`^arn:aws:ec2:[a-z-0-9]+:\d{12}:volume/.*`),
-			"snapshot":        regexp.MustCompile(`^arn:aws:ec2:[a-z-0-9]+:\d{12}:snapshot/.*`),
-			"image":           regexp.MustCompile(`^arn:aws:ec2:[a-z-0-9]+:\d{12}:image/.*`),
-			"launch-template": regexp.MustCompile(`^arn:aws:ec2:[a-z-0-9]+:\d{12}:launch-template/.*`),
+			"service":         regexp.MustCompile(`^arn:aws[a-z-]*:ec2:\*:\*:\*$`),
+			"instance":        regexp.MustCompile(`^arn:aws[a-z-]*:ec2:[a-z-0-9]+:\d{12}:instance/.*`),
+			"volume":          regexp.MustCompile(`^arn:aws[a-z-]*:ec2:[a-z-0-9]+:\d{12}:volume/.*`),
+			"snapshot":        regexp.MustCompile(`^arn:aws[a-z-]*:ec2:[a-z-0-9]+:\d{12}:snapshot/.*`),
+			"image":           regexp.MustCompile(`^arn:aws[a-z-]*:ec2:[a-z-0-9]+:\d{12}:image/.*`),
+			"launch-template": regexp.MustCompile(`^arn:aws[a-z-]*:ec2:[a-z-0-9]+:\d{12}:launch-template/.*`),
 		},
 		ActionResourceMap: map[string][]string{
 			"runinstances":                         {"service"},
@@ -255,9 +255,9 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"cloudformation": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service":  regexp.MustCompile(`^arn:aws:cloudformation:\*:\*:\*$`),
-			"stack":    regexp.MustCompile(`^arn:aws:cloudformation:[a-z-0-9]+:\d{12}:stack/.*`),
-			"stackset": regexp.MustCompile(`^arn:aws:cloudformation:[a-z-0-9]+:\d{12}:stackset/.*`),
+			"service":  regexp.MustCompile(`^arn:aws[a-z-]*:cloudformation:\*:\*:\*$`),
+			"stack":    regexp.MustCompile(`^arn:aws[a-z-]*:cloudformation:[a-z-0-9]+:\d{12}:stack/.*`),
+			"stackset": regexp.MustCompile(`^arn:aws[a-z-]*:cloudformation:[a-z-0-9]+:\d{12}:stackset/.*`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createstack":          {"service"},
@@ -272,8 +272,8 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"datapipeline": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service":  regexp.MustCompile(`^arn:aws:datapipeline:\*:\*:\*$`),
-			"pipeline": regexp.MustCompile(`^arn:aws:datapipeline:[a-z0-9-]+:\d{12}:pipeline/.*$`),
+			"service":  regexp.MustCompile(`^arn:aws[a-z-]*:datapipeline:\*:\*:\*$`),
+			"pipeline": regexp.MustCompile(`^arn:aws[a-z-]*:datapipeline:[a-z0-9-]+:\d{12}:pipeline/.*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createpipeline":        {"pipeline", "service"},
@@ -283,8 +283,8 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"sts": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"role":   regexp.MustCompile(`^arn:aws:iam::\d{12}:role/.*`),
-			"policy": regexp.MustCompile(`^arn:aws:iam::(\d{12}|aws):policy/.*`),
+			"role":   regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:role/.*`),
+			"policy": regexp.MustCompile(`^arn:aws[a-z-]*:iam::(\d{12}|aws):policy/.*`),
 		},
 		ActionResourceMap: map[string][]string{
 			"assumerole": {"role"},
@@ -294,10 +294,10 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"lambda": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"function":    regexp.MustCompile(`^arn:aws:lambda:[a-z-0-9]+:\d{12}:function:.*$`),
-			"layer":       regexp.MustCompile(`^arn:aws:lambda:[a-z-0-9]+:\d{12}:layer:.*$`),
-			"eventconfig": regexp.MustCompile(`^arn:aws:lambda:[a-z-0-9]+:\d{12}:event-source-mapping:.*$`),
-			"service":     regexp.MustCompile(`^arn:aws:lambda:\*:\*:\*$`),
+			"function":    regexp.MustCompile(`^arn:aws[a-z-]*:lambda:[a-z-0-9]+:\d{12}:function:.*$`),
+			"layer":       regexp.MustCompile(`^arn:aws[a-z-]*:lambda:[a-z-0-9]+:\d{12}:layer:.*$`),
+			"eventconfig": regexp.MustCompile(`^arn:aws[a-z-]*:lambda:[a-z-0-9]+:\d{12}:event-source-mapping:.*$`),
+			"service":     regexp.MustCompile(`^arn:aws[a-z-]*:lambda:\*:\*:\*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"addlayerversionpermission":          {"layer"},
@@ -361,11 +361,11 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	"ecs": {
 		ResourcePatterns: map[string]*regexp.Regexp{
 			// Synthetic service resource created by analyzer_state for ecs.amazonaws.com
-			"service":        regexp.MustCompile(`^arn:aws:ecs:\*:\*:\*$`),
-			"cluster":        regexp.MustCompile(`^arn:aws:ecs:[a-z0-9-]+:\d{12}:cluster/.*$`),
-			"task":           regexp.MustCompile(`^arn:aws:ecs:[a-z0-9-]+:\d{12}:task/.*$`),
-			"task-def":       regexp.MustCompile(`^arn:aws:ecs:[a-z0-9-]+:\d{12}:task-definition/.*$`),
-			"container-inst": regexp.MustCompile(`^arn:aws:ecs:[a-z0-9-]+:\d{12}:container-instance/.*$`),
+			"service":        regexp.MustCompile(`^arn:aws[a-z-]*:ecs:\*:\*:\*$`),
+			"cluster":        regexp.MustCompile(`^arn:aws[a-z-]*:ecs:[a-z0-9-]+:\d{12}:cluster/.*$`),
+			"task":           regexp.MustCompile(`^arn:aws[a-z-]*:ecs:[a-z0-9-]+:\d{12}:task/.*$`),
+			"task-def":       regexp.MustCompile(`^arn:aws[a-z-]*:ecs:[a-z0-9-]+:\d{12}:task-definition/.*$`),
+			"container-inst": regexp.MustCompile(`^arn:aws[a-z-]*:ecs:[a-z0-9-]+:\d{12}:container-instance/.*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"runtask":                {"cluster", "task-def", "service"},
@@ -378,11 +378,11 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"ssm": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"instance":         regexp.MustCompile(`^arn:aws:ec2:[a-z0-9-]+:\d{12}:instance/.*$`),
-			"managed-instance": regexp.MustCompile(`^arn:aws:ssm:[a-z0-9-]+:\d{12}:managed-instance/.*$`),
-			"document":         regexp.MustCompile(`^arn:aws:ssm:[a-z0-9-]+:(\d{12}|aws):document/.*$`),
-			"automation":       regexp.MustCompile(`^arn:aws:ssm:[a-z0-9-]+:\d{12}:automation-definition/.*$`),
-			"service":          regexp.MustCompile(`^arn:aws:ssm:\*:\*:\*$`),
+			"instance":         regexp.MustCompile(`^arn:aws[a-z-]*:ec2:[a-z0-9-]+:\d{12}:instance/.*$`),
+			"managed-instance": regexp.MustCompile(`^arn:aws[a-z-]*:ssm:[a-z0-9-]+:\d{12}:managed-instance/.*$`),
+			"document":         regexp.MustCompile(`^arn:aws[a-z-]*:ssm:[a-z0-9-]+:(\d{12}|aws):document/.*$`),
+			"automation":       regexp.MustCompile(`^arn:aws[a-z-]*:ssm:[a-z0-9-]+:\d{12}:automation-definition/.*$`),
+			"service":          regexp.MustCompile(`^arn:aws[a-z-]*:ssm:\*:\*:\*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"sendcommand":              {"instance", "managed-instance", "document", "service"},
@@ -396,10 +396,10 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	"glue": {
 		ResourcePatterns: map[string]*regexp.Regexp{
 			// Synthetic service resource created by analyzer_state for glue.amazonaws.com
-			"service":     regexp.MustCompile(`^arn:aws:glue:\*:\*:\*$`),
-			"devEndpoint": regexp.MustCompile(`^arn:aws:glue:[a-z0-9-]+:\d{12}:devEndpoint/.*$`),
-			"job":         regexp.MustCompile(`^arn:aws:glue:[a-z0-9-]+:\d{12}:job/.*$`),
-			"session":     regexp.MustCompile(`^arn:aws:glue:[a-z0-9-]+:\d{12}:session/.*$`),
+			"service":     regexp.MustCompile(`^arn:aws[a-z-]*:glue:\*:\*:\*$`),
+			"devEndpoint": regexp.MustCompile(`^arn:aws[a-z-]*:glue:[a-z0-9-]+:\d{12}:devEndpoint/.*$`),
+			"job":         regexp.MustCompile(`^arn:aws[a-z-]*:glue:[a-z0-9-]+:\d{12}:job/.*$`),
+			"session":     regexp.MustCompile(`^arn:aws[a-z-]*:glue:[a-z0-9-]+:\d{12}:session/.*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createdevendpoint": {"service"},
@@ -414,8 +414,8 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"codebuild": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"project": regexp.MustCompile(`^arn:aws:codebuild:[a-z0-9-]+:\d{12}:project/.*$`),
-			"service": regexp.MustCompile(`^arn:aws:codebuild:\*:\*:\*$`),
+			"project": regexp.MustCompile(`^arn:aws[a-z-]*:codebuild:[a-z0-9-]+:\d{12}:project/.*$`),
+			"service": regexp.MustCompile(`^arn:aws[a-z-]*:codebuild:\*:\*:\*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createproject":   {"service"},
@@ -426,11 +426,11 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"sagemaker": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"notebook-instance":                  regexp.MustCompile(`^arn:aws:sagemaker:[a-z0-9-]+:\d{12}:notebook-instance/.*$`),
-			"notebook-instance-lifecycle-config": regexp.MustCompile(`^arn:aws:sagemaker:[a-z0-9-]+:\d{12}:notebook-instance-lifecycle-config/.*$`),
-			"training-job":                       regexp.MustCompile(`^arn:aws:sagemaker:[a-z0-9-]+:\d{12}:training-job/.*$`),
-			"processing-job":                     regexp.MustCompile(`^arn:aws:sagemaker:[a-z0-9-]+:\d{12}:processing-job/.*$`),
-			"service":                            regexp.MustCompile(`^arn:aws:sagemaker:\*:\*:\*$`),
+			"notebook-instance":                  regexp.MustCompile(`^arn:aws[a-z-]*:sagemaker:[a-z0-9-]+:\d{12}:notebook-instance/.*$`),
+			"notebook-instance-lifecycle-config": regexp.MustCompile(`^arn:aws[a-z-]*:sagemaker:[a-z0-9-]+:\d{12}:notebook-instance-lifecycle-config/.*$`),
+			"training-job":                       regexp.MustCompile(`^arn:aws[a-z-]*:sagemaker:[a-z0-9-]+:\d{12}:training-job/.*$`),
+			"processing-job":                     regexp.MustCompile(`^arn:aws[a-z-]*:sagemaker:[a-z0-9-]+:\d{12}:processing-job/.*$`),
+			"service":                            regexp.MustCompile(`^arn:aws[a-z-]*:sagemaker:\*:\*:\*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createnotebookinstance":                {"service"},
@@ -445,10 +445,10 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"autoscaling": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"autoScalingGroup":    regexp.MustCompile(`^arn:aws:autoscaling:[a-z0-9-]+:\d{12}:autoScalingGroup:.*$`),
-			"launchTemplate":      regexp.MustCompile(`^arn:aws:ec2:[a-z0-9-]+:\d{12}:launch-template/.*$`),
-			"launchConfiguration": regexp.MustCompile(`^arn:aws:autoscaling:[a-z0-9-]+:\d{12}:launchConfiguration:.*$`),
-			"service":             regexp.MustCompile(`^arn:aws:autoscaling:\*:\*:\*$`),
+			"autoScalingGroup":    regexp.MustCompile(`^arn:aws[a-z-]*:autoscaling:[a-z0-9-]+:\d{12}:autoScalingGroup:.*$`),
+			"launchTemplate":      regexp.MustCompile(`^arn:aws[a-z-]*:ec2:[a-z0-9-]+:\d{12}:launch-template/.*$`),
+			"launchConfiguration": regexp.MustCompile(`^arn:aws[a-z-]*:autoscaling:[a-z0-9-]+:\d{12}:launchConfiguration:.*$`),
+			"service":             regexp.MustCompile(`^arn:aws[a-z-]*:autoscaling:\*:\*:\*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createautoscalinggroup":    {"service", "launchTemplate"},
@@ -457,8 +457,8 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"amplify": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service": regexp.MustCompile(`^arn:aws:amplify:\*:\*:\*$`),
-			"app":     regexp.MustCompile(`^arn:aws:amplify:[a-z0-9-]+:\d{12}:apps/.*$`),
+			"service": regexp.MustCompile(`^arn:aws[a-z-]*:amplify:\*:\*:\*$`),
+			"app":     regexp.MustCompile(`^arn:aws[a-z-]*:amplify:[a-z0-9-]+:\d{12}:apps/.*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createapp":    {"service"},
@@ -468,8 +468,8 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"apprunner": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service":          regexp.MustCompile(`^arn:aws:apprunner:\*:\*:\*$`),
-			"service-concrete": regexp.MustCompile(`^arn:aws:apprunner:[a-z0-9-]+:\d{12}:service/.*$`),
+			"service":          regexp.MustCompile(`^arn:aws[a-z-]*:apprunner:\*:\*:\*$`),
+			"service-concrete": regexp.MustCompile(`^arn:aws[a-z-]*:apprunner:[a-z0-9-]+:\d{12}:service/.*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createservice": {"service", "service-concrete"},
@@ -478,9 +478,9 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"batch": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service":        regexp.MustCompile(`^arn:aws:batch:\*:\*:\*$`),
-			"job-definition": regexp.MustCompile(`^arn:aws:batch:[a-z0-9-]+:\d{12}:job-definition/.*$`),
-			"job-queue":      regexp.MustCompile(`^arn:aws:batch:[a-z0-9-]+:\d{12}:job-queue/.*$`),
+			"service":        regexp.MustCompile(`^arn:aws[a-z-]*:batch:\*:\*:\*$`),
+			"job-definition": regexp.MustCompile(`^arn:aws[a-z-]*:batch:[a-z0-9-]+:\d{12}:job-definition/.*$`),
+			"job-queue":      regexp.MustCompile(`^arn:aws[a-z-]*:batch:[a-z0-9-]+:\d{12}:job-queue/.*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"registerjobdefinition": {"service"},
@@ -489,7 +489,7 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"braket": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service": regexp.MustCompile(`^arn:aws:braket:\*:\*:\*$`),
+			"service": regexp.MustCompile(`^arn:aws[a-z-]*:braket:\*:\*:\*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createjob": {"service"},
@@ -497,8 +497,8 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"cognito-identity": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service":       regexp.MustCompile(`^arn:aws:cognito-identity:\*:\*:\*$`),
-			"identity-pool": regexp.MustCompile(`^arn:aws:cognito-identity:[a-z0-9-]+:\d{12}:identitypool/.*$`),
+			"service":       regexp.MustCompile(`^arn:aws[a-z-]*:cognito-identity:\*:\*:\*$`),
+			"identity-pool": regexp.MustCompile(`^arn:aws[a-z-]*:cognito-identity:[a-z0-9-]+:\d{12}:identitypool/.*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"setidentitypoolroles": {"identity-pool", "service"},
@@ -512,8 +512,8 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"codedeploy": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service":          regexp.MustCompile(`^arn:aws:codedeploy:\*:\*:\*$`),
-			"deployment-group": regexp.MustCompile(`^arn:aws:codedeploy:[a-z0-9-]+:\d{12}:deploymentgroup:.*$`),
+			"service":          regexp.MustCompile(`^arn:aws[a-z-]*:codedeploy:\*:\*:\*$`),
+			"deployment-group": regexp.MustCompile(`^arn:aws[a-z-]*:codedeploy:[a-z0-9-]+:\d{12}:deploymentgroup:.*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createdeployment": {"deployment-group", "service"},
@@ -521,8 +521,8 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"ec2-instance-connect": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service":  regexp.MustCompile(`^arn:aws:ec2-instance-connect:\*:\*:\*$`),
-			"instance": regexp.MustCompile(`^arn:aws:ec2:[a-z0-9-]+:\d{12}:instance/.*$`),
+			"service":  regexp.MustCompile(`^arn:aws[a-z-]*:ec2-instance-connect:\*:\*:\*$`),
+			"instance": regexp.MustCompile(`^arn:aws[a-z-]*:ec2:[a-z0-9-]+:\d{12}:instance/.*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"sendsshpublickey": {"instance", "service"},
@@ -530,8 +530,8 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"elasticmapreduce": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service": regexp.MustCompile(`^arn:aws:elasticmapreduce:\*:\*:\*$`),
-			"cluster": regexp.MustCompile(`^arn:aws:elasticmapreduce:[a-z0-9-]+:\d{12}:cluster/.*$`),
+			"service": regexp.MustCompile(`^arn:aws[a-z-]*:elasticmapreduce:\*:\*:\*$`),
+			"cluster": regexp.MustCompile(`^arn:aws[a-z-]*:elasticmapreduce:[a-z0-9-]+:\d{12}:cluster/.*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"runjobflow": {"cluster", "service"},
@@ -539,8 +539,8 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"gamelift": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service": regexp.MustCompile(`^arn:aws:gamelift:\*:\*:\*$`),
-			"fleet":   regexp.MustCompile(`^arn:aws:gamelift:[a-z0-9-]+::fleet/.*$`),
+			"service": regexp.MustCompile(`^arn:aws[a-z-]*:gamelift:\*:\*:\*$`),
+			"fleet":   regexp.MustCompile(`^arn:aws[a-z-]*:gamelift:[a-z0-9-]+::fleet/.*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createbuild": {"service"},
@@ -549,8 +549,8 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"imagebuilder": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service":                      regexp.MustCompile(`^arn:aws:imagebuilder:\*:\*:\*$`),
-			"infrastructure-configuration": regexp.MustCompile(`^arn:aws:imagebuilder:[a-z0-9-]+:\d{12}:infrastructure-configuration/.*$`),
+			"service":                      regexp.MustCompile(`^arn:aws[a-z-]*:imagebuilder:\*:\*:\*$`),
+			"infrastructure-configuration": regexp.MustCompile(`^arn:aws[a-z-]*:imagebuilder:[a-z0-9-]+:\d{12}:infrastructure-configuration/.*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createcomponent":                   {"service"},
@@ -561,8 +561,8 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"kinesisanalytics": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service":     regexp.MustCompile(`^arn:aws:kinesisanalytics:\*:\*:\*$`),
-			"application": regexp.MustCompile(`^arn:aws:kinesisanalytics:[a-z0-9-]+:\d{12}:application/.*$`),
+			"service":     regexp.MustCompile(`^arn:aws[a-z-]*:kinesisanalytics:\*:\*:\*$`),
+			"application": regexp.MustCompile(`^arn:aws[a-z-]*:kinesisanalytics:[a-z0-9-]+:\d{12}:application/.*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createapplication": {"application", "service"},
@@ -571,8 +571,8 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"omics": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service":  regexp.MustCompile(`^arn:aws:omics:\*:\*:\*$`),
-			"workflow": regexp.MustCompile(`^arn:aws:omics:[a-z0-9-]+:\d{12}:workflow/.*$`),
+			"service":  regexp.MustCompile(`^arn:aws[a-z-]*:omics:\*:\*:\*$`),
+			"workflow": regexp.MustCompile(`^arn:aws[a-z-]*:omics:[a-z0-9-]+:\d{12}:workflow/.*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createworkflow": {"workflow", "service"},
@@ -581,8 +581,8 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"scheduler": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service":  regexp.MustCompile(`^arn:aws:scheduler:\*:\*:\*$`),
-			"schedule": regexp.MustCompile(`^arn:aws:scheduler:[a-z0-9-]+:\d{12}:schedule/.*$`),
+			"service":  regexp.MustCompile(`^arn:aws[a-z-]*:scheduler:\*:\*:\*$`),
+			"schedule": regexp.MustCompile(`^arn:aws[a-z-]*:scheduler:[a-z0-9-]+:\d{12}:schedule/.*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createschedule": {"schedule", "service"},
@@ -590,8 +590,8 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"emr-serverless": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service":     regexp.MustCompile(`^arn:aws:emr-serverless:\*:\*:\*$`),
-			"application": regexp.MustCompile(`^arn:aws:emr-serverless:[a-z0-9-]+:\d{12}:/applications/.*$`),
+			"service":     regexp.MustCompile(`^arn:aws[a-z-]*:emr-serverless:\*:\*:\*$`),
+			"application": regexp.MustCompile(`^arn:aws[a-z-]*:emr-serverless:[a-z0-9-]+:\d{12}:/applications/.*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createapplication": {"service"},
@@ -600,7 +600,7 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"bedrock-agentcore": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service": regexp.MustCompile(`^arn:aws:bedrock-agentcore:\*:\*:\*$`),
+			"service": regexp.MustCompile(`^arn:aws[a-z-]*:bedrock-agentcore:\*:\*:\*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createcodeinterpreter":       {"service"},
@@ -611,8 +611,8 @@ var serviceResourceMaps = map[string]ServiceResourceMap{
 	},
 	"states": {
 		ResourcePatterns: map[string]*regexp.Regexp{
-			"service":       regexp.MustCompile(`^arn:aws:states:\*:\*:\*$`),
-			"state-machine": regexp.MustCompile(`^arn:aws:states:[a-z0-9-]+:\d{12}:stateMachine:.*$`),
+			"service":       regexp.MustCompile(`^arn:aws[a-z-]*:states:\*:\*:\*$`),
+			"state-machine": regexp.MustCompile(`^arn:aws[a-z-]*:states:[a-z0-9-]+:\d{12}:stateMachine:.*$`),
 		},
 		ActionResourceMap: map[string][]string{
 			"createstatemachine": {"state-machine", "service"},

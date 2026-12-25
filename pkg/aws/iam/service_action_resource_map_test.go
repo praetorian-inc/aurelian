@@ -154,7 +154,7 @@ func TestGetResourcePatternsFromAction(t *testing.T) {
 			name:   "Put user policy",
 			action: "iam:PutUserPolicy",
 			expected: []*regexp.Regexp{
-				regexp.MustCompile(`^arn:aws:iam::\d{12}:user/.*`),
+				regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:user/.*`),
 			},
 		},
 		{
@@ -162,18 +162,18 @@ func TestGetResourcePatternsFromAction(t *testing.T) {
 			action: "iam:AddUserToGroup",
 			// addusertogroup maps to group + service (service wildcard added for synthetic resource support)
 			expected: []*regexp.Regexp{
-				regexp.MustCompile(`^arn:aws:iam::\d{12}:group/.*`),
-				regexp.MustCompile(`^arn:aws:iam:\*:\*:\*$`),
+				regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:group/.*`),
+				regexp.MustCompile(`^arn:aws[a-z-]*:iam:\*:\*:\*$`),
 			},
 		},
 		{
 			name:   "Valid action with multiple resource patterns",
 			action: "iam:GenerateServiceLastAccessedDetails",
 			expected: []*regexp.Regexp{
-				regexp.MustCompile(`^arn:aws:iam::\d{12}:group/.*`),
-				regexp.MustCompile(`^arn:aws:iam::\d{12}:role/.*`),
-				regexp.MustCompile(`^arn:aws:iam::\d{12}:user/.*`),
-				regexp.MustCompile(`^arn:aws:iam::(\d{12}|aws):policy/.*`),
+				regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:group/.*`),
+				regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:role/.*`),
+				regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:user/.*`),
+				regexp.MustCompile(`^arn:aws[a-z-]*:iam::(\d{12}|aws):policy/.*`),
 			},
 		},
 		{
@@ -184,22 +184,22 @@ func TestGetResourcePatternsFromAction(t *testing.T) {
 		{
 			name:     "Valid action with non-existent service",
 			action:   "nonexistent:Action",
-			expected: []*regexp.Regexp{regexp.MustCompile(`arn:aws:nonexistent:*:*:*`)},
+			expected: []*regexp.Regexp{regexp.MustCompile(`arn:aws[a-z-]*:nonexistent:*:*:*`)},
 		},
 		{
 			name:     "Valid action with EC2 service",
 			action:   "ec2:RunInstances",
-			expected: []*regexp.Regexp{regexp.MustCompile(`^arn:aws:ec2:\*:\*:\*$`)},
+			expected: []*regexp.Regexp{regexp.MustCompile(`^arn:aws[a-z-]*:ec2:\*:\*:\*$`)},
 		},
 		{
 			name:     "sts:AssumeRole",
 			action:   "sts:AssumeRole",
-			expected: []*regexp.Regexp{regexp.MustCompile(`^arn:aws:iam::\d{12}:role/.*`)},
+			expected: []*regexp.Regexp{regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:role/.*`)},
 		},
 		{
 			name:     "lambda:CreateFunction returns lambda service pattern",
 			action:   "lambda:CreateFunction",
-			expected: []*regexp.Regexp{regexp.MustCompile(`^arn:aws:lambda:\*:\*:\*$`)},
+			expected: []*regexp.Regexp{regexp.MustCompile(`^arn:aws[a-z-]*:lambda:\*:\*:\*$`)},
 		},
 	}
 

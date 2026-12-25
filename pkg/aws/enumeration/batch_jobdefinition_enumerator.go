@@ -11,6 +11,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // BatchJobDefinitionEnumerator enumerates ACTIVE AWS Batch job definitions using the
@@ -93,7 +94,7 @@ func buildJobDefinitionResource(jd batchtypes.JobDefinition, accountID, region s
 	// node still keys cleanly (DescribeJobDefinitions always returns the ARN).
 	arn := aws.ToString(jd.JobDefinitionArn)
 	if arn == "" {
-		arn = fmt.Sprintf("arn:aws:batch:%s:%s:job-definition/%s", region, accountID, name)
+		arn = fmt.Sprintf("arn:%s:batch:%s:%s:job-definition/%s", types.PartitionOfRegion(region), region, accountID, name)
 	}
 
 	// Both role refs live on ContainerProperties: JobRoleArn (the role the job's

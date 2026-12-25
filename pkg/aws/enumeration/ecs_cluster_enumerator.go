@@ -12,6 +12,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // describeClustersBatchSize is the DescribeClusters cluster-ARN limit per call (AWS caps it at 100).
@@ -125,7 +126,7 @@ func buildECSClusterResource(c *ecstypes.Cluster, accountID, region string) outp
 	// Defensive: if the ARN is absent (it is the list key, so this should not happen),
 	// synthesize one keyed on the name so the node still keys cleanly.
 	if arn == "" && name != "" {
-		arn = fmt.Sprintf("arn:aws:ecs:%s:%s:cluster/%s", region, accountID, name)
+		arn = fmt.Sprintf("arn:%s:ecs:%s:%s:cluster/%s", types.PartitionOfRegion(region), region, accountID, name)
 	}
 
 	return output.AWSResource{

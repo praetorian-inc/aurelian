@@ -12,6 +12,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // GlueJobEnumerator enumerates Glue jobs using the native Glue SDK. Jobs have no
@@ -153,7 +154,7 @@ func buildGlueJobResource(job gluetypes.Job, accountID, region string) output.AW
 	name := aws.ToString(job.Name)
 
 	// Glue jobs carry no ARN field; synthesize the standard Glue job ARN so the node keys cleanly.
-	arn := fmt.Sprintf("arn:aws:glue:%s:%s:job/%s", region, accountID, name)
+	arn := fmt.Sprintf("arn:%s:glue:%s:%s:job/%s", types.PartitionOfRegion(region), region, accountID, name)
 
 	return output.AWSResource{
 		ResourceType: "AWS::Glue::Job",

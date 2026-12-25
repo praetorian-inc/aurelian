@@ -15,6 +15,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 const (
@@ -131,7 +132,7 @@ func (d *deploymentGroupLister) describe(application string, names []string) err
 			if !DeploysTo(group, instance.Tags) {
 				continue
 			}
-			arn := fmt.Sprintf("arn:aws:ec2:%s:%s:instance/%s", d.region, d.accountID, aws.ToString(instance.InstanceId))
+			arn := fmt.Sprintf("arn:%s:ec2:%s:%s:instance/%s", types.PartitionOfRegion(d.region), d.region, d.accountID, aws.ToString(instance.InstanceId))
 			if instance.State != nil && instance.State.Name == ec2types.InstanceStateNameRunning {
 				running = append(running, arn)
 			} else {
@@ -142,7 +143,7 @@ func (d *deploymentGroupLister) describe(application string, names []string) err
 		d.out.Send(output.AWSResource{
 			ResourceType: "AWS::CodeDeploy::DeploymentGroup",
 			ResourceID:   name,
-			ARN:          fmt.Sprintf("arn:aws:codedeploy:%s:%s:deploymentgroup:%s", d.region, d.accountID, name),
+			ARN:          fmt.Sprintf("arn:%s:codedeploy:%s:%s:deploymentgroup:%s", types.PartitionOfRegion(d.region), d.region, d.accountID, name),
 			AccountRef:   d.accountID,
 			Region:       d.region,
 			DisplayName:  name,

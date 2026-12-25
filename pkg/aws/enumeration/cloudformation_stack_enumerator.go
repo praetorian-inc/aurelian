@@ -13,6 +13,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // CloudFormationStackEnumerator enumerates CloudFormation stacks using the native
@@ -129,7 +130,7 @@ func buildStackResource(stack cfntypes.Stack, accountID, region string) output.A
 	// always returns StackId, but guard against a nil so the node still keys cleanly).
 	arn := aws.ToString(stack.StackId)
 	if arn == "" {
-		arn = fmt.Sprintf("arn:aws:cloudformation:%s:%s:stack/%s", region, accountID, stackName)
+		arn = fmt.Sprintf("arn:%s:cloudformation:%s:%s:stack/%s", types.PartitionOfRegion(region), region, accountID, stackName)
 	}
 
 	return output.AWSResource{

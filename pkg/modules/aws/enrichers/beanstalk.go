@@ -9,6 +9,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/elasticbeanstalk"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 func init() {
@@ -30,8 +31,8 @@ func enrichBeanstalkWrapper(cfg plugin.EnricherConfig, r *output.AWSResource) er
 	app, _ := r.Properties["ApplicationName"].(string)
 	env, _ := r.Properties["EnvironmentName"].(string)
 	if app != "" && env != "" && r.Region != "" && r.AccountRef != "" {
-		r.ARN = fmt.Sprintf("arn:aws:elasticbeanstalk:%s:%s:environment/%s/%s",
-			r.Region, r.AccountRef, app, env)
+		r.ARN = fmt.Sprintf("arn:%s:elasticbeanstalk:%s:%s:environment/%s/%s",
+			types.PartitionOfRegion(r.Region), r.Region, r.AccountRef, app, env)
 	}
 
 	client := elasticbeanstalk.NewFromConfig(cfg.AWSConfig)
