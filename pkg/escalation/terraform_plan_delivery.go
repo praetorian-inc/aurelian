@@ -160,17 +160,18 @@ func addTerraformDelivery(snapshot *CollectionSnapshot, planned []terraformResou
 				}
 				incomplete(terraformDeliveryLinks[resource.Type], "EventBridgeNotFollowed", source+" sends its events to EventBridge, whose rules are not read", opts)
 			}
-			planned, known := resource.Values["lambda_function"].([]any)
+			targets, known := resource.Values["lambda_function"].([]any)
 			if !known {
 				missing("lambda_function")
 			}
 			// Dynamic blocks are missing in the configuration, so with one of them it
 			// does not show which planned block a reference belongs to.
 			blocks := config.Expressions["lambda_function"].Blocks
-			for i, item := range planned {
+			reported := false
+			for i, item := range targets {
 				values, _ := item.(map[string]any)
 				block := terraformConfigResource{ModulePath: config.ModulePath}
-				if len(blocks) == len(planned) {
+				if len(blocks) == len(targets) {
 					block.Expressions = blocks[i]
 				}
 				field := fmt.Sprintf("lambda_function[%d]", i)
@@ -181,7 +182,10 @@ func addTerraformDelivery(snapshot *CollectionSnapshot, planned []terraformResou
 					missing(field + ".events")
 				case !namesNewObjects(events):
 				case !hasBucket:
-					missing("bucket")
+					if !reported {
+						missing("bucket")
+					}
+					reported = true
 				case !hasFunction:
 					missing(field + ".lambda_function_arn")
 				default:
