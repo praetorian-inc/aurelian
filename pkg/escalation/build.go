@@ -828,6 +828,14 @@ func (ct *CoverageTracker) MarkAttempted(resourceType string) {
 		ct.coverage.CodeBuildServiceRoles = true
 	case "AWS::ECS::TaskDefinition":
 		ct.coverage.ECSTaskRoles = true
+	case "AWS::CloudFormation::Stack":
+		ct.coverage.CloudFormationStacks = true
+	case "AWS::AppRunner::Service":
+		ct.coverage.AppRunnerServices = true
+	case "AWS::EC2::LaunchTemplate":
+		ct.coverage.LaunchTemplates = true
+	case "AWS::StepFunctions::StateMachine":
+		ct.coverage.StateMachines = true
 	case "AWS::S3::Bucket":
 		ct.coverage.S3BucketPolicies = true
 	case "AWS::SQS::Queue":
