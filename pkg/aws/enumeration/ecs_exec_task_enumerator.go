@@ -163,6 +163,7 @@ func (t *ecsTaskLister) definitionRole(definition string) (string, error) {
 // skip records an error that enumeration tolerates and returns any other.
 func (t *ecsTaskLister) skip(err error, operation string) error {
 	if op := ClassifySkippable(err, "ecs", operation, t.region); op != nil {
+		op.ResourceType = "AWS::ECS::Task" // other types use DescribeTaskDefinition, too
 		t.skipped = append(t.skipped, *op)
 		return nil
 	}
