@@ -148,6 +148,17 @@ func buildInstanceResource(instance ec2types.Instance, accountID, region string)
 		state = string(instance.State.Name)
 	}
 
+	properties := map[string]any{
+		"InstanceId":         instanceID,
+		"State":              state,
+		"IamInstanceProfile": instanceProfileARN,
+	}
+	if options := instance.MetadataOptions; options != nil {
+		properties["MetadataHttpEndpoint"] = string(options.HttpEndpoint)
+		properties["MetadataHttpTokens"] = string(options.HttpTokens)
+		properties["MetadataHopLimit"] = aws.ToInt32(options.HttpPutResponseHopLimit)
+	}
+
 	return output.AWSResource{
 		ResourceType: "AWS::EC2::Instance",
 		ResourceID:   instanceID,
@@ -155,10 +166,6 @@ func buildInstanceResource(instance ec2types.Instance, accountID, region string)
 		AccountRef:   accountID,
 		Region:       region,
 		DisplayName:  instanceID,
-		Properties: map[string]any{
-			"InstanceId":         instanceID,
-			"State":              state,
-			"IamInstanceProfile": instanceProfileARN,
-		},
+		Properties:   properties,
 	}
 }

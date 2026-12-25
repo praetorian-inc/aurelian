@@ -273,7 +273,8 @@ const (
 	FactCloudFormationStackRole StructuralFactType = "cloudformation_stack_role"
 	FactCodeBuildServiceRole   StructuralFactType = "codebuild_service_role"
 	FactECSTaskRole            StructuralFactType = "ecs_task_role"
-	// Running task that accepts ecs:ExecuteCommand to its task role.
+	// Running task that accepts ecs:ExecuteCommand to each role whose credentials
+	// a command can get: its task role and, on EC2, the role of the instance.
 	FactECSExecTaskRole StructuralFactType = "ecs_exec_task_role"
 	// The same task to its cluster. ExecuteCommand needs a grant on both.
 	FactECSTaskCluster StructuralFactType = "ecs_task_cluster"
