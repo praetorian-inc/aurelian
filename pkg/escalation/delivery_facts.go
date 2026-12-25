@@ -1,7 +1,6 @@
 package escalation
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -42,8 +41,7 @@ func deliveryFacts(resources store.Map[output.AWSResource]) []StructuralFact {
 				fact = StructuralFact{Type: FactSNSSubscriptionTarget, From: topic, To: unqualifiedFunctionARN(endpoint), Confidence: 1}
 			}
 		case "AWS::S3::BucketNotification":
-			// Only new objects count: their name and content come from the writer.
-			if !strings.Contains(fmt.Sprint(r.Properties["Events"]), "s3:ObjectCreated:") {
+			if !namesNewObjects(r.Properties["Events"]) {
 				return true
 			}
 			bucket, _ := extractProperty(r, "BucketArn")
@@ -60,6 +58,18 @@ func deliveryFacts(resources store.Map[output.AWSResource]) []StructuralFact {
 		return true
 	})
 	return facts
+}
+
+// namesNewObjects reports whether a list of bucket events includes new objects. Only
+// these count: their name and content come from the writer.
+func namesNewObjects(events any) bool {
+	names, _ := events.([]string)
+	read, _ := events.([]any) // from a snapshot or a plan
+	for _, event := range read {
+		name, _ := event.(string)
+		names = append(names, name)
+	}
+	return slices.ContainsFunc(names, func(name string) bool { return strings.HasPrefix(name, "s3:ObjectCreated:") })
 }
 
 // eventSourceFact returns an empty fact for other sources, such as Kinesis.

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/stretchr/testify/assert"
@@ -56,7 +55,7 @@ func TestS3NotificationEnumerator(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	resource := func(id, function string, events ...s3types.Event) output.AWSResource {
+	resource := func(id, function string, events ...string) output.AWSResource {
 		id = "arn:aws:s3:::uploads#notification-" + id
 		return output.AWSResource{ResourceType: "AWS::S3::BucketNotification", ResourceID: id, ARN: id, AccountRef: fakeAccountID, Region: "us-east-1", DisplayName: id,
 			Properties: map[string]any{"BucketArn": "arn:aws:s3:::uploads", "FunctionArn": function, "Events": events}}
