@@ -32,6 +32,7 @@ var typeOfCall = map[string]string{
 	"autoscaling:DescribeAutoScalingGroups": "AWS::EC2::LaunchTemplate",
 	"stepfunctions:ListStateMachines":       "AWS::StepFunctions::StateMachine",
 	"stepfunctions:DescribeStateMachine":    "AWS::StepFunctions::StateMachine",
+	"batch:DescribeJobDefinitions":          "AWS::Batch::JobDefinition",
 
 	"bedrock-agentcore:ListAgentRuntimes":         "AWS::BedrockAgentCore::Runtime",
 	"bedrock-agentcore:GetAgentRuntime":           "AWS::BedrockAgentCore::Runtime",

@@ -1,6 +1,7 @@
 package escalation
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/praetorian-inc/aurelian/pkg/output"
@@ -549,6 +550,7 @@ func TestCollectResources_ExistingComputeTypes(t *testing.T) {
 		"AWS::SageMaker::Space":                  "sagemaker_space",
 		"AWS::Glue::Job":                         "glue_job",
 		"AWS::AppRunner::Service":                "apprunner_service",
+		"AWS::Batch::JobDefinition":              "batch_job_definition",
 		"AWS::Batch::JobQueue":                   "batch_job_queue",
 		"AWS::BedrockAgentCore::CodeInterpreter": "bedrock_agentcore_code_interpreter_custom",
 		"AWS::BedrockAgentCore::Runtime":         "bedrock_agentcore_runtime",
@@ -718,9 +720,12 @@ func TestCollectStructuralFacts_RuntimeRoleFollowsServiceTrust(t *testing.T) {
 	const assume = "sts:AssumeRole"
 
 	for _, runtime := range []struct {
-		resourceType, property, value, service string
-		fact                                   StructuralFactType
+		resourceType, property string
+		value                  any
+		service                string
+		fact                   StructuralFactType
 	}{
+		{"AWS::Batch::JobDefinition", "ContainerRoleArns", []string{roleARN}, "ecs-tasks.amazonaws.com", "batch_job_role"},
 		{"AWS::ECS::Task", "TaskRoleArn", roleARN, "ecs-tasks.amazonaws.com", "ecs_exec_task_role"},
 		{"AWS::Lambda::Function", "Role", roleARN, "lambda.amazonaws.com", FactLambdaExecutionRole},
 		{"AWS::BedrockAgentCore::Runtime", "RoleArn", roleARN, "bedrock-agentcore.amazonaws.com", "bedrock_runtime_role"},
@@ -753,7 +758,7 @@ func TestCollectStructuralFacts_RuntimeRoleFollowsServiceTrust(t *testing.T) {
 			"denied with every service":    {types.PolicyStatementList{statement("Allow", nil, assume, runtime.service), statement("Deny", nil, assume, "*")}, 0},
 			"denied under a condition":     {types.PolicyStatementList{statement("Allow", nil, assume, runtime.service), statement("Deny", condition, assume, "*")}, 0.5},
 		} {
-			t.Run(runtime.resourceType+"/"+runtime.property+"="+runtime.value+"/"+name, func(t *testing.T) {
+			t.Run(runtime.resourceType+"/"+runtime.property+"="+fmt.Sprint(runtime.value)+"/"+name, func(t *testing.T) {
 				gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{
 					Arn: roleARN, RoleName: "R", AssumeRolePolicyDocument: types.Policy{Statement: &tc.statements},
 					InstanceProfileList: []types.InstanceProfile{{

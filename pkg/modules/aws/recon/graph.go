@@ -442,6 +442,7 @@ var alwaysCollectedTypes = []string{
 	"AWS::AppRunner::Service",
 	"AWS::EC2::LaunchTemplate",
 	"AWS::StepFunctions::StateMachine",
+	"AWS::Batch::JobDefinition",
 }
 
 // escalationExtraResourceTypes are resource types needed by the escalation-solver
@@ -790,6 +791,9 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 	recordSkippedCalls(coverage, m.skippedCalls)
 	// Mark all attempted resource types (even if zero results).
 	for _, rt := range m.attemptedTypes {
+		if rt == "AWS::Batch::JobDefinition" && m.hasBatchJobsOnEKS() {
+			continue // the model can't say yet that the roles of these jobs are not known
+		}
 		coverage.MarkAttempted(rt)
 	}
 
@@ -818,6 +822,15 @@ func (m *AWSGraphModule) emitEscalationModel(out *pipeline.P[model.AurelianModel
 
 	out.Send(solverModel)
 	return nil
+}
+
+func (m *AWSGraphModule) hasBatchJobsOnEKS() bool {
+	found := false
+	m.batchJobDefs.Range(func(_ string, r output.AWSResource) bool {
+		found = r.Properties["RunsOnEKS"] == true
+		return !found
+	})
+	return found
 }
 
 // markManagedNodes records that the SSM managed nodes were listed, with one error

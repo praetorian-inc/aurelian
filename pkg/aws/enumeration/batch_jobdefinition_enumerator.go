@@ -3,6 +3,7 @@ package enumeration
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/batch"
@@ -120,8 +121,43 @@ func buildJobDefinitionResource(jd batchtypes.JobDefinition, accountID, region s
 			// JobRoleArn / ExecutionRoleArn are substring-matched (quoted) inside the
 			// flattened `properties` JSON string by resource_service_role.yaml to create
 			// the (JobDefinition)-[:HAS_ROLE]->(Role) edge.
-			"JobRoleArn":       jobRoleArn,
-			"ExecutionRoleArn": executionRoleArn,
+			"JobRoleArn":        jobRoleArn,
+			"ExecutionRoleArn":  executionRoleArn,
+			"ContainerRoleArns": containerRoles(jd),
+			"RunsOnEKS":         runsOnEKS(jd),
 		},
 	}
+}
+
+// runsOnEKS reports whether jobs run as Kubernetes pods. The definition does not name
+// the role of a pod, which comes from its service account or from its node.
+func runsOnEKS(jd batchtypes.JobDefinition) bool {
+	return jd.ContainerOrchestrationType == batchtypes.OrchestrationTypeEks || jd.EksProperties != nil ||
+		jd.NodeProperties != nil && slices.ContainsFunc(jd.NodeProperties.NodeRangeProperties, func(group batchtypes.NodeRangeProperty) bool {
+			return group.EksProperties != nil
+		})
+}
+
+// containerRoles returns every role that containers of a job run with. ECS task
+// properties and the node groups of a multi-node job name their own roles.
+func containerRoles(jd batchtypes.JobDefinition) []string {
+	roles := []string{}
+	add := func(container *batchtypes.ContainerProperties, ecs *batchtypes.EcsProperties) {
+		if container != nil {
+			roles = append(roles, aws.ToString(container.JobRoleArn))
+		}
+		if ecs != nil {
+			for _, task := range ecs.TaskProperties {
+				roles = append(roles, aws.ToString(task.TaskRoleArn))
+			}
+		}
+	}
+	add(jd.ContainerProperties, jd.EcsProperties)
+	if jd.NodeProperties != nil {
+		for _, group := range jd.NodeProperties.NodeRangeProperties {
+			add(group.Container, group.EcsProperties)
+		}
+	}
+	slices.Sort(roles)
+	return slices.DeleteFunc(slices.Compact(roles), func(role string) bool { return role == "" })
 }
