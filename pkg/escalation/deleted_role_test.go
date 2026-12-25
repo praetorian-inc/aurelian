@@ -30,7 +30,7 @@ func TestCollectStructuralFacts_DeletedRole(t *testing.T) {
 			resources.Set(definition, output.AWSResource{ResourceType: "AWS::ECS::TaskDefinition", ARN: definition, AccountRef: "111111111111", Properties: map[string]any{"TaskRoleArn": tc.role}})
 			var want []StructuralFact
 			if tc.want {
-				want = []StructuralFact{{Type: FactECSTaskRole, From: definition, To: tc.role, Confidence: unconfirmedServiceTrust}}
+				want = []StructuralFact{{Type: FactECSTaskRole, From: definition, To: tc.role, Confidence: 1}}
 			}
 			assert.Equal(t, want, CollectStructuralFacts(tc.gaad, resources))
 		})
