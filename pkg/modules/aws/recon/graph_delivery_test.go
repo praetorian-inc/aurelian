@@ -23,6 +23,7 @@ func TestGraphCollectsDeliveryFacts(t *testing.T) {
 		queue    = "arn:aws:sqs:us-east-1:111111111111:jobs"
 		table    = "arn:aws:dynamodb:us-east-1:111111111111:table/orders"
 		topic    = "arn:aws:sns:us-east-1:111111111111:news"
+		bucket   = "arn:aws:s3:::uploads"
 	)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, _ := io.ReadAll(r.Body)
@@ -36,6 +37,10 @@ func TestGraphCollectsDeliveryFacts(t *testing.T) {
 			_, _ = fmt.Fprintf(w, `<ListSubscriptionsResponse><ListSubscriptionsResult><Subscriptions><member><SubscriptionArn>%s:s</SubscriptionArn><TopicArn>%s</TopicArn><Protocol>lambda</Protocol><Endpoint>%s</Endpoint></member></Subscriptions></ListSubscriptionsResult></ListSubscriptionsResponse>`, topic, topic, function)
 		case strings.Contains(r.URL.Path, "/event-source-mappings"):
 			_, _ = fmt.Fprintf(w, `{"EventSourceMappings": [{"UUID": "1", "EventSourceArn": %q, "FunctionArn": %q, "State": "Enabled"}, {"UUID": "2", "EventSourceArn": "%s/stream/2026-01-01T00:00:00.000", "FunctionArn": "%s:live", "State": "Enabled"}]}`, queue, function, table, function)
+		case r.URL.Query().Has("notification"):
+			_, _ = fmt.Fprintf(w, `<NotificationConfiguration><CloudFunctionConfiguration><Id>n</Id><CloudFunction>%s</CloudFunction><Event>s3:ObjectCreated:*</Event></CloudFunctionConfiguration></NotificationConfiguration>`, function)
+		case r.Method == http.MethodGet && r.URL.Query().Has("bucket-region"):
+			_, _ = fmt.Fprint(w, `<ListAllMyBucketsResult><Buckets><Bucket><Name>uploads</Name></Bucket></Buckets></ListAllMyBucketsResult>`)
 		case strings.Contains(body, "AWS::DynamoDB::Table"):
 			_, _ = fmt.Fprint(w, `{"TypeName": "AWS::DynamoDB::Table", "ResourceDescriptions": [{"Identifier": "orders", "Properties": "{\"TableName\": \"orders\"}"}]}`)
 		default:
@@ -79,6 +84,8 @@ func TestGraphCollectsDeliveryFacts(t *testing.T) {
 		{Type: "sqs_event_source", From: queue, To: function, Confidence: 1},
 		{Type: "dynamodb_stream_consumer", From: table, To: function, Confidence: 1},
 		{Type: "sns_subscription_target", From: topic, To: function, Confidence: 1},
+		{Type: "s3_pipeline_source", From: bucket, To: function, Confidence: 1},
 	}, got.StructuralFacts)
+	assert.Contains(t, got.Resources, escalation.Resource{ARN: bucket, Type: "s3_bucket", Account: "111111111111"})
 	assert.Contains(t, got.Resources, escalation.Resource{ARN: table, Type: "dynamodb_table", Account: "111111111111"})
 }
