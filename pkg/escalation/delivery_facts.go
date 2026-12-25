@@ -9,15 +9,17 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/store"
 )
 
-// Facts that link a queue, topic or table to the Lambda function that AWS invokes
-// with what is written to it.
+// Facts that link a queue, topic, table or bucket to the Lambda function that AWS
+// invokes with what is written to it.
 const (
 	FactSQSEventSource         StructuralFactType = "sqs_event_source"
 	FactSNSSubscriptionTarget  StructuralFactType = "sns_subscription_target"
 	FactDynamoDBStreamConsumer StructuralFactType = "dynamodb_stream_consumer"
+	FactS3PipelineSource       StructuralFactType = "s3_pipeline_source"
 )
 
-// deliveryFacts derives the facts from event source mappings and subscriptions.
+// deliveryFacts derives the facts from event source mappings, subscriptions and
+// bucket notifications.
 // Those with a filter count too, because the sender can often match it.
 func deliveryFacts(resources store.Map[output.AWSResource]) []StructuralFact {
 	var facts []StructuralFact
@@ -38,6 +40,13 @@ func deliveryFacts(resources store.Map[output.AWSResource]) []StructuralFact {
 			if protocol, _ := extractProperty(r, "Protocol"); protocol == "lambda" {
 				fact = StructuralFact{Type: FactSNSSubscriptionTarget, From: topic, To: unqualifiedFunctionARN(endpoint), Confidence: 1}
 			}
+		case "AWS::S3::BucketNotification":
+			if !namesNewObjects(r.Properties["Events"]) {
+				return true
+			}
+			bucket, _ := extractProperty(r, "BucketArn")
+			function, _ := extractProperty(r, "FunctionArn")
+			fact = StructuralFact{Type: FactS3PipelineSource, From: bucket, To: unqualifiedFunctionARN(function), Confidence: 1}
 		}
 		// Several mappings can name the same function by different aliases.
 		known := slices.ContainsFunc(facts, func(f StructuralFact) bool {
@@ -49,6 +58,18 @@ func deliveryFacts(resources store.Map[output.AWSResource]) []StructuralFact {
 		return true
 	})
 	return facts
+}
+
+// namesNewObjects reports whether a list of bucket events includes new objects. Only
+// these count: their name and content come from the writer.
+func namesNewObjects(events any) bool {
+	names, _ := events.([]string)
+	read, _ := events.([]any) // from a snapshot or a plan
+	for _, event := range read {
+		name, _ := event.(string)
+		names = append(names, name)
+	}
+	return slices.ContainsFunc(names, func(name string) bool { return strings.HasPrefix(name, "s3:ObjectCreated:") })
 }
 
 // eventSourceFact returns an empty fact for other sources, such as Kinesis.
