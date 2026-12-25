@@ -65,6 +65,7 @@ func MergeModels(models []*Model) (*Model, error) {
 	seenAccounts := make(map[string]bool)
 	seenPrincipals := make(map[string]bool)
 	seenResources := make(map[string]bool)
+	seenManagedPolicies := make(map[string]bool)
 	seenResourcePolicies := make(map[string]bool)
 	seenEntries := make(map[string]bool)
 	seenTriples := make(map[string]bool)
@@ -113,6 +114,14 @@ func MergeModels(models []*Model) (*Model, error) {
 		}
 
 		merged.StructuralFacts = append(merged.StructuralFacts, deepCopyFacts(m.StructuralFacts)...)
+
+		// Accounts share the policies of AWS.
+		for _, p := range m.ManagedPolicies {
+			if !seenManagedPolicies[p.ARN] {
+				seenManagedPolicies[p.ARN] = true
+				merged.ManagedPolicies = append(merged.ManagedPolicies, deepCopyManagedPolicy(p))
+			}
+		}
 
 		for _, rp := range m.ResourcePolicies {
 			if seenResourcePolicies[rp.Resource] {
@@ -265,6 +274,14 @@ func deepCopyAccount(a Account) Account {
 	return a
 }
 
+func deepCopyManagedPolicy(p ManagedPolicy) ManagedPolicy {
+	p.Statements = append([]PolicyStatement{}, p.Statements...) // [] in JSON, not null
+	for i, s := range p.Statements {
+		p.Statements[i].Conditions = deepCopyConditions(s.Conditions)
+	}
+	return p
+}
+
 func deepCopyResourcePolicy(rp ResourcePolicy) ResourcePolicy {
 	if rp.Policy == nil {
 		return rp
@@ -361,6 +378,10 @@ func copyModel(m *Model) *Model {
 	out.Principals = append([]Principal{}, m.Principals...)
 	out.Resources = append([]Resource(nil), m.Resources...)
 	out.StructuralFacts = deepCopyFacts(m.StructuralFacts)
+	out.ManagedPolicies = nil
+	for _, p := range m.ManagedPolicies {
+		out.ManagedPolicies = append(out.ManagedPolicies, deepCopyManagedPolicy(p))
+	}
 	out.ResourcePolicies = make([]ResourcePolicy, len(m.ResourcePolicies))
 	for i, rp := range m.ResourcePolicies {
 		out.ResourcePolicies[i] = deepCopyResourcePolicy(rp)
