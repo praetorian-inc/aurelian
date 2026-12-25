@@ -175,10 +175,10 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			path := normalizedIAMPath(stringValue(resource.Values, "path"))
 			arn := terraformIAMARN(opts.Partition, opts.AccountID, "user", path, name)
 			arnsByAddress[resource.Address] = arn
-			// The plan is the whole account, so a user has no login profile
-			// unless a planned resource adds one.
+			// The plan is the whole account, so a user has no login profile and no
+			// access key unless a planned resource adds one.
 			hasLoginProfile := false
-			gaad.Users.Set(arn, types.UserDetail{Arn: arn, UserName: name, Path: path, HasLoginProfile: &hasLoginProfile})
+			gaad.Users.Set(arn, types.UserDetail{Arn: arn, UserName: name, Path: path, HasLoginProfile: &hasLoginProfile, AccessKeyCount: new(int), InactiveAccessKeyCount: new(int)})
 		case "aws_iam_role":
 			name, ok := knownTerraformIAMName(snapshot, resource)
 			if !ok {

@@ -71,6 +71,7 @@ func TestAddMissingPolicies(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "PowerUserAccess", policy.PolicyName)
 	assert.Equal(t, "v3", policy.DefaultVersionId)
+	assert.True(t, policy.OnlyDefaultVersion)
 	assert.Equal(t, 2, policy.PermissionsBoundaryUsageCount)
 	statements := details.ResolveManagedPolicyStatements(awsBoundaryARN)
 	require.NotNil(t, statements)

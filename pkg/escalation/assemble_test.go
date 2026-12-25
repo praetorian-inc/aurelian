@@ -81,7 +81,7 @@ func TestAssemble_JSONSchemaCompliance(t *testing.T) {
 	schemaKeys := map[string]bool{
 		"version": true, "collection_coverage": true, "accounts": true,
 		"principals": true, "resources": true, "permission_source": true,
-		"resource_policies": true, "structural_facts": true, "goal": true, "config": true,
+		"resource_policies": true, "managed_policy_versions": true, "structural_facts": true, "goal": true, "config": true,
 	}
 	for key := range raw {
 		assert.True(t, schemaKeys[key], "unexpected top-level key %q (additionalProperties: false)", key)

@@ -102,7 +102,8 @@ func TestCountActiveAccessKeys(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			client := &mockIAMClient{listKeysOut: tt.out, listKeysErr: tt.err}
-			got := countActiveAccessKeys(ctx, client, tt.userName)
+			got, inactive := countAccessKeys(ctx, client, tt.userName)
+			assert.Equal(t, got == nil, inactive == nil, "both are known or neither")
 			if tt.want == nil {
 				assert.Nil(t, got)
 			} else {
@@ -242,3 +243,10 @@ func TestEnrichUsersUnknownIsDropped(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestCountAccessKeys_Inactive(t *testing.T) {
+	client := &mockIAMClient{listKeysOut: keysOutput(iamtypes.StatusTypeActive, iamtypes.StatusTypeInactive, iamtypes.StatusTypeExpired)}
+	active, inactive := countAccessKeys(context.Background(), client, "u")
+	require.NotNil(t, inactive)
+	assert.Equal(t, []int{1, 2}, []int{*active, *inactive})
+}

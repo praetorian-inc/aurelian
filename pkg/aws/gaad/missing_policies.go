@@ -77,11 +77,13 @@ func readPolicy(ctx context.Context, client policyClient, policyARN string) (iam
 	if version.PolicyVersion == nil || version.PolicyVersion.Document == nil {
 		return none, fmt.Errorf("get policy version: the answer has no document")
 	}
-	return convertOne[iamtypes.ManagedPolicyDetail, iampkg.ManagedPolicyDetail](iamtypes.ManagedPolicyDetail{
+	policy, err := convertOne[iamtypes.ManagedPolicyDetail, iampkg.ManagedPolicyDetail](iamtypes.ManagedPolicyDetail{
 		Arn: &policyARN, PolicyName: found.Policy.PolicyName, PolicyId: found.Policy.PolicyId, Path: found.Policy.Path,
 		DefaultVersionId: found.Policy.DefaultVersionId, IsAttachable: found.Policy.IsAttachable,
 		AttachmentCount: found.Policy.AttachmentCount, PermissionsBoundaryUsageCount: found.Policy.PermissionsBoundaryUsageCount,
 		CreateDate: found.Policy.CreateDate, UpdateDate: found.Policy.UpdateDate,
 		PolicyVersionList: []iamtypes.PolicyVersion{*version.PolicyVersion},
 	})
+	policy.OnlyDefaultVersion = true
+	return policy, err
 }
