@@ -112,5 +112,5 @@ func resolveTerraformBlockReference(resource terraformResource, config terraform
 	if len(expression.Blocks) > 0 {
 		expressions = expression.Blocks[0]
 	}
-	return resolveTerraformReference(terraformResource{Values: values}, terraformConfigResource{Expressions: expressions, ModulePath: config.ModulePath}, field, arns)
+	return resolveTerraformReference(resource.withValues(values), config.withExpressions(expressions), field, arns)
 }

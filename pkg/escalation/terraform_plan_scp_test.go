@@ -73,6 +73,14 @@ func TestTerraformPlanReadsServiceControlPolicies(t *testing.T) {
 			reference("policy_id", `aws_organizations_policy.p[\"x\"].id`, `aws_organizations_policy.p[\"x\"]`, "aws_organizations_policy.p"),
 			[]string{account + " deny"},
 		},
+		"the instance with the same key": {
+			[]string{
+				strings.Replace(policy(`aws_organizations_policy.p["x"]`, deny+","+scp), `"type"`, `"index":"x","type"`, 1),
+				strings.Replace(to(account), `.a","type"`, `.a[\"x\"]","index":"x","type"`, 1),
+			}, "",
+			reference("policy_id", "aws_organizations_policy.p", "each.key") + `}},{"address":"aws_organizations_policy.p","expressions":{`,
+			[]string{account + " deny"},
+		},
 		"in the management account": {[]string{planned, to(account), organization("")}, "", byPolicy, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
