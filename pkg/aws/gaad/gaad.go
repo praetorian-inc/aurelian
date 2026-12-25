@@ -101,6 +101,7 @@ func (g *GAAD) Get() (*iampkg.AuthorizationAccountDetails, error) {
 	// GAAD does not return access keys or login profiles. Enrich each user with
 	// those signals out-of-band so privesc methods can guard on real data.
 	enrichUsers(ctx, g.iamClient, gaadData.Users)
+	addMissingPolicies(ctx, g.iamClient, gaadData)
 
 	return gaadData, nil
 }
@@ -208,9 +209,10 @@ func (g *GAAD) initializeGAADClient() error {
 	region := "us-east-1"
 
 	awsCfg, err := awshelpers.NewAWSConfig(awshelpers.AWSConfigInput{
-		Region:     region,
-		Profile:    g.opts.Profile,
-		ProfileDir: g.opts.ProfileDir,
+		Region:        region,
+		Profile:       g.opts.Profile,
+		ProfileDir:    g.opts.ProfileDir,
+		BeforeRequest: g.opts.BeforeRequest,
 	})
 	if err != nil {
 		return fmt.Errorf("failed to create AWS config: %w", err)

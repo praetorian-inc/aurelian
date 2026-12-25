@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -49,7 +50,7 @@ func NewEvaluator(gaad *types.AuthorizationAccountDetails, orgPolicies *orgpolic
 		gaad:           gaad,
 		orgPolicies:    orgPolicies,
 		policyData:     pd,
-		evaluator:      iam.NewPolicyEvaluator(pd),
+		evaluator:      newPolicyEvaluator(pd),
 		groupsByName:   groupsByName,
 		policyResolver: escalation.GAADPolicyResolver(gaad),
 	}
@@ -88,7 +89,7 @@ func (e *Evaluator) checkWithStatements(principal, action, target string, identi
 		return &CheckResponse{Result: "denied", ResourceConstraint: nil}, nil
 	}
 
-	conditions := extractConditionsFromResult(result)
+	conditions := append(extractConditionsFromResult(result), e.unreadBoundary(principal)...)
 	return &CheckResponse{
 		Result:             "allowed",
 		Conditions:         conditions,
@@ -215,8 +216,8 @@ func (e *Evaluator) WhoCanBulk(action string, principals, targets []string) ([]G
 	return grants, nil
 }
 
-// whoCanPrincipalSet is one distinct identity statement set (Allow and Deny)
-// plus every principal that shares it. WhoCan evaluates the representative
+// whoCanPrincipalSet is one distinct identity statement set (Allow and Deny) and
+// permissions boundary, plus every principal that shares both. WhoCan evaluates the representative
 // against proposed targets once, then replicates Allowed grants onto members.
 type whoCanPrincipalSet struct {
 	principals    []string
@@ -229,8 +230,8 @@ type whoCanPrincipalSet struct {
 // proposed from each principal's identity Allow statements (the same Allow
 // walk ListGrants uses). Deny is not used to drop candidates — it stays in
 // Evaluate. A principal with no matching Allow is skipped (zero Evaluate).
-// Principals that share an identical identity statement set (Allow and Deny)
-// are evaluated once; Allowed grants are replicated onto every member.
+// Principals that share an identical identity statement set (Allow and Deny) and
+// the same boundary are evaluated once; Allowed grants are replicated onto every member.
 func (e *Evaluator) WhoCan(action string, principals []string) ([]Grant, error) {
 	universe := e.identityUniverse()
 	sets, err := e.groupWhoCanByIdentity(action, principals, universe)
@@ -262,10 +263,15 @@ func (e *Evaluator) groupWhoCanByIdentity(action string, principals, universe []
 			continue
 		}
 		identityStmts, boundaryStmts := e.collectStatementsForPrincipal(principal)
-		key, err := identityStatementKey(identityStmts)
+		identityKey, err := statementKey(identityStmts)
 		if err != nil {
 			return nil, fmt.Errorf("keying identity statements for %s: %w", principal, err)
 		}
+		boundaryKey, err := statementKey(boundaryStmts)
+		if err != nil {
+			return nil, fmt.Errorf("keying boundary statements for %s: %w", principal, err)
+		}
+		key := strings.Join([]string{identityKey, boundaryKey, e.gaad.UnreadBoundary(principal)}, "\n")
 		if s, ok := sets[key]; ok {
 			s.principals = append(s.principals, principal)
 			continue
@@ -310,7 +316,7 @@ func (e *Evaluator) whoCanGrantsForSet(action string, s *whoCanPrincipalSet) ([]
 	return allowed, nil
 }
 
-func identityStatementKey(stmts *types.PolicyStatementList) (string, error) {
+func statementKey(stmts *types.PolicyStatementList) (string, error) {
 	if stmts == nil {
 		return "null", nil
 	}
@@ -445,22 +451,12 @@ func (e *Evaluator) CheckAnyTarget(principal, action string) (*CheckResponse, er
 		return &CheckResponse{Result: "denied", ResourceConstraint: nil}, nil
 	}
 
-	// Check for an explicit Deny on this action with Resource "*". A Deny
-	// scoped to a narrower resource does not block all targets, so we only
-	// check wildcard denies here.
+	// A Deny blocks all targets only if it has no condition and covers every
+	// resource. Any other Deny is left to the check of a single target.
 	for _, stmt := range *identityStmts {
-		if !strings.EqualFold(stmt.Effect, "Deny") {
-			continue
-		}
-		if stmt.Action == nil {
-			continue
-		}
-		for _, a := range *stmt.Action {
-			if iam.MatchesPattern(a, action) {
-				if stmt.Resource == nil || resourceContainsWildcard(stmt.Resource) {
-					return &CheckResponse{Result: "denied", ResourceConstraint: nil}, nil
-				}
-			}
+		everywhere := resourceContainsWildcard(stmt.Resource) || stmt.Resource == nil && stmt.NotResource == nil
+		if strings.EqualFold(stmt.Effect, "Deny") && stmt.Condition == nil && everywhere && coversAction(&stmt, action) {
+			return &CheckResponse{Result: "denied", ResourceConstraint: nil}, nil
 		}
 	}
 
@@ -468,24 +464,9 @@ func (e *Evaluator) CheckAnyTarget(principal, action string) (*CheckResponse, er
 	// at least one boundary statement. A boundary that has no matching Allow
 	// (or only Deny) blocks the action regardless of identity policies.
 	if boundaryStmts != nil && len(*boundaryStmts) > 0 {
-		boundaryAllows := false
-		for _, stmt := range *boundaryStmts {
-			if !strings.EqualFold(stmt.Effect, "Allow") {
-				continue
-			}
-			if stmt.Action == nil {
-				continue
-			}
-			for _, a := range *stmt.Action {
-				if iam.MatchesPattern(a, action) {
-					boundaryAllows = true
-					break
-				}
-			}
-			if boundaryAllows {
-				break
-			}
-		}
+		boundaryAllows := slices.ContainsFunc(*boundaryStmts, func(stmt types.PolicyStatement) bool {
+			return strings.EqualFold(stmt.Effect, "Allow") && coversAction(&stmt, action)
+		})
 		if !boundaryAllows {
 			return &CheckResponse{Result: "denied", ResourceConstraint: nil}, nil
 		}
@@ -495,20 +476,7 @@ func (e *Evaluator) CheckAnyTarget(principal, action string) (*CheckResponse, er
 	var constraint *string
 	found := false
 	for _, stmt := range *identityStmts {
-		if !strings.EqualFold(stmt.Effect, "Allow") {
-			continue
-		}
-		if stmt.Action == nil {
-			continue
-		}
-		actionMatches := false
-		for _, a := range *stmt.Action {
-			if iam.MatchesPattern(a, action) {
-				actionMatches = true
-				break
-			}
-		}
-		if !actionMatches {
+		if !strings.EqualFold(stmt.Effect, "Allow") || !coversAction(&stmt, action) {
 			continue
 		}
 		found = true
@@ -534,9 +502,19 @@ func (e *Evaluator) CheckAnyTarget(principal, action string) (*CheckResponse, er
 
 	return &CheckResponse{
 		Result:             "allowed",
-		Conditions:         nil,
+		Conditions:         e.unreadBoundary(principal),
 		ResourceConstraint: constraint,
 	}, nil
+}
+
+// coversAction reports whether the statement applies to the action, through Action
+// or NotAction.
+func coversAction(stmt *types.PolicyStatement, action string) bool {
+	matches := func(pattern string) bool { return iam.MatchesPattern(pattern, action) }
+	if stmt.NotAction != nil {
+		return !slices.ContainsFunc(*stmt.NotAction, matches)
+	}
+	return stmt.Action != nil && slices.ContainsFunc(*stmt.Action, matches)
 }
 
 // resourceContainsWildcard reports whether a resource list contains "*".
@@ -581,7 +559,7 @@ func (e *Evaluator) CheckCounterfactual(principal, action, target string, remove
 		return &CheckResponse{Result: "denied", ResourceConstraint: nil}, nil
 	}
 
-	conditions := extractConditionsFromResult(result)
+	conditions := append(extractConditionsFromResult(result), e.unreadBoundary(principal)...)
 	return &CheckResponse{
 		Result:             "allowed",
 		Conditions:         conditions,
@@ -629,6 +607,15 @@ func (e *Evaluator) resolveBoundary(boundary types.ManagedPolicy) *types.PolicyS
 		return nil
 	}
 	return e.policyResolver(boundary.PolicyArn)
+}
+
+// unreadBoundary returns the condition for a permissions boundary that was not read.
+// The evaluation ignores such a boundary, although it may deny the action.
+func (e *Evaluator) unreadBoundary(principal string) []Condition {
+	if condition := escalation.UnreadBoundary(e.gaad, principal); condition != nil {
+		return []Condition{Condition(*condition)}
+	}
+	return nil
 }
 
 func (e *Evaluator) buildRequestContext(principalArn, resourceArn string) *iam.RequestContext {
@@ -679,7 +666,7 @@ func extractConditionsFromResult(result *iam.EvaluationResult) []Condition {
 			}
 		}
 	}
-	return conditions
+	return append(conditions, unlessDenied(result)...)
 }
 
 // filterRemovedStatements returns a copy of stmts with any matching deny
@@ -760,31 +747,10 @@ func (e *Evaluator) ListGrants() (*ListGrantsResponse, error) {
 }
 
 // flattenToGrantStatements converts policy statements into the list_grants
-// response format. Each (action, resource) pair becomes a separate entry.
-// Conditions are omitted — the index only needs effect/action/resource.
+// response format. The caller plans with them, so a Deny must not seem wider than
+// it is: exclusions and conditions stay.
 func flattenToGrantStatements(stmts types.PolicyStatementList) []ListGrantsStatement {
-	var result []ListGrantsStatement
-	for _, stmt := range stmts {
-		actions := stmtActions(&stmt)
-		resources := stmtResources(&stmt)
-		effect := "Allow"
-		if strings.EqualFold(stmt.Effect, "Deny") {
-			effect = "Deny"
-		}
-		for _, action := range actions {
-			for _, resource := range resources {
-				result = append(result, ListGrantsStatement{
-					Effect:   effect,
-					Action:   action,
-					Resource: resource,
-				})
-			}
-		}
-	}
-	if result == nil {
-		result = []ListGrantsStatement{}
-	}
-	return result
+	return append([]ListGrantsStatement{}, escalation.FlattenStatements(&stmts)...)
 }
 
 func stmtActions(stmt *types.PolicyStatement) []string {

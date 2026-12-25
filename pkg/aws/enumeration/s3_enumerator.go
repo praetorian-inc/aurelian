@@ -3,14 +3,15 @@ package enumeration
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	awsarn "github.com/aws/aws-sdk-go-v2/aws/arn"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/praetorian-inc/aurelian/pkg/output"
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // S3Enumerator enumerates S3 buckets using the native SDK with server-side
@@ -55,12 +56,11 @@ func (l *S3Enumerator) EnumerateAll(out *pipeline.P[output.AWSResource]) error {
 
 // EnumerateByARN resolves a single S3 bucket by ARN using HeadBucket.
 func (l *S3Enumerator) EnumerateByARN(arn string, out *pipeline.P[output.AWSResource]) error {
-	const arnPrefix = "arn:aws:s3:::"
-	hasValidPrefix := strings.HasPrefix(arn, arnPrefix)
-	if !hasValidPrefix {
+	parsed, err := awsarn.Parse(arn)
+	if err != nil || parsed.Service != "s3" || parsed.Region != "" || parsed.AccountID != "" {
 		return fmt.Errorf("invalid S3 ARN: %s", arn)
 	}
-	bucketName := strings.TrimPrefix(arn, arnPrefix)
+	bucketName := parsed.Resource
 
 	if len(l.Regions) == 0 {
 		return fmt.Errorf("no regions configured")
@@ -147,7 +147,7 @@ func (l *S3Enumerator) listBucketsInRegion(region string, out *pipeline.P[output
 			out.Send(output.AWSResource{
 				ResourceType: "AWS::S3::Bucket",
 				ResourceID:   name,
-				ARN:          fmt.Sprintf("arn:aws:s3:::%s", name),
+				ARN:          fmt.Sprintf("arn:%s:s3:::%s", types.PartitionOfRegion(region), name),
 				AccountRef:   l.accountID,
 				Region:       region,
 			})

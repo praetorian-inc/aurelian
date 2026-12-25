@@ -147,6 +147,7 @@ func (m *AWSGraphModule) collectInputs() error {
 	m.collectAccountAuthorizationDetails(&eg, m.GraphConfig)
 
 	policyCollector := resourcepolicies.New(m.AWSCommonRecon)
+	policyCollector.EmitEmptyPolicies = m.Format == "escalation-solver-v1"
 	regions := m.Regions
 
 	// One AWSConfigProvider and one SkipReport are shared across every resource
@@ -282,6 +283,7 @@ func (m *AWSGraphModule) collectInputs() error {
 	}
 
 	if m.Format == "escalation-solver-v1" {
+		m.attemptedTypes = appendUnique(m.attemptedTypes, alwaysCollectedTypes...)
 		if err := m.collectAgentRuntimePolicies(policyCollector); err != nil {
 			return err
 		}
@@ -431,6 +433,15 @@ func normalizeGAADAccountID(details *types.AuthorizationAccountDetails) error {
 		}
 	}
 	return nil
+}
+
+// alwaysCollectedTypes are types with a coverage flag that every live scan lists,
+// whatever types the user asks for.
+var alwaysCollectedTypes = []string{
+	"AWS::CloudFormation::Stack",
+	"AWS::AppRunner::Service",
+	"AWS::EC2::LaunchTemplate",
+	"AWS::StepFunctions::StateMachine",
 }
 
 // escalationExtraResourceTypes are resource types needed by the escalation-solver
@@ -741,7 +752,7 @@ func (m *AWSGraphModule) analyzeIAMPermissions() error {
 	m.log.Info("analyzing IAM permissions")
 	analyzer := gaadpkg.NewGaadAnalyzer()
 	if m.Offline {
-		analyzer = gaadpkg.NewGaadAnalyzerWithActions(iampkg.KnownResourceActions())
+		analyzer = gaadpkg.NewGaadAnalyzerWithActions(iampkg.PrivEscActions())
 	}
 	relationships, err := analyzer.Analyze(m.gaadData, m.OrgPolicies, m.resourcesWithPolicies)
 	if err != nil {

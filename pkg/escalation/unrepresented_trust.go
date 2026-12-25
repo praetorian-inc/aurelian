@@ -17,7 +17,7 @@ const FactUnrepresentedTrust StructuralFactType = "unrepresented_trust"
 // that is skipped. Without them, a role would seem to trust fewer principals.
 // There is one fact per statement and principal, with the conditions of the statement.
 // Web identity providers named without an ARN, such as accounts.google.com, are
-// left out: nobody calls sts:AssumeRole as one, so they hide no such trust.
+// included. Cognito identity pools have service_trust facts.
 func unrepresentedTrustFacts(role types.RoleDetail) []StructuralFact {
 	if role.AssumeRolePolicyDocument.Statement == nil {
 		return nil
@@ -35,8 +35,9 @@ func unrepresentedTrustFacts(role types.RoleDetail) []StructuralFact {
 		for _, p := range statement.ExtractPrincipals() {
 			// AWS replaces a deleted user or role by its ID. Nobody can use it again.
 			deleted := strings.HasPrefix(p, "AIDA") || strings.HasPrefix(p, "AROA")
-			provider := statement.Principal.Federated != nil && slices.Contains(*statement.Principal.Federated, p)
-			if p != "*" && !arn.IsARN(p) && !deleted && !provider && !slices.Contains(services, strings.TrimSuffix(strings.ToLower(p), ".cn")) {
+			// A provider can use only this action. Without it, the statement allows it nothing.
+			skipped := isFederated(statement, p) && (isIdentityPoolService(p) || !coversAction(statement, "sts:AssumeRoleWithWebIdentity"))
+			if p != "*" && !arn.IsARN(p) && !deleted && !skipped && !slices.Contains(services, strings.TrimSuffix(strings.ToLower(p), ".cn")) {
 				missing = append(missing, p)
 			}
 		}

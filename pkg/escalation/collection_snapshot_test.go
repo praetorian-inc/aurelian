@@ -124,3 +124,61 @@ func TestCollectionSnapshotRejectsUnsupportedVersion(t *testing.T) {
 	_, err := snapshot.Assemble()
 	require.ErrorContains(t, err, "unsupported collection snapshot version")
 }
+
+func TestCollectionSnapshotKeepsOIDCProviders(t *testing.T) {
+	var statements types.PolicyStatementList
+	require.NoError(t, json.Unmarshal([]byte("["+webStatement("Allow", githubARN, `{}`)+"]"), &statements))
+	gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{
+		Arn: "arn:aws:iam::111111111111:role/deploy", RoleName: "deploy",
+		AssumeRolePolicyDocument: types.Policy{Statement: &statements},
+	}}, nil)
+	trust := func(m *Model) []StructuralFact {
+		var facts []StructuralFact
+		for _, fact := range m.StructuralFacts {
+			if fact.Type == FactWebIdentityTrust {
+				facts = append(facts, fact)
+			}
+		}
+		return facts
+	}
+
+	for name, tc := range map[string]struct {
+		providers []types.OIDCProvider
+		older     bool // written before snapshots had providers
+		want      []float64
+	}{
+		"audience known":             {providers: []types.OIDCProvider{{ARN: githubARN, ClientIDs: []string{"sts.amazonaws.com"}}}, want: []float64{1}},
+		"audiences not read":         {providers: []types.OIDCProvider{{ARN: githubARN}}, want: []float64{0.5}},
+		"no audience accepted":       {providers: []types.OIDCProvider{{ARN: githubARN, ClientIDs: []string{}}}},
+		"account without providers":  {providers: []types.OIDCProvider{}},
+		"providers not collected":    {want: []float64{0.5}},
+		"snapshot without the field": {older: true, want: []float64{0.5}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			data, err := json.Marshal(CollectionSnapshot{Version: CollectionSnapshotVersion, GAAD: gaad, OIDCProviders: tc.providers})
+			require.NoError(t, err)
+			if tc.older {
+				var fields map[string]json.RawMessage
+				require.NoError(t, json.Unmarshal(data, &fields))
+				require.Contains(t, fields, "oidc_providers")
+				delete(fields, "oidc_providers")
+				data, err = json.Marshal(fields)
+				require.NoError(t, err)
+			}
+
+			snapshot, err := LoadCollectionSnapshot(data)
+			require.NoError(t, err)
+			replayed, err := snapshot.Assemble()
+			require.NoError(t, err)
+			live, err := Assemble(AssembleInput{GAAD: gaad, OIDCProviders: tc.providers})
+			require.NoError(t, err)
+
+			var confidences []float64
+			for _, fact := range trust(replayed) {
+				confidences = append(confidences, fact.Confidence)
+			}
+			require.Equal(t, tc.want, confidences)
+			require.Equal(t, trust(live), trust(replayed), "a replay gives the same facts as the live input")
+		})
+	}
+}

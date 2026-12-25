@@ -73,6 +73,14 @@ func TestTerraformPlanReadsServiceControlPolicies(t *testing.T) {
 			reference("policy_id", `aws_organizations_policy.p[\"x\"].id`, `aws_organizations_policy.p[\"x\"]`, "aws_organizations_policy.p"),
 			[]string{account + " deny"},
 		},
+		"the instance with the same key": {
+			[]string{
+				strings.Replace(policy(`aws_organizations_policy.p["x"]`, deny+","+scp), `"type"`, `"index":"x","type"`, 1),
+				strings.Replace(to(account), `.a","type"`, `.a[\"x\"]","index":"x","type"`, 1),
+			}, "",
+			reference("policy_id", "aws_organizations_policy.p", "each.key") + `}},{"address":"aws_organizations_policy.p","expressions":{`,
+			[]string{account + " deny"},
+		},
 		"in the management account": {[]string{planned, to(account), organization("")}, "", byPolicy, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -137,4 +145,67 @@ func TestTerraformPlanOrdersRootsWithServiceControlPolicies(t *testing.T) {
 		roots = append(roots, parent.ID)
 	}
 	require.Equal(t, []string{"r-aaaa", "r-bbbb", "r-cccc", "r-dddd"}, roots)
+}
+
+func TestTerraformPlanStatesTheUnitsAboveTheAccount(t *testing.T) {
+	const account = "111111111111"
+	const unit, parent, root = "ou-ab12-11111111", "ou-ab12-22222222", "r-ab12"
+	stated := func(ids any) map[string]any {
+		return map[string]any{terraformReplayOutput: map[string]any{"value": map[string]any{
+			"version": "1", "iam_managed_policy_versions": []any{}, accountParentsField: ids,
+		}}}
+	}
+	resources := func(target string) []planResource {
+		return []planResource{
+			{address: "aws_organizations_policy.p", values: map[string]any{"type": "SERVICE_CONTROL_POLICY",
+				"content": `{"Statement":[{"Effect":"Deny","Action":"iam:*","Resource":"*"}]}`}},
+			{address: "aws_organizations_policy_attachment.a", values: map[string]any{"target_id": target},
+				refs: map[string][]string{"policy_id": {"aws_organizations_policy.p.id", "aws_organizations_policy.p"}}},
+		}
+	}
+	for name, tc := range map[string]struct {
+		target string
+		denies bool
+		unread bool
+	}{
+		"unit of the account":      {unit, true, false},
+		"unit above it":            {parent, true, false},
+		"root":                     {root, true, false},
+		"the account":              {account, true, false},
+		"a unit elsewhere":         {"ou-ab12-33333333", false, false},
+		"a unit that is not known": {unknownPlanned, false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			snapshot := snapshotFromPlan(t, stated([]string{unit, parent, root}), resources(tc.target)...)
+			require.Empty(t, snapshot.Unknowns)
+			if !tc.denies && !tc.unread {
+				require.Nil(t, snapshot.OrgPolicies)
+				return
+			}
+			denies, unread := false, false
+			for _, level := range snapshot.OrgPolicies.GetScpLevelsForTarget(account) {
+				unread = unread || len(level.Unread) > 0
+				for _, statement := range level.Statements {
+					if statement.Effect == "Deny" {
+						require.Equal(t, tc.target, level.ID)
+						denies = true
+					}
+				}
+			}
+			require.Equal(t, []bool{tc.denies, tc.unread}, []bool{denies, unread})
+		})
+	}
+
+	for name, ids := range map[string]any{
+		"empty": []string{}, "no list": unit, "no root": []string{unit}, "root first": []string{root, unit},
+		"twice": []string{unit, unit, root}, "an account": []string{account, root}, "no text": []any{unit, 1, root}, "null": nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			requireUnknown(t, snapshotFromPlan(t, stated(ids), resources(unit)...), accountParentsField)
+		})
+	}
+
+	manager := []terraformResource{{Type: "aws_organizations_organization", Values: map[string]any{"master_account_id": account}}}
+	_, err := terraformOrgPolicies(manager, nil, nil, account, []string{root})
+	require.ErrorContains(t, err, "management account")
 }

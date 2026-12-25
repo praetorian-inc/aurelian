@@ -97,3 +97,14 @@ func TestAllRegionsIsFalseWithoutTheLookup(t *testing.T) {
 	assert.Empty(t, c.Regions)
 	assert.False(t, c.AllRegions)
 }
+
+// Each request of the region lookup needs admission, like all others of the run.
+func TestAllRegionsLookupUsesTheRequestHook(t *testing.T) {
+	startFakeRegionList(t, false)
+	calls := 0
+	c := &AWSCommonRecon{Regions: []string{"all"}}
+	c.BeforeRequest = func(context.Context) error { calls++; return nil }
+	require.NoError(t, c.PostBind(Config{}, nil))
+	assert.True(t, c.AllRegions)
+	assert.Equal(t, 1, calls)
+}

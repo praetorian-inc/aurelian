@@ -131,19 +131,22 @@ func TestTerraformPlanResourceRegion(t *testing.T) {
 func TestTerraformPlanRegionOfEachType(t *testing.T) {
 	const role = `"arn:aws:iam::111111111111:role/r"`
 	plan := func(region, configured string) string {
-		return `{"format_version":"1.2",
+		return `{"format_version":"1.2","resource_changes":[{"address":"aws_ecs_task_definition.t","change":{"actions":["create"]}}],
 		"planned_values":{"root_module":{"resources":[
 			{"address":"aws_iam_user.u","type":"aws_iam_user","values":{"name":"u"}},
 			{"address":"aws_athena_workgroup.w","type":"aws_athena_workgroup","values":{` + region + `"name":"w","state":"ENABLED","configuration":[{"execution_role":` + role + `,"engine_version":[{"selected_engine_version":"PySpark engine version 3"}]}]}},
 			{"address":"aws_bedrockagentcore_code_interpreter.c","type":"aws_bedrockagentcore_code_interpreter","values":{` + region + `"name":"c","code_interpreter_id":"c-1","execution_role_arn":` + role + `}},
 			{"address":"aws_ecs_cluster.e","type":"aws_ecs_cluster","values":{` + region + `"name":"e"}},
+			{"address":"aws_ecs_task_definition.t","type":"aws_ecs_task_definition","values":{` + region + `"family":"t","task_role_arn":` + role + `}},
 			{"address":"aws_instance.i","type":"aws_instance","values":{` + region + `"tags":{"aurelian:simulated-instance-id":"i-1"},"tags_all":{"app":"x"}}},
-			{"address":"aws_codedeploy_deployment_group.g","type":"aws_codedeploy_deployment_group","values":{` + region + `"app_name":"a","deployment_group_name":"g","ec2_tag_set":[],"ec2_tag_filter":[{"key":"app","type":"KEY_AND_VALUE","value":"x"}]}}
+			{"address":"aws_codedeploy_deployment_group.g","type":"aws_codedeploy_deployment_group","values":{` + region + `"app_name":"a","deployment_group_name":"g","ec2_tag_set":[],"ec2_tag_filter":[{"key":"app","type":"KEY_AND_VALUE","value":"x"}]}},
+			{"address":"aws_sagemaker_domain.d","type":"aws_sagemaker_domain","values":{` + region + `"id":"d-1","default_space_settings":[{"execution_role":` + role + `}]}},
+			{"address":"aws_sagemaker_space.s","type":"aws_sagemaker_space","values":{` + region + `"domain_id":"d-1","space_name":"s","space_sharing_settings":[{"sharing_type":"Shared"}]}}
 		]}},"configuration":{"root_module":{"resources":[` + configured + `]}}}`
 	}
 	opts := TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"}
 
-	snapshot, err := CollectionSnapshotFromTerraformPlan([]byte(plan(`"region":"eu-west-1",`, "")), opts)
+	snapshot, err := CollectionSnapshotFromTerraformPlan([]byte(plan(`"region":"eu-west-1","autoscaling_groups":[],`, "")), opts)
 	require.NoError(t, err)
 	assert.Empty(t, snapshot.Unknowns)
 	var arns []string
@@ -158,13 +161,15 @@ func TestTerraformPlanRegionOfEachType(t *testing.T) {
 		"arn:aws:athena:eu-west-1:111111111111:workgroup/w",
 		"arn:aws:bedrock-agentcore:eu-west-1:111111111111:code-interpreter-custom/c-1",
 		"arn:aws:ecs:eu-west-1:111111111111:cluster/e",
+		"arn:aws:ecs:eu-west-1:111111111111:task-definition/t:1",
 		"arn:aws:ec2:eu-west-1:111111111111:instance/i-1",
 		"arn:aws:codedeploy:eu-west-1:111111111111:deploymentgroup:a/g",
+		"arn:aws:sagemaker:eu-west-1:111111111111:space/d-1/s",
 	}, arns)
 
 	// A region that is configured but not planned is unknown.
 	var configured []string
-	addresses := []string{"aws_athena_workgroup.w", "aws_bedrockagentcore_code_interpreter.c", "aws_ecs_cluster.e", "aws_instance.i", "aws_codedeploy_deployment_group.g"}
+	addresses := []string{"aws_athena_workgroup.w", "aws_bedrockagentcore_code_interpreter.c", "aws_ecs_cluster.e", "aws_ecs_task_definition.t", "aws_instance.i", "aws_codedeploy_deployment_group.g", "aws_sagemaker_space.s"}
 	for _, address := range addresses {
 		configured = append(configured, `{"address":"`+address+`","expressions":{"region":{"references":["terraform_data.r.output","terraform_data.r"]}}}`)
 	}
@@ -177,6 +182,27 @@ func TestTerraformPlanRegionOfEachType(t *testing.T) {
 		unknown = append(unknown, u.Address)
 	}
 	assert.ElementsMatch(t, addresses, unknown)
+}
+
+// The same family starts at revision 1 in each region.
+func TestTerraformPlanTaskDefinitionFamilyInTwoRegions(t *testing.T) {
+	snapshot, err := CollectionSnapshotFromTerraformPlan([]byte(`{"format_version":"1.2","resource_changes":[
+		{"address":"aws_ecs_task_definition.a","change":{"actions":["create"]}},
+		{"address":"aws_ecs_task_definition.b","change":{"actions":["create"]}}
+	],"planned_values":{"root_module":{"resources":[
+		{"address":"aws_ecs_task_definition.a","type":"aws_ecs_task_definition","values":{"region":"us-east-1","family":"t","task_role_arn":null}},
+		{"address":"aws_ecs_task_definition.b","type":"aws_ecs_task_definition","values":{"region":"eu-west-1","family":"t","task_role_arn":null}}
+	]}}}`), TerraformPlanOptions{AccountID: "111111111111", Region: "us-east-1"})
+	require.NoError(t, err)
+	assert.Empty(t, snapshot.Unknowns)
+	var arns []string
+	for _, resource := range snapshot.Resources {
+		arns = append(arns, resource.ARN)
+	}
+	assert.ElementsMatch(t, []string{
+		"arn:aws:ecs:us-east-1:111111111111:task-definition/t:1",
+		"arn:aws:ecs:eu-west-1:111111111111:task-definition/t:1",
+	}, arns)
 }
 
 // A trigger starts only the jobs of its own region.

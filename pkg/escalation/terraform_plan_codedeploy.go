@@ -15,8 +15,7 @@ import (
 )
 
 // appendTerraformDeploymentGroup reads a planned CodeDeploy deployment group with
-// the planned instances that its tag filters select. Instances that an Auto
-// Scaling group will launch are not part of a plan.
+// the planned instances that its tag filters or its Auto Scaling groups select.
 func appendTerraformDeploymentGroup(snapshot *CollectionSnapshot, resource terraformResource, configured map[string]terraformConfigResource, planned []terraformResource, opts TerraformPlanOptions) {
 	config := configured[resource.Address]
 	unknown := func(address, field string) {
@@ -35,7 +34,7 @@ func appendTerraformDeploymentGroup(snapshot *CollectionSnapshot, resource terra
 	}
 
 	group := codedeploytypes.DeploymentGroupInfo{Ec2TagSet: &codedeploytypes.EC2TagSet{}}
-	for _, field := range []string{"ec2_tag_filter", "ec2_tag_set"} {
+	for _, field := range []string{"ec2_tag_filter", "ec2_tag_set", "autoscaling_groups"} {
 		_, isPlanned := resource.Values[field]
 		_, isConfigured := config.Expressions[field]
 		if !isPlanned && (isConfigured || config.Address == "") {
@@ -61,7 +60,9 @@ func appendTerraformDeploymentGroup(snapshot *CollectionSnapshot, resource terra
 	}
 
 	targets := []string{}
-	if len(group.Ec2TagFilters)+len(group.Ec2TagSet.Ec2TagSetList) > 0 {
+	autoScalingGroups := stringSliceValue(resource.Values, "autoscaling_groups")
+	hasFilters := len(group.Ec2TagFilters)+len(group.Ec2TagSet.Ec2TagSetList) > 0
+	if hasFilters || len(autoScalingGroups) > 0 {
 		extraTags, ok := plannedEC2Tags(planned, configured, group, unknown)
 		if !ok {
 			return
@@ -70,6 +71,14 @@ func appendTerraformDeploymentGroup(snapshot *CollectionSnapshot, resource terra
 			tags, _ := instance.Values["tags"].(map[string]any)
 			id := stringValue(tags, terraformInstanceIDTag)
 			if instance.Type != "aws_instance" || id == "" || otherRegion(instance, resource) {
+				continue
+			}
+			arn := fmt.Sprintf("arn:%s:ec2:%s:%s:instance/%s", opts.Partition, cmp.Or(stringValue(instance.Values, "region"), opts.Region), opts.AccountID, id)
+			if inAutoScalingGroup(instance, autoScalingGroups) {
+				targets = append(targets, arn)
+				continue
+			}
+			if !hasFilters {
 				continue
 			}
 			// These include the default tags of the provider. The plan leaves them
@@ -87,7 +96,10 @@ func appendTerraformDeploymentGroup(snapshot *CollectionSnapshot, resource terra
 				instanceTags = append(instanceTags, ec2types.Tag{Key: aws.String(key), Value: aws.String(stringValue(all, key))})
 			}
 			if enumeration.DeploysTo(group, instanceTags) {
-				targets = append(targets, fmt.Sprintf("arn:%s:ec2:%s:%s:instance/%s", opts.Partition, cmp.Or(stringValue(instance.Values, "region"), opts.Region), opts.AccountID, id))
+				targets = append(targets, arn)
+			} else if mayMatchGroupName(instance, slices.Concat(append(group.Ec2TagSet.Ec2TagSetList, group.Ec2TagFilters)...)) {
+				unknown(instance.Address, "name")
+				return
 			}
 		}
 	}

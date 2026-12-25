@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"sort"
 )
 
@@ -64,6 +65,7 @@ func MergeModels(models []*Model) (*Model, error) {
 	seenAccounts := make(map[string]bool)
 	seenPrincipals := make(map[string]bool)
 	seenResources := make(map[string]bool)
+	seenManagedPolicies := make(map[string]bool)
 	seenResourcePolicies := make(map[string]bool)
 	seenEntries := make(map[string]bool)
 	seenTriples := make(map[string]bool)
@@ -112,6 +114,14 @@ func MergeModels(models []*Model) (*Model, error) {
 		}
 
 		merged.StructuralFacts = append(merged.StructuralFacts, deepCopyFacts(m.StructuralFacts)...)
+
+		// Accounts share the policies of AWS.
+		for _, p := range m.ManagedPolicies {
+			if !seenManagedPolicies[p.ARN] {
+				seenManagedPolicies[p.ARN] = true
+				merged.ManagedPolicies = append(merged.ManagedPolicies, deepCopyManagedPolicy(p))
+			}
+		}
 
 		for _, rp := range m.ResourcePolicies {
 			if seenResourcePolicies[rp.Resource] {
@@ -214,9 +224,9 @@ func sortedStatements(s []PolicyStatement) []PolicyStatement {
 		if out[i].Source != out[j].Source {
 			return out[i].Source < out[j].Source
 		}
-		ci, _ := json.Marshal(out[i].Conditions)
-		cj, _ := json.Marshal(out[j].Conditions)
-		return string(ci) < string(cj)
+		ri, _ := json.Marshal(out[i])
+		rj, _ := json.Marshal(out[j])
+		return string(ri) < string(rj)
 	})
 	return out
 }
@@ -264,6 +274,14 @@ func deepCopyAccount(a Account) Account {
 	return a
 }
 
+func deepCopyManagedPolicy(p ManagedPolicy) ManagedPolicy {
+	p.Statements = append([]PolicyStatement{}, p.Statements...) // [] in JSON, not null
+	for i, s := range p.Statements {
+		p.Statements[i].Conditions = deepCopyConditions(s.Conditions)
+	}
+	return p
+}
+
 func deepCopyResourcePolicy(rp ResourcePolicy) ResourcePolicy {
 	if rp.Policy == nil {
 		return rp
@@ -300,6 +318,7 @@ func deepCopyConditions(src []Condition) []Condition {
 func deepCopyEntry(e PolicySummaryEntry) PolicySummaryEntry {
 	e.EffectiveStatements = append([]PolicyStatement{}, e.EffectiveStatements...) // [] in JSON, not null
 	for i, s := range e.EffectiveStatements {
+		e.EffectiveStatements[i].NotActions = slices.Clone(s.NotActions)
 		e.EffectiveStatements[i].Conditions = deepCopyConditions(s.Conditions)
 	}
 	return e
@@ -359,6 +378,10 @@ func copyModel(m *Model) *Model {
 	out.Principals = append([]Principal{}, m.Principals...)
 	out.Resources = append([]Resource(nil), m.Resources...)
 	out.StructuralFacts = deepCopyFacts(m.StructuralFacts)
+	out.ManagedPolicies = nil
+	for _, p := range m.ManagedPolicies {
+		out.ManagedPolicies = append(out.ManagedPolicies, deepCopyManagedPolicy(p))
+	}
 	out.ResourcePolicies = make([]ResourcePolicy, len(m.ResourcePolicies))
 	for i, rp := range m.ResourcePolicies {
 		out.ResourcePolicies[i] = deepCopyResourcePolicy(rp)

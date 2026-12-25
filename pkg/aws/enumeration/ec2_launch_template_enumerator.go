@@ -14,6 +14,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // EC2LaunchTemplateEnumerator enumerates EC2 launch templates using the native EC2 SDK.
@@ -230,7 +231,7 @@ func buildLaunchTemplateResource(tmpl ec2types.LaunchTemplate, instanceProfileRe
 	return output.AWSResource{
 		ResourceType: "AWS::EC2::LaunchTemplate",
 		ResourceID:   id,
-		ARN:          fmt.Sprintf("arn:aws:ec2:%s:%s:launch-template/%s", region, accountID, id),
+		ARN:          fmt.Sprintf("arn:%s:ec2:%s:%s:launch-template/%s", types.PartitionOfRegion(region), region, accountID, id),
 		AccountRef:   accountID,
 		Region:       region,
 		DisplayName:  name,

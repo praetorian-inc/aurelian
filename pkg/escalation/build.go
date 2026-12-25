@@ -1,8 +1,6 @@
 package escalation
 
 import (
-	"cmp"
-	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -413,6 +411,7 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 
 	// Trust relationships: from role being assumed → to principal trusted to assume it
 	gaad.Roles.Range(func(_ string, r types.RoleDetail) bool {
+		facts = append(facts, roleInstanceProfileFacts(r)...)
 		facts = append(facts, serviceTrustFacts(r)...)
 		facts = append(facts, unrepresentedTrustFacts(r)...)
 		facts = append(facts, trustFacts(r)...)
@@ -814,6 +813,7 @@ type CoverageTracker struct {
 
 	coverage CollectionCoverage
 	errors   []CollectionError
+	unread   map[unreadPolicyReason]*unreadPolicies
 }
 
 // NewCoverageTracker returns a new tracker with all flags set to false.
@@ -843,6 +843,14 @@ func (ct *CoverageTracker) MarkAttempted(resourceType string) {
 		ct.coverage.CodeBuildServiceRoles = true
 	case "AWS::ECS::TaskDefinition":
 		ct.coverage.ECSTaskRoles = true
+	case "AWS::CloudFormation::Stack":
+		ct.coverage.CloudFormationStacks = true
+	case "AWS::AppRunner::Service":
+		ct.coverage.AppRunnerServices = true
+	case "AWS::EC2::LaunchTemplate":
+		ct.coverage.LaunchTemplates = true
+	case "AWS::StepFunctions::StateMachine":
+		ct.coverage.StateMachines = true
 	case "AWS::S3::Bucket":
 		ct.coverage.S3BucketPolicies = true
 	case "AWS::SQS::Queue":
@@ -858,6 +866,21 @@ func (ct *CoverageTracker) MarkAttempted(resourceType string) {
 	case "AWS::BedrockAgentCore::Runtime":
 		ct.coverage.AgentRuntimePolicies = true
 	}
+}
+
+// CoverageFlags returns the JSON names of the flags that MarkAttempted sets for a
+// resource type. Failed calls for the type are errors with these sources.
+func CoverageFlags(resourceType string) []string {
+	ct := NewCoverageTracker()
+	ct.MarkAttempted(resourceType)
+	var names []string
+	flags := reflect.ValueOf(ct.coverage)
+	for i := range flags.NumField() {
+		if flags.Field(i).Bool() {
+			names = append(names, coverageFlagName(flags.Type().Field(i)))
+		}
+	}
+	return names
 }
 
 // RecordError records a collection failure for a data source.
@@ -886,22 +909,13 @@ var policySources = map[string]string{
 	"AWS::BedrockAgentCore::RuntimeEndpoint": "bedrock_agentcore_runtime_policies",
 }
 
-// RecordUnreadPolicy records that the resource policy of a resource could not be
-// read. Without it, the resource looks as if it had no policy.
-func (ct *CoverageTracker) RecordUnreadPolicy(resource output.AWSResource, err error) {
-	id := resource.ARN
-	if id == "" {
-		id = resource.ResourceID
-	}
-	ct.RecordError(cmp.Or(policySources[resource.ResourceType], resource.ResourceType), fmt.Sprintf("%s: %v", id, err), resource.Region)
-}
-
 // globalCoverageFlags names, by JSON name, the coverage flags of sources that AWS
 // serves once per account. A scan of a few regions reads them completely. A flag
 // that is not listed counts as regional. S3 is regional here, because the buckets
 // are listed per scanned region.
 var globalCoverageFlags = []string{
-	"iam_gaad", // iam:GetAccountAuthorizationDetails
+	"iam_gaad",               // iam:GetAccountAuthorizationDetails
+	"role_instance_profiles", // the same call, InstanceProfileList of each role
 }
 
 // MarkPartialScan records that the scan may have left out regions of the account.
@@ -931,5 +945,5 @@ func coverageFlagName(field reflect.StructField) string {
 
 // Errors returns any collection errors recorded.
 func (ct *CoverageTracker) Errors() []CollectionError {
-	return ct.errors
+	return slices.Concat(ct.errors, ct.unreadPolicyErrors())
 }

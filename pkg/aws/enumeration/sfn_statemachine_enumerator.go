@@ -15,6 +15,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // SFNStateMachineEnumerator enumerates Step Functions state machines using the native
@@ -167,7 +168,7 @@ func buildSFNStateMachineResource(detail *sfn.DescribeStateMachineOutput, accoun
 	// node still keys cleanly (DescribeStateMachine always returns the ARN).
 	arn := aws.ToString(detail.StateMachineArn)
 	if arn == "" {
-		arn = fmt.Sprintf("arn:aws:states:%s:%s:stateMachine:%s", region, accountID, name)
+		arn = fmt.Sprintf("arn:%s:states:%s:%s:stateMachine:%s", types.PartitionOfRegion(region), region, accountID, name)
 	}
 
 	return output.AWSResource{

@@ -3,6 +3,7 @@ package enumeration
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/glue"
@@ -11,6 +12,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // GlueJobEnumerator enumerates Glue jobs using the native Glue SDK. Jobs have no
@@ -25,8 +27,8 @@ type GlueJobEnumerator struct {
 	plugin.AWSCommonRecon
 	// ListTriggers adds the property HasActiveTrigger to every job for which it is
 	// known. It is not if the triggers of the region could not be listed, or if only
-	// conditional triggers start the job: AWS fires those only if a trigger also
-	// started the job they watch.
+	// conditional or event triggers start the job: AWS fires the former only if a
+	// trigger also started the job they watch, and the latter only on an event.
 	ListTriggers bool
 
 	provider   *AWSConfigProvider
@@ -95,7 +97,7 @@ func (l *GlueJobEnumerator) listJobsInRegion(region, accountID string, out *pipe
 		}
 		for _, job := range page.Jobs {
 			resource := buildGlueJobResource(job, accountID, region)
-			if trigger := triggers[aws.ToString(job.Name)]; triggers != nil && trigger != gluetypes.TriggerTypeConditional {
+			if trigger := triggers[aws.ToString(job.Name)]; triggers != nil && (trigger == "" || trigger == gluetypes.TriggerTypeScheduled) {
 				resource.Properties["HasActiveTrigger"] = trigger == gluetypes.TriggerTypeScheduled
 			}
 			out.Send(resource)
@@ -106,9 +108,9 @@ func (l *GlueJobEnumerator) listJobsInRegion(region, accountID string, out *pipe
 	return nil
 }
 
-// activeJobTriggers returns for each job that an activated scheduled or
-// conditional trigger starts which of the two it is. Scheduled wins. The map is
-// nil if AWS denied the operation that is returned with it.
+// activeJobTriggers returns for each job the type of a trigger that can start it on
+// its own: scheduled, conditional or event. Scheduled wins. The map is nil if AWS
+// denied the operation that is returned with it.
 func activeJobTriggers(client *glue.Client, region string) (map[string]gluetypes.TriggerType, *SkippedOp, error) {
 	jobs := map[string]gluetypes.TriggerType{}
 	paginator := glue.NewGetTriggersPaginator(client, &glue.GetTriggersInput{})
@@ -121,8 +123,7 @@ func activeJobTriggers(client *glue.Client, region string) (map[string]gluetypes
 			return nil, nil, fmt.Errorf("get triggers in %s: %w", region, err)
 		}
 		for _, trigger := range page.Triggers {
-			if trigger.State != gluetypes.TriggerStateActivated ||
-				(trigger.Type != gluetypes.TriggerTypeScheduled && trigger.Type != gluetypes.TriggerTypeConditional) {
+			if !canFire(trigger) {
 				continue
 			}
 			for _, action := range trigger.Actions {
@@ -136,11 +137,24 @@ func activeJobTriggers(client *glue.Client, region string) (map[string]gluetypes
 	return jobs, nil, nil
 }
 
+// canFire reports whether a trigger may start its jobs without a request. AWS does
+// not document in which state an event trigger works, and its example does not
+// activate one.
+func canFire(trigger gluetypes.Trigger) bool {
+	switch trigger.Type {
+	case gluetypes.TriggerTypeScheduled, gluetypes.TriggerTypeConditional:
+		return trigger.State == gluetypes.TriggerStateActivated
+	case gluetypes.TriggerTypeEvent:
+		return !slices.Contains([]gluetypes.TriggerState{gluetypes.TriggerStateDeactivating, gluetypes.TriggerStateDeactivated, gluetypes.TriggerStateDeleting}, trigger.State)
+	}
+	return false
+}
+
 func buildGlueJobResource(job gluetypes.Job, accountID, region string) output.AWSResource {
 	name := aws.ToString(job.Name)
 
 	// Glue jobs carry no ARN field; synthesize the standard Glue job ARN so the node keys cleanly.
-	arn := fmt.Sprintf("arn:aws:glue:%s:%s:job/%s", region, accountID, name)
+	arn := fmt.Sprintf("arn:%s:glue:%s:%s:job/%s", types.PartitionOfRegion(region), region, accountID, name)
 
 	return output.AWSResource{
 		ResourceType: "AWS::Glue::Job",

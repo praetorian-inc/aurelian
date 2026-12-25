@@ -11,6 +11,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // CodeBuildProjectEnumerator enumerates CodeBuild projects using the native CodeBuild
@@ -119,7 +120,7 @@ func buildCodeBuildProjectResource(project codebuildtypes.Project, accountID, re
 	// still keys cleanly (BatchGetProjects always returns the ARN).
 	arn := aws.ToString(project.Arn)
 	if arn == "" {
-		arn = fmt.Sprintf("arn:aws:codebuild:%s:%s:project/%s", region, accountID, name)
+		arn = fmt.Sprintf("arn:%s:codebuild:%s:%s:project/%s", types.PartitionOfRegion(region), region, accountID, name)
 	}
 
 	return output.AWSResource{

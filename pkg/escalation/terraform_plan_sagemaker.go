@@ -49,6 +49,10 @@ func appendTerraformSageMakerSpaces(snapshot *CollectionSnapshot, planned []terr
 		roleOf := func(owner terraformResource, block string) (string, bool) {
 			return resolveTerraformBlockReference(owner, configured[owner.Address], block, "execution_role", arns)
 		}
+		opts, ok := opts.inRegionOf(snapshot, resource, configured[resource.Address])
+		if !ok {
+			continue
+		}
 		name := stringValue(resource.Values, "space_name")
 		if name == "" {
 			unknown("space_name", "value is unknown after plan")
@@ -108,5 +112,5 @@ func resolveTerraformBlockReference(resource terraformResource, config terraform
 	if len(expression.Blocks) > 0 {
 		expressions = expression.Blocks[0]
 	}
-	return resolveTerraformReference(terraformResource{Values: values}, terraformConfigResource{Expressions: expressions, ModulePath: config.ModulePath}, field, arns)
+	return resolveTerraformReference(resource.withValues(values), config.withExpressions(expressions), field, arns)
 }

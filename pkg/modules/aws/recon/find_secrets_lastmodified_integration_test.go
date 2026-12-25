@@ -4,7 +4,6 @@ package recon
 
 import (
 	"context"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -17,14 +16,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const lastModifiedTestRegion = "us-east-2"
-
 // TestAWSFindSecretsLastModified checks, against the real find-secrets
 // fixture, that each timestamp-stamped type is emitted by list-all with a
 // plausible LastModified and an unchanged identity.
 func TestAWSFindSecretsLastModified(t *testing.T) {
-	fixture := testutil.NewAWSFixture(t, "aws/recon/find-secrets")
-	fixture.Setup()
+	fixture := findSecretsFixture(t)
 
 	mod, ok := plugin.Get(plugin.PlatformAWS, plugin.CategoryRecon, "list-all")
 	require.True(t, ok, "list-all module not registered in plugin system")
@@ -86,7 +82,7 @@ func TestAWSFindSecretsLastModified(t *testing.T) {
 			results, err := testutil.RunAndCollect(t, mod, plugin.Config{
 				Args: map[string]any{
 					"resource-type": []string{tc.resourceType},
-					"regions":       []string{lastModifiedTestRegion},
+					"regions":       []string{findSecretsRegion},
 					"scan-type":     "full",
 				},
 				Context: context.Background(),
@@ -120,46 +116,31 @@ func TestAWSFindSecretsLastModified(t *testing.T) {
 // Logs reading: an old cutoff still finds the fixture's log secret, a future
 // cutoff hides it, and SSM Parameter findings are unaffected by either.
 func TestAWSFindSecretsLogsSince(t *testing.T) {
-	fixture := testutil.NewAWSFixture(t, "aws/recon/find-secrets")
-	fixture.Setup()
+	fixture := findSecretsFixture(t)
 
 	logGroup := fixture.Output("log_group_name")
 	ssmParameter := fixture.Output("ssm_parameter_name")
 
-	// Log events expire with 1-day retention; re-inject so the positive case
-	// has something to find.
-	testutil.EnsureLogEvent(t, lastModifiedTestRegion,
-		logGroup,
-		fixture.Output("log_stream_name"),
-		fixture.Output("log_event_message"),
-	)
-
-	mod, ok := plugin.Get(plugin.PlatformAWS, plugin.CategoryRecon, "find-secrets")
-	require.True(t, ok, "find-secrets module not registered in plugin system")
+	mod := findSecretsModule(t)
 
 	run := func(t *testing.T, logsSince time.Time) []output.AurelianRisk {
 		t.Helper()
 		results, err := testutil.RunAndCollect(t, mod, plugin.Config{
 			Args: map[string]any{
-				"regions":       []string{lastModifiedTestRegion},
+				"regions":       []string{findSecretsRegion},
 				"resource-type": []string{"AWS::Logs::LogGroup", "AWS::SSM::Parameter"},
 				"max-events":    10000,
 				"max-streams":   10,
 				"logs-since":    logsSince.UTC().Format(time.RFC3339),
 				// A fresh Titus DB per run so one run's findings cannot
 				// suppress or leak into the other's.
-				"db-path": filepath.Join(t.TempDir(), "titus.db"),
+				"db-path": freshTitusDB(t),
 			},
 			Context: context.Background(),
 		})
 		require.NoError(t, err)
 
-		var risks []output.AurelianRisk
-		for _, m := range results {
-			if r, ok := m.(output.AurelianRisk); ok {
-				risks = append(risks, r)
-			}
-		}
+		risks := risksFrom(results)
 		for _, r := range risks {
 			t.Logf("logs-since=%s risk %s on %s", logsSince.UTC().Format(time.RFC3339), r.Name, r.ImpactedResourceID)
 		}
