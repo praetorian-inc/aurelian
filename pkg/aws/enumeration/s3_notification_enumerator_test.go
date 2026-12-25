@@ -87,3 +87,17 @@ func TestS3NotificationEnumerator_EveryBucketDenied(t *testing.T) {
 	assert.Empty(t, resources)
 	assert.Equal(t, 2, skipReport.Len(), "each bucket is reported")
 }
+
+func TestS3NotificationEnumerator_GovCloud(t *testing.T) {
+	const region, function = "us-gov-west-1", "arn:aws-us-gov:lambda:us-gov-west-1:123456789012:function:worker"
+	provider := newFakeProvider(newFakeAWS(t), region)
+	provider.configs[region].HTTPClient = &http.Client{Transport: fakeBuckets{"uploads": {http.StatusOK,
+		"<NotificationConfiguration><CloudFunctionConfiguration><CloudFunction>" + function + "</CloudFunction><Event>s3:ObjectCreated:*</Event></CloudFunctionConfiguration></NotificationConfiguration>"}}}
+	resources, err := collectFakeResources(t, func(out *pipeline.P[output.AWSResource]) error {
+		return NewS3NotificationEnumerator(provider.AWSCommonRecon, provider, NewSkipReport()).EnumerateAll(out)
+	})
+	require.NoError(t, err)
+	require.Len(t, resources, 1)
+	assert.Equal(t, "arn:aws-us-gov:s3:::uploads", resources[0].Properties["BucketArn"])
+	assert.Equal(t, function, resources[0].Properties["FunctionArn"])
+}
