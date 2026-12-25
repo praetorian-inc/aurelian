@@ -62,9 +62,9 @@ func boundaryDetails() *types.AuthorizationAccountDetails {
 		[]types.ManagedPolicyDetail{{Arn: boundaryARN, PolicyVersionList: []types.PolicyVersion{{VersionId: "v1", IsDefaultVersion: true, Document: types.Policy{Statement: &types.PolicyStatementList{}}}}}})
 }
 
-func TestAddBoundaryPolicies(t *testing.T) {
+func TestAddMissingPolicies(t *testing.T) {
 	details, client := boundaryDetails(), &mockPolicyClient{}
-	addBoundaryPolicies(context.Background(), client, details)
+	addMissingPolicies(context.Background(), client, details)
 
 	assert.Equal(t, []string{awsBoundaryARN}, client.read, "one read, and only of the missing policy")
 	policy, ok := details.Policies.Get(awsBoundaryARN)
@@ -78,7 +78,7 @@ func TestAddBoundaryPolicies(t *testing.T) {
 	assert.Equal(t, types.DynaString{"s3:*"}, *(*statements)[0].Action)
 }
 
-func TestAddBoundaryPolicies_Unreadable(t *testing.T) {
+func TestAddMissingPolicies_Unreadable(t *testing.T) {
 	for name, client := range map[string]*mockPolicyClient{
 		"policy denied":      {policyErr: accessDenied()},
 		"version denied":     {versionErr: accessDenied()},
@@ -87,7 +87,7 @@ func TestAddBoundaryPolicies_Unreadable(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			details := boundaryDetails()
-			addBoundaryPolicies(context.Background(), client, details)
+			addMissingPolicies(context.Background(), client, details)
 			assert.Equal(t, 1, details.Policies.Len(), "the policy stays missing")
 		})
 	}
@@ -115,4 +115,24 @@ func TestGet_ReadsMissingBoundary(t *testing.T) {
 	details, err := New(plugin.AWSReconBase{}).Get()
 	require.NoError(t, err)
 	assert.NotNil(t, details.ResolveManagedPolicyStatements(awsBoundaryARN))
+}
+
+// Attached policies are read too, each one once.
+func TestAddMissingPolicies_Attached(t *testing.T) {
+	attached := func(name string) []types.ManagedPolicy {
+		return []types.ManagedPolicy{{PolicyArn: "arn:aws:iam::111111111111:policy/" + name}, {PolicyArn: awsBoundaryARN}, {PolicyArn: boundaryARN}}
+	}
+	details := types.NewAuthorizationAccountDetails("111111111111",
+		[]types.UserDetail{{Arn: "arn:aws:iam::111111111111:user/u", AttachedManagedPolicies: attached("of-user")}},
+		[]types.GroupDetail{{Arn: "arn:aws:iam::111111111111:group/g", AttachedManagedPolicies: attached("of-group")}},
+		[]types.RoleDetail{{Arn: "arn:aws:iam::111111111111:role/r", AttachedManagedPolicies: attached("of-role")}},
+		[]types.ManagedPolicyDetail{{Arn: boundaryARN, PolicyVersionList: []types.PolicyVersion{{VersionId: "v1", IsDefaultVersion: true, Document: types.Policy{Statement: &types.PolicyStatementList{}}}}}})
+	client := &mockPolicyClient{}
+	addMissingPolicies(context.Background(), client, details)
+
+	prefix := "arn:aws:iam::111111111111:policy/"
+	assert.Equal(t, []string{prefix + "of-group", prefix + "of-role", prefix + "of-user", awsBoundaryARN}, client.read)
+	assert.Equal(t, 5, details.Policies.Len())
+	user, _ := details.Users.Get("arn:aws:iam::111111111111:user/u")
+	assert.Len(t, user.AttachedManagedPolicies, 3, "the list of the user does not change")
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // CloudFormationStackSetEnumerator enumerates CloudFormation stack sets using the native
@@ -113,7 +114,7 @@ func buildStackSetResource(stackSet *cfntypes.StackSet, accountID, region string
 	// still keys cleanly.
 	arn := aws.ToString(stackSet.StackSetARN)
 	if arn == "" {
-		arn = fmt.Sprintf("arn:aws:cloudformation:%s:%s:stackset/%s", region, accountID, name)
+		arn = fmt.Sprintf("arn:%s:cloudformation:%s:%s:stackset/%s", types.PartitionOfRegion(region), region, accountID, name)
 	}
 
 	return output.AWSResource{

@@ -11,6 +11,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // AthenaWorkGroupEnumerator enumerates Athena workgroups with the role that
@@ -104,7 +105,7 @@ func buildAthenaWorkGroupResource(workGroup *athenatypes.WorkGroup, accountID, r
 	return output.AWSResource{
 		ResourceType: "AWS::Athena::WorkGroup",
 		ResourceID:   name,
-		ARN:          fmt.Sprintf("arn:aws:athena:%s:%s:workgroup/%s", region, accountID, name),
+		ARN:          fmt.Sprintf("arn:%s:athena:%s:%s:workgroup/%s", types.PartitionOfRegion(region), region, accountID, name),
 		AccountRef:   accountID,
 		Region:       region,
 		DisplayName:  name,

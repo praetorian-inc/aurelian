@@ -10,6 +10,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // EventSourceMappingEnumerator enumerates the Lambda event source mappings. Each
@@ -62,7 +63,7 @@ func (l *EventSourceMappingEnumerator) listInRegion(region, accountID string, ou
 			id := aws.ToString(mapping.UUID)
 			arn := aws.ToString(mapping.EventSourceMappingArn)
 			if arn == "" {
-				arn = fmt.Sprintf("arn:aws:lambda:%s:%s:event-source-mapping:%s", region, accountID, id)
+				arn = fmt.Sprintf("arn:%s:lambda:%s:%s:event-source-mapping:%s", types.PartitionOfRegion(region), region, accountID, id)
 			}
 			out.Send(output.AWSResource{
 				ResourceType: "AWS::Lambda::EventSourceMapping",

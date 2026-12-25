@@ -11,6 +11,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // SageMakerSpaceEnumerator enumerates SageMaker Studio spaces with the role
@@ -110,7 +111,7 @@ func (l *SageMakerSpaceEnumerator) listSpacesInRegion(region, accountID string, 
 			out.Send(output.AWSResource{
 				ResourceType: "AWS::SageMaker::Space",
 				ResourceID:   domainID + "/" + name,
-				ARN:          fmt.Sprintf("arn:aws:sagemaker:%s:%s:space/%s/%s", region, accountID, domainID, name),
+				ARN:          fmt.Sprintf("arn:%s:sagemaker:%s:%s:space/%s/%s", types.PartitionOfRegion(region), region, accountID, domainID, name),
 				AccountRef:   accountID,
 				Region:       region,
 				DisplayName:  name,

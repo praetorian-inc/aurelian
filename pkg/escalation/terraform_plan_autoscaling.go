@@ -157,9 +157,8 @@ func launchSource(group terraformResource, config terraformConfigResource, launc
 				expressions = nil
 			}
 		}
-		block := terraformConfigResource{Expressions: expressions, ModulePath: config.ModulePath}
 		for _, field := range candidate.fields {
-			value, ok := resolveTerraformReference(terraformResource{Values: values}, block, field, addresses)
+			value, ok := resolveTerraformReference(group.withValues(values), config.withExpressions(expressions), field, addresses)
 			if !ok {
 				continue
 			}

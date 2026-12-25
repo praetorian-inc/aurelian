@@ -64,6 +64,7 @@ func Assemble(in AssembleInput) (*Model, error) {
 		Principals:       append(principals, outsiders...),
 		Resources:        CollectResources(in.Resources),
 		StructuralFacts:  append(CollectStructuralFacts(in.GAAD, in.Resources), webIdentityTrust...),
+		ManagedPolicies:  CollectManagedPolicies(in.GAAD, in.OrgPolicies),
 		ResourcePolicies: CollectResourcePolicies(in.Resources),
 		Accounts:         collectAccounts(in.GAAD),
 		Goal: Goal{
@@ -84,6 +85,7 @@ func Assemble(in AssembleInput) (*Model, error) {
 
 	if in.Coverage != nil {
 		if cov := in.Coverage.Build(); cov != nil {
+			cov.RoleInstanceProfiles = instanceProfilesReported(in.GAAD)
 			acctID := in.GAAD.AccountID
 			if acctID == "" {
 				return nil, fmt.Errorf("Assemble: cannot key collection_coverage without an account ID (GAAD.AccountID is empty)")

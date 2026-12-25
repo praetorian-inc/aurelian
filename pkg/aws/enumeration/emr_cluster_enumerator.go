@@ -14,6 +14,7 @@ import (
 	"github.com/praetorian-inc/aurelian/pkg/pipeline"
 	"github.com/praetorian-inc/aurelian/pkg/plugin"
 	"github.com/praetorian-inc/aurelian/pkg/ratelimit"
+	"github.com/praetorian-inc/aurelian/pkg/types"
 )
 
 // EMRClusterEnumerator enumerates the EMR clusters that are not terminated, with
@@ -75,7 +76,7 @@ func (l *EMRClusterEnumerator) listClustersInRegion(region, accountID string, ou
 			out.Send(output.AWSResource{
 				ResourceType: "AWS::EMR::Cluster",
 				ResourceID:   id,
-				ARN:          cmp.Or(aws.ToString(summary.ClusterArn), fmt.Sprintf("arn:aws:elasticmapreduce:%s:%s:cluster/%s", region, accountID, id)),
+				ARN:          cmp.Or(aws.ToString(summary.ClusterArn), fmt.Sprintf("arn:%s:elasticmapreduce:%s:%s:cluster/%s", types.PartitionOfRegion(region), region, accountID, id)),
 				AccountRef:   accountID,
 				Region:       region,
 				DisplayName:  aws.ToString(summary.Name),
