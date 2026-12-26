@@ -618,7 +618,8 @@ func TestCollectStructuralFacts_LambdaWithNoRoleProperty(t *testing.T) {
 	}
 }
 
-func TestCollectStructuralFacts_LambdaServiceTrust(t *testing.T) {
+// The link says only that the function has the role.
+func TestCollectStructuralFacts_LambdaRoleWithAnyTrust(t *testing.T) {
 	roleARN := "arn:aws:iam::111111111111:role/RuntimeRole"
 	functionARN := "arn:aws:lambda:us-east-1:111111111111:function:RuntimeFunction"
 	resources := store.NewMap[output.AWSResource]()
@@ -665,45 +666,25 @@ func TestCollectStructuralFacts_LambdaServiceTrust(t *testing.T) {
 	}
 
 	for name, gaad := range map[string]*types.AuthorizationAccountDetails{
+		"trusted":              gaadWithTrust("Allow", "ec2.amazonaws.com", "LaMbDa.AmAzOnAwS.CoM"),
 		"incompatible service": gaadWithTrust("Allow", "ec2.amazonaws.com"),
 		"denied Lambda":        gaadWithTrust("Deny", "lambda.amazonaws.com"),
 		"explicit deny overrides allow": gaadWithStatements(
 			trustStatement("Allow", "lambda.amazonaws.com"),
 			trustStatement("Deny", "lambda.amazonaws.com"),
 		),
-		"AWS principal wildcard is not service trust": gaadWithStatements(
-			awsTrustStatement("Allow", "*"),
-		),
+		"AWS principal wildcard": gaadWithStatements(awsTrustStatement("Allow", "*")),
+		"conditional allow":      gaadWithStatements(conditionalTrustStatement("Allow")),
+		"role was not collected": types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil),
 	} {
-		facts := CollectStructuralFacts(gaad, resources)
-		for _, fact := range facts {
-			assert.NotEqual(t, FactLambdaExecutionRole, fact.Type, name)
-		}
-	}
-
-	for name, tc := range map[string]struct {
-		gaad       *types.AuthorizationAccountDetails
-		confidence float64
-	}{
-		"other services and principals do not matter": {gaadWithStatements(
-			trustStatement("Allow", "ec2.amazonaws.com", "LaMbDa.AmAzOnAwS.CoM"),
-			awsTrustStatement("Deny", "*"),
-		), 1.0},
-		"conditional allow is unconfirmed": {gaadWithStatements(conditionalTrustStatement("Allow")), 0.5},
-		"conditional deny is unconfirmed": {gaadWithStatements(
-			trustStatement("Allow", "lambda.amazonaws.com"),
-			conditionalTrustStatement("Deny"),
-		), 0.5},
-		"role that was not collected is unconfirmed": {types.NewAuthorizationAccountDetails("111111111111", nil, nil, nil, nil), 0.5},
-	} {
-		assert.Contains(t, CollectStructuralFacts(tc.gaad, resources),
-			StructuralFact{Type: FactLambdaExecutionRole, From: functionARN, To: roleARN, Confidence: tc.confidence}, name)
+		assert.Contains(t, CollectStructuralFacts(gaad, resources),
+			StructuralFact{Type: FactLambdaExecutionRole, From: functionARN, To: roleARN, Confidence: 1}, name)
 	}
 }
 
-// The role of a resource counts only as far as the role trusts the service that
-// runs the resource, and agrees with the role's service_trust fact.
-func TestCollectStructuralFacts_RuntimeRoleFollowsServiceTrust(t *testing.T) {
+// Every resource is linked to its role, whether or not the role trusts the service
+// that runs the resource. Only serviceTrustConfidence judges the trust.
+func TestCollectStructuralFacts_RuntimeRoleWithAnyTrust(t *testing.T) {
 	const roleARN = "arn:aws:iam::111111111111:role/R"
 	const profileARN = "arn:aws:iam::111111111111:instance-profile/P"
 	const resourceARN = "arn:aws:service:us-east-1:111111111111:resource/r"
@@ -742,7 +723,7 @@ func TestCollectStructuralFacts_RuntimeRoleFollowsServiceTrust(t *testing.T) {
 	} {
 		for name, tc := range map[string]struct {
 			statements types.PolicyStatementList
-			want       float64 // 0: no fact
+			want       float64 // of the trust
 		}{
 			"trusted":                      {types.PolicyStatementList{statement("Allow", nil, assume, runtime.service)}, 1.0},
 			"trusted by action pattern":    {types.PolicyStatementList{statement("Allow", nil, "sts:Assume*", runtime.service)}, 1.0},
@@ -766,17 +747,15 @@ func TestCollectStructuralFacts_RuntimeRoleFollowsServiceTrust(t *testing.T) {
 					Properties: map[string]any{runtime.property: runtime.value, "SharingType": "Private", "RemoteAccess": "ENABLED", "Running": true},
 				})
 
-				var role, trust float64
+				var role float64
 				for _, fact := range CollectStructuralFacts(gaad, resources) {
-					switch {
-					case fact.Type == runtime.fact && fact.From == resourceARN && fact.To == roleARN:
+					if fact.Type == runtime.fact && fact.From == resourceARN && fact.To == roleARN {
 						role = fact.Confidence
-					case fact.Type == FactServiceTrust && fact.From == roleARN && fact.To == runtime.service:
-						trust = fact.Confidence
 					}
 				}
-				assert.Equal(t, tc.want, role, "role fact")
-				assert.Equal(t, tc.want, trust, "service_trust fact")
+				assert.Equal(t, 1.0, role, "role fact")
+				detail, _ := gaad.Roles.Get(roleARN)
+				assert.Equal(t, tc.want, serviceTrustConfidence(detail, runtime.service), "trust")
 			})
 		}
 	}
@@ -1074,7 +1053,7 @@ func TestCollectStructuralFacts_CloudFormationStackRole(t *testing.T) {
 		{"REVIEW_IN_PROGRESS", roleARN, "cloudformation.amazonaws.com", nil},
 		{"UPDATE_IN_PROGRESS", roleARN, "cloudformation.amazonaws.com", nil},
 		{"CREATE_COMPLETE", "", "cloudformation.amazonaws.com", nil},
-		{"CREATE_COMPLETE", roleARN, "lambda.amazonaws.com", nil},
+		{"CREATE_COMPLETE", roleARN, "lambda.amazonaws.com", want},
 	} {
 		gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{
 			Arn: roleARN, RoleName: "R",
@@ -1451,41 +1430,49 @@ func TestCollectStructuralFacts_ServiceTrust(t *testing.T) {
 			Action: &types.DynaString{"sts:AssumeRole"},
 		}
 	}
-	fact := func(service string, confidence float64) StructuralFact {
-		return StructuralFact{Type: FactServiceTrust, From: roleARN, To: service, Confidence: confidence}
+	fact := func(kind StructuralFactType, to string, conditions ...Condition) StructuralFact {
+		return StructuralFact{Type: kind, From: roleARN, To: to, Confidence: 1, Conditions: conditions}
 	}
+	account := Condition{Key: "aws:SourceAccount", Operator: "StringEquals", Values: []string{"111111111111"}}
 	for name, tc := range map[string]struct {
 		statements types.PolicyStatementList
 		want       []StructuralFact
 	}{
-		"every service, once, in lower case": {
+		"every service of each statement, in lower case": {
 			types.PolicyStatementList{statement("Allow", nil, "Lambda.amazonaws.com", "ec2.amazonaws.com"), statement("Allow", nil, "lambda.amazonaws.com")},
-			[]StructuralFact{fact("lambda.amazonaws.com", 1.0), fact("ec2.amazonaws.com", 1.0)},
+			[]StructuralFact{fact(FactServiceTrust, "lambda.amazonaws.com"), fact(FactServiceTrust, "ec2.amazonaws.com"), fact(FactServiceTrust, "lambda.amazonaws.com")},
 		},
-		"conditional allow is unconfirmed": {
+		"conditional allow": {
 			types.PolicyStatementList{statement("Allow", condition, "lambda.amazonaws.com")},
-			[]StructuralFact{fact("lambda.amazonaws.com", 0.5)},
+			[]StructuralFact{fact(FactServiceTrust, "lambda.amazonaws.com", account)},
 		},
-		"unconditional allow wins over a conditional one": {
+		"with and without a condition": {
 			types.PolicyStatementList{statement("Allow", condition, "lambda.amazonaws.com"), statement("Allow", nil, "lambda.amazonaws.com")},
-			[]StructuralFact{fact("lambda.amazonaws.com", 1.0)},
+			[]StructuralFact{fact(FactServiceTrust, "lambda.amazonaws.com", account), fact(FactServiceTrust, "lambda.amazonaws.com")},
 		},
-		"conditional deny is unconfirmed": {
+		"conditional deny": {
 			types.PolicyStatementList{statement("Allow", nil, "lambda.amazonaws.com"), statement("Deny", condition, "lambda.amazonaws.com")},
-			[]StructuralFact{fact("lambda.amazonaws.com", 0.5)},
+			[]StructuralFact{fact(FactServiceTrust, "lambda.amazonaws.com"), fact(FactTrustDenied, "lambda.amazonaws.com", account)},
 		},
-		"deny removes only its service": {
+		"deny": {
 			types.PolicyStatementList{statement("Allow", nil, "lambda.amazonaws.com", "ec2.amazonaws.com"), statement("Deny", nil, "lambda.amazonaws.com")},
-			[]StructuralFact{fact("ec2.amazonaws.com", 1.0)},
+			[]StructuralFact{fact(FactServiceTrust, "lambda.amazonaws.com"), fact(FactServiceTrust, "ec2.amazonaws.com"), fact(FactTrustDenied, "lambda.amazonaws.com")},
+		},
+		"nobody": {
+			types.PolicyStatementList{},
+			nil,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			gaad := types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{
 				Arn: roleARN, RoleName: "R", AssumeRolePolicyDocument: types.Policy{Statement: &tc.statements},
 			}}, nil)
-			assert.Equal(t, tc.want, CollectStructuralFacts(gaad, store.NewMap[output.AWSResource]()))
+			assert.Equal(t, append(tc.want, fact(FactTrustPolicyRead, roleARN)), CollectStructuralFacts(gaad, store.NewMap[output.AWSResource]()))
 		})
 	}
+
+	unread := types.NewAuthorizationAccountDetails("111111111111", nil, nil, []types.RoleDetail{{Arn: roleARN, RoleName: "R"}}, nil)
+	assert.Empty(t, CollectStructuralFacts(unread, store.NewMap[output.AWSResource]()), "the policy was not read")
 }
 
 func TestCollectStructuralFacts_LoginProfileState(t *testing.T) {

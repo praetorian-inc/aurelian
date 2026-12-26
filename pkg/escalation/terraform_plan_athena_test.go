@@ -15,7 +15,7 @@ func athenaPlanModel(t *testing.T, name, configuration, expressions string) (*Mo
 	}
 	snapshot, err := CollectionSnapshotFromTerraformPlan([]byte(`{"format_version":"1.2",
 		"planned_values":{"root_module":{"resources":[
-			`+role("spark", "athena.amazonaws.com")+`,`+role("lambda", "lambda.amazonaws.com")+`,
+			`+role("spark", "athena.amazonaws.com")+`,
 			{"address":"aws_athena_workgroup.w","type":"aws_athena_workgroup","values":{`+name+`"state":"ENABLED"`+configuration+`}}]}},
 		"configuration":{"root_module":{"resources":[
 			{"address":"aws_athena_workgroup.w","type":"aws_athena_workgroup","expressions":{`+expressions+`}}]}}}`),
@@ -41,7 +41,6 @@ func TestTerraformPlanAthenaWorkgroup(t *testing.T) {
 		"Spark role":                        {block(role, engine), "", true},
 		"Spark Connect version":             {block(role, `"engine_version":[{"selected_engine_version":"Apache Spark version 3.5"}]`), "", true},
 		"reference to a role of the plan":   {block(engine), roleRef, true},
-		"role does not trust Athena":        {block(`"execution_role":"arn:aws:iam::111111111111:role/lambda"`, engine), "", false},
 		"SQL engine":                        {block(role, `"engine_version":[{"selected_engine_version":"Athena engine version 3"}]`), "", false},
 		"default engine runs SQL":           {block(role), "", false},
 		"no role":                           {block(`"execution_role":null`, engine), "", false},

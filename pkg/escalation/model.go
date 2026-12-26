@@ -269,6 +269,9 @@ const (
 	FactAppRunnerServiceRole   StructuralFactType = "apprunner_service_role"
 	FactTrustDenied            StructuralFactType = "trust_denied"
 	FactServiceTrust           StructuralFactType = "service_trust"
+	// The trust policy of a role was read, so other facts name everyone whom it lets
+	// call sts:AssumeRole. From and To are both the role.
+	FactTrustPolicyRead StructuralFactType = "trust_policy_read"
 	// Stack that can be updated to its service role.
 	FactCloudFormationStackRole StructuralFactType = "cloudformation_stack_role"
 	FactCodeBuildServiceRole   StructuralFactType = "codebuild_service_role"

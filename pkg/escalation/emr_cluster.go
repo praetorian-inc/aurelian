@@ -46,7 +46,7 @@ func appendEMRFacts(facts []StructuralFact, gaad *types.AuthorizationAccountDeta
 		var instanceRoles []StructuralFact
 		profile, _ := extractProperty(cluster, "IamInstanceProfile")
 		for _, role := range instanceProfileRoles[profile] {
-			instanceRoles = appendRuntimeRoleFact(instanceRoles, gaad, FactEMRStepRole, cluster.ARN, role, "ec2.amazonaws.com")
+			instanceRoles = appendTrustedRoleFact(instanceRoles, gaad, FactEMRStepRole, cluster.ARN, role, "ec2.amazonaws.com")
 		}
 		for _, fact := range instanceRoles {
 			// AWS documents the Identity Center role only for some callers, and does
