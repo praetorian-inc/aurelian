@@ -53,7 +53,7 @@ func TestTerraformPlanSageMakerSpace(t *testing.T) {
 		"space without sharing settings":         {plan{domain, "", "," + ownRole, "", name + `,"space_sharing_settings":[]`, inDomain}, "spaces"},
 		"shared space without a default role":    {plan{tag + "," + users + `,"default_space_settings":[]`, "", "," + ownRole, "", name + "," + shared, inDomain}, ""},
 		"existing domain":                        {plan{`"id":"d-abc123",` + users + "," + spaces, "", "," + ownRole, "", name + `,"domain_id":"d-abc123",` + shared, ""}, "spaces"},
-		"role does not trust SageMaker":          {plan{domain, "", `,"user_settings":[{"execution_role":"` + role + `lambda"}]`, "", name + "," + private, inDomain}, ""},
+		"role does not trust SageMaker":          {plan{domain, "", `,"user_settings":[{"execution_role":"` + role + `lambda"}]`, "", name + "," + private, inDomain}, "lambda"},
 		"references to roles of the plan": {plan{tag + "," + users + `,"default_space_settings":[{}]`,
 			`"default_space_settings":[{"execution_role":{"references":["aws_iam_role.spaces.arn","aws_iam_role.spaces"]}}]`, "," + ownRole, "", name + "," + shared, inDomain}, "spaces"},
 	} {

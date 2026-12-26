@@ -2,6 +2,7 @@ package escalation
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -75,7 +76,7 @@ func TestTrustFacts(t *testing.T) {
 				[]types.RoleDetail{{Arn: role, RoleName: "R", AssumeRolePolicyDocument: policy}}, nil)
 			var got []StructuralFact
 			for _, f := range CollectStructuralFacts(gaad, store.NewMap[output.AWSResource]()) {
-				if f.Type == FactTrustRelationship || f.Type == FactTrustDenied {
+				if (f.Type == FactTrustRelationship || f.Type == FactTrustDenied) && !strings.HasSuffix(f.To, ".amazonaws.com") {
 					got = append(got, f)
 				}
 			}

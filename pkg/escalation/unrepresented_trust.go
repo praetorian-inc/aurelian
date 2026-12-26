@@ -1,7 +1,6 @@
 package escalation
 
 import (
-	"maps"
 	"slices"
 	"strings"
 
@@ -16,13 +15,14 @@ const FactUnrepresentedTrust StructuralFactType = "unrepresented_trust"
 // unrepresentedTrustFacts names what a trust policy allows and no other fact
 // shows: every principal except those in a NotPrincipal, or a principal in a form
 // that is skipped. Without them, a role would seem to trust fewer principals.
+// There is one fact per statement and principal, with the conditions of the statement.
 // Web identity providers named without an ARN, such as accounts.google.com, are
 // included. Cognito identity pools have service_trust facts.
 func unrepresentedTrustFacts(role types.RoleDetail) []StructuralFact {
 	if role.AssumeRolePolicyDocument.Statement == nil {
 		return nil
 	}
-	confidences := map[string]float64{}
+	var facts []StructuralFact
 	for _, statement := range *role.AssumeRolePolicyDocument.Statement {
 		if !strings.EqualFold(statement.Effect, "Allow") || !coversAssumeRole(statement) {
 			continue
@@ -41,17 +41,10 @@ func unrepresentedTrustFacts(role types.RoleDetail) []StructuralFact {
 				missing = append(missing, p)
 			}
 		}
-		confidence := 1.0
-		if statement.Condition != nil {
-			confidence = unconfirmedServiceTrust
+		slices.Sort(missing)
+		for _, p := range slices.Compact(missing) {
+			facts = append(facts, StructuralFact{Type: FactUnrepresentedTrust, From: role.Arn, To: p, Confidence: 1, Conditions: convertConditions(statement.Condition)})
 		}
-		for _, p := range missing {
-			confidences[p] = max(confidences[p], confidence)
-		}
-	}
-	var facts []StructuralFact
-	for _, p := range slices.Sorted(maps.Keys(confidences)) {
-		facts = append(facts, StructuralFact{Type: FactUnrepresentedTrust, From: role.Arn, To: p, Confidence: confidences[p]})
 	}
 	return facts
 }

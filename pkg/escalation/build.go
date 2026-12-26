@@ -96,25 +96,27 @@ func isIdentityPoolService(principal string) bool {
 	return isService && (name == "cognito-identity" || name == "cognito-identity-us-gov" || strings.HasPrefix(name, "cognito-identity."))
 }
 
-// serviceTrustFacts reports the AWS services that may assume a role. Services
-// that an unconditional Deny blocks are omitted. A condition that names one
-// identity pool makes the trust in Cognito unconfirmed and never rules it out:
-// whoever may change the roles of that pool can use the role.
+// serviceTrustFacts reports the AWS services that the trust policy of a role allows
+// or denies: one fact per statement and service, with the conditions of the
+// statement. As in trustFacts, statements are not combined.
 func serviceTrustFacts(role types.RoleDetail) []StructuralFact {
 	if role.AssumeRolePolicyDocument.Statement == nil {
 		return nil
 	}
 	var facts []StructuralFact
-	seen := make(map[string]bool)
 	for _, statement := range *role.AssumeRolePolicyDocument.Statement {
+		kind := FactServiceTrust
+		if strings.EqualFold(statement.Effect, "Deny") {
+			kind = FactTrustDenied
+		}
+		seen := make(map[string]bool)
 		for _, service := range assumingServices(statement) {
-			if seen[service] {
+			// trustFacts reports a Deny for everyone.
+			if seen[service] || kind == FactTrustDenied && service == "*" {
 				continue
 			}
 			seen[service] = true
-			if confidence := serviceTrustConfidence(role, service); confidence > 0 {
-				facts = append(facts, StructuralFact{Type: FactServiceTrust, From: role.Arn, To: service, Confidence: confidence})
-			}
+			facts = append(facts, StructuralFact{Type: kind, From: role.Arn, To: service, Confidence: 1, Conditions: convertConditions(statement.Condition)})
 		}
 	}
 	return facts
@@ -127,23 +129,33 @@ func isDeletedRole(gaad *types.AuthorizationAccountDetails, roleARN string) bool
 	return err == nil && role.AccountID == gaad.AccountID && gaad.Roles.Len() > 0
 }
 
-// appendRuntimeRoleFact links a resource to the role that service runs it with,
-// as far as the role trusts that service. The role in a resource's configuration
-// is only a reference: AWS gives out no credentials for a role that does not.
-func appendRuntimeRoleFact(facts []StructuralFact, gaad *types.AuthorizationAccountDetails, factType StructuralFactType, resourceARN, roleARN, service string) []StructuralFact {
+// appendRuntimeRoleFact links a resource to the role in its configuration. The role
+// may not trust the service that runs the resource. Other facts show whom it trusts.
+func appendRuntimeRoleFact(facts []StructuralFact, gaad *types.AuthorizationAccountDetails, factType StructuralFactType, resourceARN, roleARN string) []StructuralFact {
 	if roleARN == "" {
 		return facts
 	}
+	if _, ok := gaad.Roles.Get(roleARN); !ok && isDeletedRole(gaad, roleARN) {
+		return facts
+	}
+	return append(facts, StructuralFact{Type: factType, From: resourceARN, To: roleARN, Confidence: 1})
+}
+
+// appendTrustedRoleFact is appendRuntimeRoleFact for facts whose reader does not
+// check the trust. It leaves out a role that does not trust the service.
+func appendTrustedRoleFact(facts []StructuralFact, gaad *types.AuthorizationAccountDetails, factType StructuralFactType, resourceARN, roleARN, service string) []StructuralFact {
 	confidence := unconfirmedServiceTrust
 	if role, ok := gaad.Roles.Get(roleARN); ok {
 		confidence = serviceTrustConfidence(role, service)
-	} else if isDeletedRole(gaad, roleARN) {
-		return facts
 	}
 	if confidence == 0 {
 		return facts
 	}
-	return append(facts, StructuralFact{Type: factType, From: resourceARN, To: roleARN, Confidence: confidence})
+	for _, fact := range appendRuntimeRoleFact(nil, gaad, factType, resourceARN, roleARN) {
+		fact.Confidence = confidence
+		facts = append(facts, fact)
+	}
+	return facts
 }
 
 // roleARNByNameOrARN resolves a role reference that AWS accepts as a name or an
@@ -403,6 +415,9 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 		facts = append(facts, serviceTrustFacts(r)...)
 		facts = append(facts, unrepresentedTrustFacts(r)...)
 		facts = append(facts, trustFacts(r)...)
+		if r.AssumeRolePolicyDocument.Statement != nil {
+			facts = append(facts, StructuralFact{Type: FactTrustPolicyRead, From: r.Arn, To: r.Arn, Confidence: 1})
+		}
 		return true
 	})
 
@@ -441,7 +456,7 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 			}
 		case "AWS::Lambda::Function":
 			if roleARN, ok := extractProperty(r, "Role"); ok {
-				facts = appendRuntimeRoleFact(facts, gaad, FactLambdaExecutionRole, r.ARN, roleARN, "lambda.amazonaws.com")
+				facts = appendRuntimeRoleFact(facts, gaad, FactLambdaExecutionRole, r.ARN, roleARN)
 			}
 		case "AWS::BedrockAgentCore::RuntimeEndpoint":
 			if runtimeARN, _ := extractProperty(r, "AgentRuntimeArn"); runtimeARN != "" {
@@ -454,14 +469,14 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 				return true
 			}
 			roleARN, _ := extractProperty(r, "RoleArn")
-			facts = appendRuntimeRoleFact(facts, gaad, FactBedrockRuntimeRole, r.ARN, roleARN, "bedrock-agentcore.amazonaws.com")
+			facts = appendRuntimeRoleFact(facts, gaad, FactBedrockRuntimeRole, r.ARN, roleARN)
 		case "AWS::CodeBuild::Project":
 			if roleARN, ok := extractProperty(r, "ServiceRole"); ok {
-				facts = appendRuntimeRoleFact(facts, gaad, FactCodeBuildServiceRole, r.ARN, roleARN, "codebuild.amazonaws.com")
+				facts = appendRuntimeRoleFact(facts, gaad, FactCodeBuildServiceRole, r.ARN, roleARN)
 			}
 		case "AWS::ECS::Task":
 			roleARN, _ := extractProperty(r, "TaskRoleArn")
-			facts = appendRuntimeRoleFact(facts, gaad, FactECSExecTaskRole, r.ARN, roleARN, "ecs-tasks.amazonaws.com")
+			facts = appendRuntimeRoleFact(facts, gaad, FactECSExecTaskRole, r.ARN, roleARN)
 			if clusterARN, _ := extractProperty(r, "ClusterArn"); clusterARN != "" {
 				facts = append(facts, StructuralFact{Type: FactECSTaskCluster, From: r.ARN, To: clusterARN, Confidence: 1.0})
 			}
@@ -470,7 +485,7 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 				// Resolve instance profile → role(s) via the GAAD index.
 				if roles, found := ipToRoles[profileRef]; found {
 					for _, roleARN := range roles {
-						facts = appendRuntimeRoleFact(facts, gaad, FactInstanceProfile, r.ARN, roleARN, "ec2.amazonaws.com")
+						facts = appendRuntimeRoleFact(facts, gaad, FactInstanceProfile, r.ARN, roleARN)
 						facts = appendManagedInstanceFact(facts, gaad, r, roleARN)
 					}
 				}
@@ -478,15 +493,15 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 		case "AWS::CloudFormation::Stack":
 			if status, _ := extractProperty(r, "StackStatus"); updatableStackStatuses[status] {
 				roleARN, _ := extractProperty(r, "RoleARN")
-				facts = appendRuntimeRoleFact(facts, gaad, FactCloudFormationStackRole, r.ARN, roleARN, "cloudformation.amazonaws.com")
+				facts = appendRuntimeRoleFact(facts, gaad, FactCloudFormationStackRole, r.ARN, roleARN)
 			}
 		case "AWS::ECS::TaskDefinition":
 			if roleARN, ok := extractProperty(r, "TaskRoleArn"); ok {
-				facts = appendRuntimeRoleFact(facts, gaad, FactECSTaskRole, r.ARN, roleARN, "ecs-tasks.amazonaws.com")
+				facts = appendRuntimeRoleFact(facts, gaad, FactECSTaskRole, r.ARN, roleARN)
 			}
 		case "AWS::AppRunner::Service":
 			roleARN, _ := extractProperty(r, "InstanceRoleArn")
-			facts = appendRuntimeRoleFact(facts, gaad, FactAppRunnerServiceRole, r.ARN, roleARN, "tasks.apprunner.amazonaws.com")
+			facts = appendRuntimeRoleFact(facts, gaad, FactAppRunnerServiceRole, r.ARN, roleARN)
 		case "AWS::Athena::WorkGroup":
 			// Only Spark sessions run code as the role; SQL queries do not.
 			engine, _ := extractProperty(r, "EngineVersion")
@@ -495,28 +510,28 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 			}
 			facts = appendSparkConnectFact(facts, r, engine)
 			roleARN, _ := extractProperty(r, "ExecutionRole")
-			facts = appendRuntimeRoleFact(facts, gaad, FactAthenaWorkgroupRole, r.ARN, roleARN, "athena.amazonaws.com")
+			facts = appendRuntimeRoleFact(facts, gaad, FactAthenaWorkgroupRole, r.ARN, roleARN)
 		case "AWS::EC2::LaunchTemplate":
 			latest, _ := extractProperty(r, "GroupLatestInstanceProfile")
 			for _, roleARN := range ipToRoles[latest] {
-				facts = appendRuntimeRoleFact(facts, gaad, FactLaunchTemplateLatestRole, r.ARN, roleARN, "ec2.amazonaws.com")
+				facts = appendRuntimeRoleFact(facts, gaad, FactLaunchTemplateLatestRole, r.ARN, roleARN)
 			}
 			defaultRef, _ := extractProperty(r, "GroupDefaultInstanceProfile")
 			for _, roleARN := range ipToRoles[defaultRef] {
-				facts = appendRuntimeRoleFact(facts, gaad, FactLaunchTemplateDefaultRole, r.ARN, roleARN, "ec2.amazonaws.com")
+				facts = appendRuntimeRoleFact(facts, gaad, FactLaunchTemplateDefaultRole, r.ARN, roleARN)
 			}
 		case "AWS::SageMaker::Space":
 			roleARN, _ := extractProperty(r, "ExecutionRole")
 			if roleARN == "" {
 				roleARN, _ = extractProperty(r, "ExecutionRoleArn")
 			}
-			for _, fact := range appendRuntimeRoleFact(nil, gaad, FactSageMakerSpaceRole, r.ARN, roleARN, "sagemaker.amazonaws.com") {
+			for _, fact := range appendRuntimeRoleFact(nil, gaad, FactSageMakerSpaceRole, r.ARN, roleARN) {
 				fact.Confidence = min(fact.Confidence, spaceRoleConfidence(r))
 				facts = append(facts, fact)
 			}
 		case "AWS::SageMaker::NotebookInstance":
 			roleARN, _ := extractProperty(r, "RoleArn")
-			facts = appendRuntimeRoleFact(facts, gaad, FactSageMakerNotebookRole, r.ARN, roleARN, "sagemaker.amazonaws.com")
+			facts = appendRuntimeRoleFact(facts, gaad, FactSageMakerNotebookRole, r.ARN, roleARN)
 			// AWS returns the configuration by name. It is in the notebook's account and region.
 			config, _ := extractProperty(r, "NotebookInstanceLifecycleConfigName")
 			if target, err := arn.Parse(r.ARN); err == nil && config != "" {
@@ -530,18 +545,18 @@ func CollectStructuralFacts(gaad *types.AuthorizationAccountDetails, resources s
 			}
 		case "AWS::Glue::DevEndpoint":
 			roleARN, _ := extractProperty(r, "RoleArn")
-			facts = appendRuntimeRoleFact(facts, gaad, FactGlueEndpointRole, r.ARN, roleARN, "glue.amazonaws.com")
+			facts = appendRuntimeRoleFact(facts, gaad, FactGlueEndpointRole, r.ARN, roleARN)
 		case "AWS::EMR::Cluster":
 			facts = appendEMRFacts(facts, gaad, r, ipToRoles)
 		case "AWS::Glue::Job":
 			role, _ := extractProperty(r, "Role")
-			facts = appendRuntimeRoleFact(facts, gaad, FactGlueJobRole, r.ARN, roleARNByNameOrARN(gaad, role), "glue.amazonaws.com")
+			facts = appendRuntimeRoleFact(facts, gaad, FactGlueJobRole, r.ARN, roleARNByNameOrARN(gaad, role))
 		case "AWS::BedrockAgentCore::CodeInterpreter":
 			roleARN, _ := extractProperty(r, "ExecutionRoleArn")
-			facts = appendRuntimeRoleFact(facts, gaad, FactBedrockInterpreterRole, r.ARN, roleARN, "bedrock-agentcore.amazonaws.com")
+			facts = appendRuntimeRoleFact(facts, gaad, FactBedrockInterpreterRole, r.ARN, roleARN)
 		case "AWS::StepFunctions::StateMachine":
 			roleARN, _ := extractProperty(r, "RoleArn")
-			facts = appendRuntimeRoleFact(facts, gaad, FactStepFunctionsStateMachineRole, r.ARN, roleARN, "states.amazonaws.com")
+			facts = appendRuntimeRoleFact(facts, gaad, FactStepFunctionsStateMachineRole, r.ARN, roleARN)
 		}
 		return true
 	})
@@ -573,7 +588,7 @@ func appendManagedInstanceFact(facts []StructuralFact, gaad *types.Authorization
 		if registers, _ := canRegisterWithSSM(role, gaad); !ok || !registers {
 			return facts
 		}
-		return appendRuntimeRoleFact(facts, gaad, FactSSMManagedInstance, instance.ARN, roleARN, "ec2.amazonaws.com")
+		return appendTrustedRoleFact(facts, gaad, FactSSMManagedInstance, instance.ARN, roleARN, "ec2.amazonaws.com")
 	}
 	fact := StructuralFact{Type: FactSSMManagedInstance, From: instance.ARN, To: roleARN}
 	switch status {
