@@ -107,7 +107,7 @@ func TestTerraformPlanServiceRoles(t *testing.T) {
 			"role ARN":            {values: k.named, role: literal, from: k.from},
 			"role of the plan":    {values: k.named, expression: reference, from: k.from},
 			"existing":            {values: k.existing, expression: reference, from: k.from + "-old"},
-			"other trust":         {values: k.named, expression: reference, trusted: "ec2.amazonaws.com"},
+			"other trust":         {values: k.named, expression: reference, trusted: "ec2.amazonaws.com", from: k.from},
 			"no role":             {values: k.named, role: "null"},
 			"no role and no name": {values: k.unnamed, role: "null"},
 			"no role and no ID":   {values: k.noID, role: "null"},
@@ -142,6 +142,8 @@ func TestTerraformPlanServiceRoles(t *testing.T) {
 					want = []StructuralFact{{Type: k.fact, From: tc.from, To: roleARN, Confidence: 1}}
 				}
 				assert.Equal(t, want, facts)
+				// The role fact does not depend on the trust, so the trust must be there too.
+				assert.Contains(t, model.StructuralFacts, StructuralFact{Type: FactServiceTrust, From: roleARN, To: tc.trusted, Confidence: 1})
 				assert.Equal(t, tc.leftOut == "", k.flag(model.CollectionCoverage["111111111111"]))
 				assert.Len(t, model.Principals, 4, "the rest of the plan is imported")
 				if tc.leftOut == "" {
@@ -252,8 +254,8 @@ func TestTerraformPlanMadeUpIDs(t *testing.T) {
 	}
 }
 
-// A condition in the trust policy can name the ARN of the resource. It is not
-// evaluated, so with it the role is not certain, in Allow or Deny.
+// A condition in the trust policy can name the ARN of the resource. The role fact stays,
+// and the trust fact shows the condition, in Allow or Deny.
 func TestTerraformPlanMadeUpIDAndFixedARNInTrust(t *testing.T) {
 	for _, k := range plannedServiceKinds() {
 		if k.noID == "" {
@@ -263,21 +265,31 @@ func TestTerraformPlanMadeUpIDAndFixedARNInTrust(t *testing.T) {
 			return `{\"Effect\":\"` + effect + `\",\"Action\":\"sts:AssumeRole\",\"Principal\":{\"Service\":\"` + k.trusted + `\"}` + condition + `}`
 		}
 		condition := `,\"Condition\":{\"ArnLike\":{\"aws:SourceArn\":\"` + k.from + `\"}}`
-		for name, statements := range map[string]string{
-			"Allow": statement("Allow", condition),
-			"Deny":  statement("Allow", "") + "," + statement("Deny", condition),
+		for name, tc := range map[string]struct {
+			statements string
+			trust      StructuralFactType // of the fact with the condition
+		}{
+			"Allow": {statement("Allow", condition), FactServiceTrust},
+			"Deny":  {statement("Allow", "") + "," + statement("Deny", condition), FactTrustDenied},
 		} {
 			t.Run(k.kind+" "+name, func(t *testing.T) {
-				values, _ := k.role(`"arn:aws:iam::111111111111:role/conditional"`, "")
+				const role = "arn:aws:iam::111111111111:role/conditional"
+				values, _ := k.role(`"`+role+`"`, "")
 				model, _ := assemblePlannedServices(t, k.trusted, `{"address":"`+k.kind+`.x","type":"`+k.kind+`","values":{`+k.noID+values+`}},
-					{"address":"aws_iam_role.c","type":"aws_iam_role","values":{"name":"conditional","assume_role_policy":"{\"Statement\":[`+statements+`]}"}}`, "")
+					{"address":"aws_iam_role.c","type":"aws_iam_role","values":{"name":"conditional","assume_role_policy":"{\"Statement\":[`+tc.statements+`]}"}}`, "")
 				var confidence []float64
+				var conditional []StructuralFactType
 				for _, fact := range model.StructuralFacts {
 					if fact.Type == k.fact {
 						confidence = append(confidence, fact.Confidence)
 					}
+					if fact.From == role && fact.To == k.trusted && len(fact.Conditions) > 0 {
+						conditional = append(conditional, fact.Type)
+						assert.Equal(t, []string{k.from}, fact.Conditions[0].Values)
+					}
 				}
-				assert.Equal(t, []float64{unconfirmedServiceTrust}, confidence)
+				assert.Equal(t, []float64{1}, confidence)
+				assert.Equal(t, []StructuralFactType{tc.trust}, conditional)
 			})
 		}
 	}
