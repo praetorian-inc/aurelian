@@ -160,7 +160,11 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 		},
 	}
 
-	snapshot.CollectionCoverage[opts.AccountID].RoleInstanceProfiles = plan.createsEveryRole(planned)
+	coverage := snapshot.CollectionCoverage[opts.AccountID]
+	coverage.RoleInstanceProfiles = plan.createsEveryRole(planned)
+	// The plan lists every resource. One that is left out, or whose role is not
+	// certain, takes the flag away.
+	coverage.CloudFormationStacks, coverage.AppRunnerServices, coverage.StateMachines = true, true, true
 
 	arnsByAddress := make(map[string]string)
 	for _, resource := range planned {
@@ -248,6 +252,18 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 			if err := appendTerraformInlinePolicy(snapshot, resource, "group"); err != nil {
 				return nil, err
 			}
+		case "aws_apprunner_service":
+			if !appendTerraformAppRunnerService(snapshot, resource, configured[resource.Address], arnsByAddress, opts) {
+				coverage.AppRunnerServices = false
+			}
+		case "aws_cloudformation_stack":
+			if !appendTerraformStack(snapshot, resource, configured[resource.Address], arnsByAddress, opts) {
+				coverage.CloudFormationStacks = false
+			}
+		case "aws_sfn_state_machine":
+			if !appendTerraformStateMachine(snapshot, resource, configured[resource.Address], arnsByAddress, opts) {
+				coverage.StateMachines = false
+			}
 		case "aws_instance":
 			appendTerraformInstance(snapshot, resource, configured[resource.Address], opts)
 		case "aws_athena_workgroup":
@@ -310,7 +326,6 @@ func CollectionSnapshotFromTerraformPlan(data []byte, opts TerraformPlanOptions)
 	}
 	appendTerraformSageMakerSpaces(snapshot, planned, configured, arnsByAddress, opts)
 
-	coverage := snapshot.CollectionCoverage[opts.AccountID]
 	coverage.SSMManagedInstances = coverage.EC2InstanceProfiles && managedNodesKnown(gaad, snapshot.Resources)
 	instances.warnAboutMatches()
 
